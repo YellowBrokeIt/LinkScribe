@@ -25,7 +25,7 @@ def test_short_source_has_one_direct_call_with_known_language(monkeypatch):
     system, user = [item["content"] for item in calls[0]["messages"]]
     assert "directly from this transcript" in system and "in Greek" in system
     assert set(calls[0]["response_schema"]["required"]) == {"summary", "key_points", "chapter_title"}
-    assert user == "[0.5s] Η Άνθη περιμένει ακόμη.\n[4.0s] Δεν έχει εγκρίνει την αλλαγή."
+    assert user == '[0.5s] [speaker="Speaker 1"] Η Άνθη περιμένει ακόμη.\n[4.0s] [speaker="Speaker 2"] Δεν έχει εγκρίνει την αλλαγή.'
     assert result["chapters"] == [{"start": 0.5, "title": "Εκκρεμής αλλαγή"}]
     assert source == original
 
@@ -234,3 +234,48 @@ def test_final_key_point_count_matches_contract_without_clipping(count):
         with pytest.raises(enhancements.EnhancementError, match="valid summary"):
             enhancements._summary_result(response, [{"start": 0, "title": "Section"}])
     assert response == original
+
+
+def test_speaker_context_survives_every_bounded_fragment(monkeypatch):
+    label = 'Ομιλητής "Α"\nSecond line'
+    text = 'Ελληνικά λόγια. ' * 500
+    source = [{"start": 1.25, "text": text, "speaker": label},
+              {"start": 2.5, "text": "I disagree.", "speaker": "Unknown speaker"},
+              {"start": 3, "text": "No assigned label."}]
+    before = deepcopy(source)
+    chunks = enhancements._summary_source_chunks(source)
+    parts = [part for chunk in chunks for part in chunk if part["source_index"] == 0]
+    assert len(parts) > 1 and "".join(part["text"] for part in parts) == text
+    assert all(part["speaker"] == label for part in parts)
+    rendered = [enhancements._summary_excerpt(chunk) for chunk in chunks]
+    prefix = '[1.2s] [speaker=' + json.dumps(label, ensure_ascii=False) + '] '
+    assert sum(item.count(prefix) for item in rendered) == len(parts)
+    assert any('[2.5s] [speaker="Unknown speaker"] I disagree.' in item for item in rendered)
+    assert any('[3.0s] No assigned label.' in item for item in rendered)
+    assert all(len(item.encode("utf-8")) <= enhancements.MAX_SUMMARY_INPUT_BYTES for item in rendered)
+    calls = []
+    def reply(payload):
+        calls.append(payload)
+        system = payload["messages"][0]["content"]
+        if "chapter_title" in system:
+            return {"notes": "Source excerpt retained.", "chapter_title": "Section"}
+        return {"summary": "A synthetic summary.", "key_points": ["A point."]}
+    monkeypatch.setattr(enhancements, "_ollama", reply)
+    result = enhancements.summarize_segments(source, "el")
+    assert [call["messages"][1]["content"] for call in calls[:-1]] == rendered
+    assert all("do not infer real identities" in call["messages"][0]["content"] for call in calls)
+    assert [chapter["start"] for chapter in result["chapters"]] == sorted(set(chunk[0]["start"] for chunk in chunks))
+    assert source == before
+
+
+@pytest.mark.parametrize("label", [17, "\ud800"])
+def test_invalid_speaker_context_rejected_before_inference(monkeypatch, label):
+    monkeypatch.setattr(enhancements, "_ollama", lambda *_: pytest.fail("Unexpected inference"))
+    with pytest.raises(enhancements.EnhancementError, match="speaker label"):
+        enhancements.summarize_segments([{"start": 0, "text": "First."},
+                                        {"start": 1, "text": "Second.", "speaker": label}], "en")
+
+
+def test_unlabeled_summary_source_keeps_original_format():
+    source = [{"start": 0, "text": "No label."}, {"start": 1, "text": "Empty label.", "speaker": ""}]
+    assert enhancements._summary_excerpt(enhancements._summary_source_chunks(source)[0]) == "[0.0s] No label.\n[1.0s] Empty label."

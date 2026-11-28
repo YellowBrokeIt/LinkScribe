@@ -90,7 +90,7 @@ def test_direct_schema_only_prompt_preserves_literal_source_and_transport(monkey
     assert system.endswith("Return only JSON matching the supplied schema.")
     assert "JSON only:" not in system and "at most 8 concise key points" in system
     assert f"in {label}, the known source language" in system
-    assert user == "[0.5s] " + source[0]["text"] + "\n[4.0s] " + source[1]["text"]
+    assert user == '[0.5s] [speaker="Speaker 1"] ' + source[0]["text"] + '\n[4.0s] [speaker="Speaker 2"] ' + source[1]["text"]
     assert LITERAL_EXAMPLES in user
     assert result == {"summary": answer["summary"], "key_points": answer["key_points"],
                       "chapters": [{"start": 0.5, "title": "Quoted wording"}]}
@@ -126,7 +126,7 @@ def test_notes_reduction_and_final_keep_complete_inputs_coordinates_and_unloads(
     finals = [call["body"] for call in calls if call["stage"] == "final"]
     assert len(maps) == len(reductions) == 4 and len(finals) == 1
     assert [body["messages"][1]["content"] for body in maps] == [
-        f"[{segment['start']:.1f}s] {segment['text']}" for segment in source]
+        f"[{segment['start']:.1f}s] [speaker=\"Speaker 3\"] {segment['text']}" for segment in source]
     assert all(LITERAL_EXAMPLES in body["messages"][1]["content"] for body in maps)
     assert all(body["format"] == "json" and body["messages"][0]["content"].endswith(
         "Return only JSON with the string fields `notes` and `chapter_title`.") for body in maps)
