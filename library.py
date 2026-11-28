@@ -155,12 +155,13 @@ def set_highlights(identifier: str, highlights: dict[str, Any]) -> bool:
     """Bind derived excerpts to the current source atomically, preserving edits."""
     with _connect() as connection:
         connection.execute("BEGIN IMMEDIATE")
-        row = connection.execute("SELECT segments FROM transcripts WHERE id=?", (identifier,)).fetchone()
+        row = connection.execute("SELECT segments,updated_at FROM transcripts WHERE id=?", (identifier,)).fetchone()
         if row is None:
             return False
         validate_highlights(highlights, json.loads(row["segments"]))
         connection.execute("UPDATE transcripts SET highlights=?, updated_at=? WHERE id=?",
-                           (json.dumps(highlights, ensure_ascii=False, allow_nan=False), time.time(), identifier))
+                           (json.dumps(highlights, ensure_ascii=False, allow_nan=False),
+                            _next_revision(row["updated_at"]), identifier))
     return True
 
 
@@ -235,6 +236,16 @@ class EditConflict(ValueError):
     """A saved transcript changed since the editor's snapshot."""
 
 
+def _next_revision(previous: float) -> float:
+    """Advance the persisted optimistic-lock token even if wall time retreats."""
+    now = time.time()
+    if now <= previous:
+        now = math.nextafter(previous, math.inf)
+    if not math.isfinite(now):
+        raise EditConflict("The saved transcript revision cannot advance safely.")
+    return now
+
+
 def update_revision(identifier: str, title: str, segments: list[dict[str, Any]],
                     *, expected_updated_at: float | None = None) -> float | None:
     # Caller validates IDs, segment count, timestamps, and text constraints.
@@ -249,9 +260,7 @@ def update_revision(identifier: str, title: str, segments: list[dict[str, Any]],
         metadata.pop("translation", None)
         metadata.pop("summary", None)
         metadata["user_edited"] = True
-        now = time.time()
-        if now == existing["updated_at"]:
-            now = math.nextafter(now, math.inf)
+        now = _next_revision(existing["updated_at"])
         cursor = connection.execute("""UPDATE transcripts SET title=?, segments=?, plain_text=?,
             translations='{}', summary=NULL, highlights=NULL, processing_metadata=?, updated_at=? WHERE id=?""",
             (title, json.dumps(segments,ensure_ascii=False), _plain(segments),
