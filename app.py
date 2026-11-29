@@ -1013,6 +1013,8 @@ def _restore_pending_batches() -> None:
         with lock:
             if batch_id in batches:
                 continue
+        batch = None
+        reserved: list[Job] = []
         try:
             cfg = stored["options"]
             links = [parse_source(item["source"]) for item in stored["jobs"]]
@@ -1029,18 +1031,24 @@ def _restore_pending_batches() -> None:
             for source in links:
                 _validate_enhancements(mode, source.provider, speakers, target)
             directory = DATA_DIR / "batches" / batch_id
-            directory.mkdir(parents=True, exist_ok=True)
-            batch = Batch(id=batch_id, workdir=directory,
-                          job_ids=[item["id"] for item in stored["jobs"]])
             with lock:
+                if batch_id in batches:
+                    continue
+                identifiers = [item["id"] for item in stored["jobs"]]
+                if any(identifier in jobs for identifier in identifiers):
+                    raise ValueError("Recovered batch overlaps an existing job")
+                directory.mkdir(parents=True, exist_ok=True)
+                batch = Batch(id=batch_id, workdir=directory, job_ids=identifiers)
                 batches[batch_id] = batch
                 for item in stored["jobs"]:
                     identifier = item["id"]
                     workdir = DATA_DIR / identifier
                     workdir.mkdir(parents=True, exist_ok=True)
-                    jobs[identifier] = Job(id=identifier, workdir=workdir,
+                    job = Job(id=identifier, workdir=workdir,
                         source=item["source"], title=item["title"], batch_id=batch_id,
                         stage="Resuming interrupted batch...", status="queued")
+                    reserved.append(job)
+                    jobs[identifier] = job
                     # Interrupted downloads must not survive skipped items or
                     # interfere with yt-dlp's non-overwriting retry behavior.
                     _cleanup_job_inputs(jobs[identifier])
@@ -1048,8 +1056,22 @@ def _restore_pending_batches() -> None:
                         speakers, target, summary, highlights)
         except Exception as exc:
             print(f"[LinkScribe] Cannot recover batch {batch_id}: {type(exc).__name__}: {exc}")
-            batch_store.mark_batch(batch_id, "error")
-
+            # No worker owns these reservations if recovery failed before
+            # submission. Release only objects created by this attempt.
+            with lock:
+                for job in reserved:
+                    if jobs.get(job.id) is job:
+                        del jobs[job.id]
+                        shutil.rmtree(job.workdir, ignore_errors=True)
+                if batch is not None and batches.get(batch_id) is batch:
+                    del batches[batch_id]
+                    shutil.rmtree(batch.workdir, ignore_errors=True)
+            try:
+                batch_store.mark_batch(batch_id, "error")
+            except Exception as journal_exc:
+                # A failed journal update must not prevent recovery of other
+                # batches or startup. The durable record can retry on restart.
+                print(f"[LinkScribe] Unable to mark batch {batch_id} error: {type(journal_exc).__name__}")
 
 @app.get("/", response_class=HTMLResponse)
 def index():
