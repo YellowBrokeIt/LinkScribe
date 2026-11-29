@@ -19,6 +19,7 @@ os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
 
 import re
 import shutil
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -1146,33 +1147,40 @@ def submit_batch(request: Request, urls: str = Form(...), mode: str = Form("smar
         raise HTTPException(400,"Remove duplicate video links from the batch.")
     for source in items: _validate_enhancements(mode,source.provider,speakers,target_language)
     _cleanup_expired()
-    with lock:
-        if _active_count() >= MAX_ACTIVE:
-            raise HTTPException(429,"The processing queue is full; retry shortly.")
-        batch_id=uuid.uuid4().hex
-        directory=DATA_DIR / "batches" / batch_id
-        directory.mkdir(parents=True,exist_ok=False)
-        batch=Batch(id=batch_id,workdir=directory,job_ids=[])
-        batches[batch_id]=batch
-        for source in items:
-            child=_new_job(source.url,f"{source.provider.title()} {source.video_id}",batch_id=batch_id)
-            batch.job_ids.append(child.id)
-    options = {"mode": mode, "language": language, "model": model,
-               "speakers": speakers, "target": target_language, "summary": summary, "highlights": highlights}
+    batch = None
+    journal_created = False
     try:
+        with lock:
+            if _active_count() >= MAX_ACTIVE:
+                raise HTTPException(429,"The processing queue is full; retry shortly.")
+            batch_id=uuid.uuid4().hex
+            directory=DATA_DIR / "batches" / batch_id
+            directory.mkdir(parents=True,exist_ok=False)
+            batch=Batch(id=batch_id,workdir=directory,job_ids=[])
+            batches[batch_id]=batch
+            for source in items:
+                child=_new_job(source.url,f"{source.provider.title()} {source.video_id}",batch_id=batch_id)
+                batch.job_ids.append(child.id)
+        options = {"mode": mode, "language": language, "model": model,
+                   "speakers": speakers, "target": target_language, "summary": summary, "highlights": highlights}
         batch_store.create(batch_id, [{"id": jobs[job_id].id,
                         "source": jobs[job_id].source, "title": jobs[job_id].title}
                         for job_id in batch.job_ids], options)
+        journal_created = True
         pool.submit(_guarded_batch,batch_id,items,mode,language,model,speakers,target_language,summary,highlights)
-    except (RuntimeError, OSError) as exc:
-        with lock:
-            batches.pop(batch_id,None)
-            for identifier in batch.job_ids:
-                job=jobs.pop(identifier,None)
-                if job: shutil.rmtree(job.workdir,ignore_errors=True)
-        shutil.rmtree(directory,ignore_errors=True)
-        try: batch_store.mark_batch(batch_id, "error")
-        except Exception: pass
+    except (RuntimeError, OSError, sqlite3.Error) as exc:
+        if batch is not None:
+            with lock:
+                batches.pop(batch.id,None)
+                for identifier in batch.job_ids:
+                    job=jobs.pop(identifier,None)
+                    if job: shutil.rmtree(job.workdir,ignore_errors=True)
+            shutil.rmtree(batch.workdir,ignore_errors=True)
+        if journal_created:
+            try: batch_store.mark_batch(batch_id, "error")
+            except Exception as journal_exc:
+                print(f"[LinkScribe] Unable to mark batch {batch_id} error: {type(journal_exc).__name__}")
+        print(f"[LinkScribe] Batch submission failed: {type(exc).__name__}")
         raise HTTPException(503,"Processing service is unavailable.") from None
     return {"id":batch_id,"count":len(items)}
 
