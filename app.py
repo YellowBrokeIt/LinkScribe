@@ -571,7 +571,13 @@ def _render_subtitles(segments: list[dict[str, Any]], fmt: str) -> str:
         start = _millisecond_timecode(start_ms, fmt)
         end = _millisecond_timecode(end_ms, fmt)
         index = f"{i}\n" if fmt == "srt" else ""
-        blocks.append(f"{index}{start} --> {end}\n{_shown_text(segment)}\n")
+        # Speaker labels from edits or backups can also contain line breaks.
+        payload = _shown_text(segment).replace("\r", " ").replace("\n", " ")
+        if fmt == "vtt":
+            # Cue text is parsed as WebVTT markup, not literal transcript text.
+            # Escape ampersands first, including already literal entity strings.
+            payload = payload.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        blocks.append(f"{index}{start} --> {end}\n{payload}\n")
     return ("WEBVTT\n\n" if fmt == "vtt" else "") + "\n".join(blocks)
 
 
