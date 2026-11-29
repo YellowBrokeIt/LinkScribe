@@ -9,6 +9,14 @@ Development continues on `feature/linkscribe-v03-reliability` and draft PR #2.
 The stable branch remains unchanged while the release gates below are open.
 The application version remains **0.3.0**.
 
+## Translation prompt implementation correction — 30 November 2026
+
+The first prompt-candidate commit `f427ab1` had a double-escaped Python word
+boundary in the English terminology matcher. A local regex probe reproduced
+the non-match. That candidate is superseded; its workflow results are not
+counted. The corrected source uses the real word-boundary pattern, and its
+exact-head request-builder tests plus actual Ollama evaluation remain required.
+
 ## Latest translation prompt candidate — 30 November 2026
 
 At parent `71b4345`, the retained Ollama artifact exposed an audio-domain

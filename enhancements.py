@@ -532,10 +532,10 @@ def _translation_context_guidance(segments: list[dict[str, Any]], source: str | 
     ]
     if source == "en" and target == "el":
         has_transcript_term = any(re.search(
-            r"\\b(?:transcript|transcripts|transcription|transcriptions|transcribe|transcribed)\\b",
+            r"\b(?:transcript|transcripts|transcription|transcriptions|transcribe|transcribed)\\b",
             text) for text in normalized)
         has_audio_context = any(re.search(
-            r"\\b(?:recording|recordings|recorded|audio|speech|spoken|voice|voices|speaker|speakers|"
+            r"\b(?:recording|recordings|recorded|audio|speech|spoken|voice|voices|speaker|speakers|"
             r"microphone|microphones|subtitle|subtitles|caption|captions)\\b", text)
             for text in normalized)
         if has_transcript_term and has_audio_context:

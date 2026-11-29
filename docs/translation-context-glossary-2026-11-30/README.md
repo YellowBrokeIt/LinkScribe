@@ -50,3 +50,14 @@ is opened by this development change. A successful response or lexical
 indicator pass is not semantic approval.
 
 Version remains 0.3.0. All v1.0 release gates remain open.
+
+
+## Review correction before acceptance
+
+The first pushed implementation at `f427ab1` contained a double-escaped
+Python regex word boundary in the English source-term matcher. A direct local
+probe showed that it did not recognize the observed phrase, so the first
+candidate's pending workflow results are not counted. The source was corrected
+to use the actual word-boundary expression. The five request-builder tests
+remain the acceptance check for this helper; the corrected exact-head hosted
+run must pass before any prompt effect is discussed.
