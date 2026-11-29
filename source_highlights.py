@@ -260,13 +260,13 @@ def select_highlights(segments: list[dict[str, Any]],
             continue
         # Include adjacent complete passages where they fit. Dependencies were
         # already grouped above, so reducing optional context never cuts a group.
-        left = passages[max(0, index - 1)][0]
-        right = passages[min(len(passages) - 1, index + 1)][1]
-        context_terms = set().union(*(feature_rows[position][0]
-                                     for position in range(max(0, index - 1), min(len(passages), index + 2))))
+        context_first = max(0, index - 1)
+        context_last = min(len(passages) - 1, index + 1)
+        left = passages[context_first][0]
+        right = passages[context_last][1]
         if _bytes(sizes, left, right) > MAX_EXCERPT_BYTES or right - left + 1 > MAX_SELECTED_SEGMENTS:
             left, right = first, last
-            context_terms = terms
+            context_first = context_last = index
         if _bytes(sizes, left, right) > MAX_EXCERPT_BYTES or right - left + 1 > MAX_SELECTED_SEGMENTS:
             omitted_oversized = True
             continue
@@ -275,7 +275,10 @@ def select_highlights(segments: list[dict[str, Any]],
         topicality = (2.5 * sum(math.log1p(frequency.get(term, 0)) for term in sorted(terms))
                       / (max(1, len(terms)) * math.log1p(max(1, len(passages)))))
         score = topicality + priority + 0.2 * index / max(1, len(passages) - 1)
-        candidates.append((left, right, score, terms, min(2, index * 3 // len(passages)), context_terms))
+        # Keep only the context range. Materializing a union for every
+        # candidate duplicates many term sets on long transcripts.
+        candidates.append((left, right, score, terms, min(2, index * 3 // len(passages)),
+                           context_first, context_last))
     budget = min(MAX_EXCERPT_BYTES, max(3000, math.ceil(sizes[-1] * 0.4)))
     if candidates and not any(_bytes(sizes, left, right) <= budget for left, right, *_ in candidates):
         budget = min(_bytes(sizes, left, right) for left, right, *_ in candidates)
@@ -285,7 +288,7 @@ def select_highlights(segments: list[dict[str, Any]],
     selected_buckets: set[int] = set()
     for _ in range(min(MAX_EXCERPTS, len(candidates))):
         best = None
-        for order, (first, last, score, terms, bucket, context_terms) in enumerate(candidates):
+        for order, (first, last, score, terms, bucket, context_first, context_last) in enumerate(candidates):
             merged = _merged(selected + [(first, last)])
             if merged == selected or len(merged) > MAX_EXCERPTS:
                 continue
@@ -296,11 +299,12 @@ def select_highlights(segments: list[dict[str, Any]],
             merit = score * (0.25 + 0.75 * novelty) * (1.35 if bucket not in selected_buckets else 1.0)
             choice = (merit, -order)
             if best is None or choice > best[0]:
-                best = (choice, merged, context_terms, bucket)
+                best = (choice, merged, context_first, context_last, bucket)
         if best is None:
             break
-        _choice, selected, terms, bucket = best
-        selected_terms.update(terms)
+        _choice, selected, context_first, context_last, bucket = best
+        for position in range(context_first, context_last + 1):
+            selected_terms.update(feature_rows[position][0])
         selected_buckets.add(bucket)
     result["excerpts"] = [_excerpt(segments, first, last) for first, last in selected]
     result["selected_segment_count"] = sum(last - first + 1 for first, last in selected)
