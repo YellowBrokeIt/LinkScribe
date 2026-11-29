@@ -67,10 +67,19 @@ def _load_json(payload: bytes) -> Any:
             reject_constant(value)
         return number
 
+    def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise BackupError("Backup JSON contains duplicate object keys.")
+            result[key] = value
+        return result
+
     try:
         # JSON's NaN/Infinity extensions and overflowing exponents can poison
         # later exports even when they occur in otherwise unused metadata.
-        return json.loads(payload, parse_constant=reject_constant, parse_float=finite_float)
+        return json.loads(payload, parse_constant=reject_constant, parse_float=finite_float,
+                          object_pairs_hook=unique_object)
     except BackupError:
         raise
     except (UnicodeDecodeError, ValueError, RecursionError) as exc:
@@ -222,7 +231,8 @@ def restore_backup_file(archive_file: BinaryIO) -> dict[str, int]:
         with zipfile.ZipFile(archive_file) as archive:
             files = archive.infolist()
             if (len(files) != 2 or {x.filename for x in files} != {"manifest.json", "transcripts.json"}
-                    or any(x.is_dir() or x.flag_bits & 1 for x in files)):
+                    or any(x.is_dir() or x.flag_bits & 1 or x.orig_filename != x.filename
+                           for x in files)):
                 raise BackupError("Backup ZIP must contain only manifest.json and transcripts.json.")
             if next(x for x in files if x.filename == "manifest.json").file_size > 8192:
                 raise BackupError("Backup manifest is too large.")
@@ -230,7 +240,8 @@ def restore_backup_file(archive_file: BinaryIO) -> dict[str, int]:
                 raise BackupError("Backup transcript data exceeds 100 MB.")
             manifest = _load_json(archive.read("manifest.json"))
             payload = archive.read("transcripts.json")
-    except (zipfile.BadZipFile, EOFError, OSError, RuntimeError, NotImplementedError, zlib.error) as exc:
+    except (zipfile.BadZipFile, EOFError, OSError, RuntimeError, NotImplementedError,
+            UnicodeDecodeError, zlib.error) as exc:
         raise BackupError("Invalid or damaged LinkScribe backup ZIP.") from exc
     if (not isinstance(manifest, dict) or manifest.get("format") != FORMAT or
             type(manifest.get("version")) is not int or manifest["version"] not in SUPPORTED_VERSIONS or
