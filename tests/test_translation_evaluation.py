@@ -153,7 +153,7 @@ def test_evaluator_identifies_translation_override_and_passes_source_language(mo
 
 @pytest.mark.parametrize("text,kind", [
     ("Maria has saved 12 transcripts.", "target_script_missing"),
-    ("Η Μαρία saved twelve transcripts in the local directory.", "substantial_latin_text"),
+    ("Η Μαρία saved 12 transcripts in the local directory.", "substantial_latin_text"),
     ("Η Μαρία αποθήκευσε 12 αρχεία.", "term_not_observed"),
     ("Η Μαρία αποθήκευσε 112 απομαγνητοφωνήσεις.", "number_not_observed"),
 ])
@@ -179,14 +179,50 @@ def test_whole_source_copy_is_a_recorded_adapter_error(monkeypatch, corpus, tmp_
     assert case["semantic_quality"] == "unreviewed"
 
 
-@pytest.mark.parametrize("number", ["5,00:00", "5.000", "50000"])
-def test_number_tokens_do_not_use_substring_matches(monkeypatch, corpus, tmp_path, number):
+def test_locale_equivalent_number_grouping_is_not_flagged(monkeypatch, corpus, tmp_path):
     case = make_case()
+    case["segments"][0]["text"] = "Maria saved 5,000 transcripts."
+    case["reference_translations"] = ["Η Μαρία αποθήκευσε 5.000 απομαγνητοφωνήσεις."]
     case["indicators"]["numbers"] = ["5,000"]
     change_corpus(corpus, [case])
-    install_model(monkeypatch, lambda _: reply(f"Υπάρχουν {number} απομαγνητοφωνήσεις."))
-    report, _ = run(corpus, tmp_path)
-    assert any(flag.get("expected") == "5,000" for flag in report["cases"][0]["review_flags"])
+    translated = "Η Μαρία αποθήκευσε 5.000 απομαγνητοφωνήσεις."
+    install_model(monkeypatch, lambda _: reply(translated))
+    report, code = run(corpus, tmp_path)
+    assert code == 0 and report["automatic_status"] == "pass"
+    assert report["cases"][0]["review_flags"] == []
+
+
+@pytest.mark.parametrize("number", ["5,00:00", "50000"])
+def test_changed_numeric_value_is_adapter_error_and_raw_response_is_retained(
+    monkeypatch, corpus, tmp_path, number
+):
+    case = make_case()
+    case["segments"][0]["text"] = "Maria saved 5,000 transcripts."
+    case["reference_translations"] = ["Η Μαρία αποθήκευσε 5.000 απομαγνητοφωνήσεις."]
+    case["indicators"]["numbers"] = ["5,000"]
+    change_corpus(corpus, [case])
+    translated = f"Η Μαρία αποθήκευσε {number} απομαγνητοφωνήσεις."
+    install_model(monkeypatch, lambda _: reply(translated))
+    report, code = run(corpus, tmp_path)
+    assert code == 1 and report["automatic_status"] == "error"
+    item = report["cases"][0]
+    assert "numeric value" in item["error"]["message"]
+    captured = json.loads(item["requests"][0]["response_json"])
+    assert json.loads(captured["message"]["content"])["translations"] == [translated]
+    assert item["segments"] == case["segments"]
+
+
+def test_number_review_flag_remains_available_when_adapter_is_bypassed(corpus):
+    flags = quality.review_flags(
+        make_case(),
+        [{"text": "Η Μαρία αποθήκευσε 112 απομαγνητοφωνήσεις."}],
+    )
+    assert {
+        "kind": "number_not_observed",
+        "expected": "12",
+        "expected_count": 1,
+        "observed_count": 0,
+    } in flags
 
 
 def test_repeated_numbers_have_occurrence_counts(monkeypatch, corpus, tmp_path):

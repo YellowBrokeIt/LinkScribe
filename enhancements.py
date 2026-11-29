@@ -4,6 +4,7 @@ Audio never goes to Ollama; only transcript text is sent to the configured
 Ollama server. Speaker diarization requires model access and explicit setup.
 """
 from __future__ import annotations
+from collections import Counter
 from contextlib import contextmanager
 from contextvars import ContextVar
 from decimal import Decimal, InvalidOperation
@@ -363,7 +364,6 @@ def _check_translation_scripts(segments: list[dict[str, Any]],
                 )
 
 
-
 _TRANSLATION_NUMBER_PATTERN = re.compile(r"\d+(?:[.,'’\u00a0\u202f ]\d+)*")
 _TRANSLATION_NUMBER_SEPARATORS = set(",.'’ \u00a0\u202f")
 
@@ -436,7 +436,7 @@ def _translation_number_value(token: str, language: str | None) -> Decimal | Non
 
 
 def _translation_number_signature(text: str, language: str | None) -> tuple:
-    """Preserve ordered numeric values; ambiguous forms retain exact digit groups.
+    """Capture numeric values; ambiguous forms retain exact digit groups.
 
     A leading minus is counted only when it is separated from an identifier or
     range hyphen. Punctuation may change between English and Greek grouping,
@@ -472,9 +472,10 @@ def _check_translation_numbers(
     """Reject changed, added or dropped numeric values without mutating source text.
 
     For a known English/Greek source, parse each side using its own locale.
-    Otherwise compare exact ordered digit groups and make no locale assumption.
-    This is a narrow corruption guard, not a check of currency, units, actors,
-    negation, grammar or overall translation meaning.
+    Otherwise compare exact digit groups and make no locale assumption.
+    Compare occurrence counts rather than order because translated clauses may
+    move a value. This does not check currency, units, actors, negation, grammar
+    or overall translation meaning.
     """
     if len(segments) != len(results):
         raise EnhancementError("The translation did not preserve the source segment count.")
@@ -483,7 +484,7 @@ def _check_translation_numbers(
     for original, translated in zip(segments, results):
         before = _translation_number_signature(original["text"], source_locale)
         after = _translation_number_signature(translated["text"], target_locale)
-        if before != after:
+        if Counter(before) != Counter(after):
             raise EnhancementError(
                 "The translation changed, added, or dropped a numeric value. "
                 "It was not saved as a completed translation; the original transcript remains available."

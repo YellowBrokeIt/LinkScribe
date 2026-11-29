@@ -83,7 +83,7 @@ def test_unicode_equivalent_preserved_text_is_not_rewritten(monkeypatch):
 
 def test_technical_latin_greek_symbols_and_numbers_remain_allowed(monkeypatch):
     translated = "Το RZ-58 έδειξε −5,4 °C· µ = 2, 𝐀 = 3, ℝ, 10 m². ✓"
-    assert translate(monkeypatch, "The RZ-58 reading and symbols are recorded.",
+    assert translate(monkeypatch, "The RZ-58 reading was -5.4 °C; µ = 2, A = 3, ℝ, and 10 m² are recorded.",
                      translated)[0]["text"] == translated
 
 

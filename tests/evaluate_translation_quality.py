@@ -274,11 +274,27 @@ def review_flags(case, translated):
         if not any(folded(alternative) in folded(joined) for alternative in term["alternatives"]):
             flags.append({"kind": "term_not_observed", "label": term["label"],
                           "alternatives": term["alternatives"]})
-    tokens = Counter(re.findall(r"(?<!\w)[+-]?\d+(?:[.,:]\d+)*(?!\w)", joined))
-    for number, count in Counter(case.get("indicators", {}).get("numbers", [])).items():
-        if tokens[number] < count:
-            flags.append({"kind": "number_not_observed", "expected": number,
-                          "expected_count": count, "observed_count": tokens[number]})
+    expected_numbers = Counter()
+    expected_labels = {}
+    source_language = case.get("source_language")
+    target_language = case.get("target_language")
+    for number in case.get("indicators", {}).get("numbers", []):
+        for signature in enhancements._translation_number_signature(number, source_language):
+            expected_numbers[signature] += 1
+            expected_labels.setdefault(signature, number)
+    observed_numbers = Counter(
+        signature
+        for text in texts
+        for signature in enhancements._translation_number_signature(text, target_language)
+    )
+    for signature, count in expected_numbers.items():
+        if observed_numbers[signature] < count:
+            flags.append({
+                "kind": "number_not_observed",
+                "expected": expected_labels[signature],
+                "expected_count": count,
+                "observed_count": observed_numbers[signature],
+            })
     return flags
 
 

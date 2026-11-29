@@ -50,7 +50,7 @@ def translate(monkeypatch, source_text, translated_text, *, source_language="en"
         ("The price is 1,234.", "Η τιμή είναι 1.234.", "en", "el"),
         ("The price is 1.234.", "Η τιμή είναι 1,234.", "en", "el"),
         ("Η τιμή είναι 1.234,50.", "The price is 1,234.50.", "el", "en"),
-        ("Η τιμή είναι 1,234.", "The price is 1,234.", "el", "en"),
+        ("Η τιμή είναι 1,234.", "The price is 1.234.", "el", "en"),
         ("Use 5-7 days.", "Χρησιμοποιήστε 5–7 ημέρες.", "en", "el"),
         ("The code is BIP-110.", "Ο κωδικός είναι BIP-110.", "en", "el"),
         ("The loss is -7 units.", "Η απώλεια είναι −7 μονάδες.", "en", "el"),
@@ -81,12 +81,13 @@ def test_equivalent_english_greek_numeric_formats_are_accepted(
         ("The total is 5,000.", "Το σύνολο είναι 5,00.000.", "en", "el"),
         ("The price is 1,234.", "Η τιμή είναι 1,234.", "en", "el"),
         ("The price is 1.234.", "Η τιμή είναι 1.234.", "en", "el"),
-        ("The price is 1,234.", "The price is 1,234.", "el", "en"),
+        ("Η τιμή είναι 1,234.", "The price is 1,234.", "el", "en"),
         ("The total is €84.75.", "Το σύνολο είναι 84,7 €.", "en", "el"),
         ("The total is 5,000.", "Το σύνολο είναι πέντε χιλιάδες.", "en", "el"),
         ("No amount was stated.", "Δεν αναφέρθηκε ποσό 84,75.", "en", "el"),
         ("The loss is -7 units.", "Η απώλεια είναι 7 μονάδες.", "en", "el"),
         ("The total is 5,000.", "Το σύνολο είναι 5.000 και 20.", "en", "el"),
+        ("The total is 12 and 12.", "Το σύνολο είναι 12.", "en", "el"),
     ],
 )
 def test_changed_ambiguous_added_or_dropped_numbers_are_rejected(
@@ -101,6 +102,19 @@ def test_changed_ambiguous_added_or_dropped_numbers_are_rejected(
             target=target,
         )
 
+
+
+def test_numeric_values_may_reorder_when_translation_reorders_clauses(monkeypatch):
+    # This guard preserves the values and their counts; it does not judge which
+    # value belongs to which clause or certify the meaning of the translation.
+    result = translate(
+        monkeypatch,
+        "Maria saved 12 transcripts, not 21.",
+        "Η Μαρία αποθήκευσε 21 απομαγνητοφωνήσεις, όχι 12.",
+        source_language="en",
+        target="el",
+    )
+    assert result[0]["text"] == "Η Μαρία αποθήκευσε 21 απομαγνητοφωνήσεις, όχι 12."
 
 def test_unknown_source_uses_digit_groups_without_guessing_locale(monkeypatch):
     result = translate(
