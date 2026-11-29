@@ -155,7 +155,6 @@ def test_evaluator_identifies_translation_override_and_passes_source_language(mo
     ("Maria has saved 12 transcripts.", "target_script_missing"),
     ("Η Μαρία saved 12 transcripts in the local directory.", "substantial_latin_text"),
     ("Η Μαρία αποθήκευσε 12 αρχεία.", "term_not_observed"),
-    ("Η Μαρία αποθήκευσε 112 απομαγνητοφωνήσεις.", "number_not_observed"),
 ])
 def test_lexical_misses_request_review_without_claiming_execution_failed(monkeypatch, corpus, tmp_path, text, kind):
     install_model(monkeypatch, lambda _: reply(text))

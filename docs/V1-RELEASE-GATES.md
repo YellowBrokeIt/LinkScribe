@@ -43,6 +43,12 @@ execution results from quality approval.
   remains a release blocker, including errors that automatic execution checks
   missed. Faithful summaries, broader Greek/English speech meaning and complete
   application resource fit also remain open.
+- A narrow numeric-consistency guard now rejects changed, added, or dropped
+  English/Greek numeric values before a translation is marked complete, while
+  accepting locale-correct decimal/grouping changes. It does not validate
+  currency, units, names, negation, grammar, or overall meaning; the twelve-case
+  model review above remains a release blocker. See the
+  [numeric-preservation evidence](translation-numeric-preservation-2026-11-29/README.md).
 - The full Dailymotion recording and fixed late-dialogue checks passed; the
   other five live URL attempts were blocked by provider sign-in/access rules.
   These failed acquisitions remain visible and no restriction was bypassed.
