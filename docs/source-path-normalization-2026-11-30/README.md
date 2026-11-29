@@ -17,7 +17,7 @@ The parser now removes exactly one leading path delimiter and at most one option
 - After the correction, the existing 24 source-identity tests plus 14 new path tests passed: **38 passed in 0.05 seconds**.
 - Python bytecode compilation succeeded.
 - Corrected `sources.py` Git blob: `112cf74b379f51b4a0ff13dec1abab0a05c0e0ba`; SHA-256 `7982770450bd86d5c8314967a05d1b2dac8b4aad0b442943b4ce52585712d7d6`.
-- New `tests/test_source_path_slashes.py` Git blob: `505d07a27badc414bbfdc085712f5781b5343a38`; SHA-256 `165bd4a216b13826f7c5a0480bcb5de481db7f4be8554ea797a993874a6c53d2`.
+- New `tests/test_source_path_slashes.py` Git blob: `0771a197b1cc8801da580fdacc2b439fee809bd9`; SHA-256 `dcb3d93334fe1d7abc183a6b61d0c5b1e05d24011b25de2c33d11d8942b889c4`.
 - Existing `tests/test_source_link_identity.py` was not modified; its parent blob `f23de1a9d15e94d6e9bc38416b34c19071352c87` was reproduced exactly in the local harness.
 
 This is a local parser regression checkpoint. No full application import, live provider download, media inference or exact-new-commit hosted suite is claimed. The change is narrowly covered by the real production parser and deterministic no-network tests.
