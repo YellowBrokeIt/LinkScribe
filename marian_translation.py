@@ -10,6 +10,7 @@ import argparse
 from functools import lru_cache
 import gc
 import hashlib
+import http.client
 import importlib.metadata
 import json
 import os
@@ -141,7 +142,7 @@ def _download_archive(spec: dict[str, Any], destination: Path) -> None:
                     raise TranslationError("Translation model download exceeded its size or time limit. Please retry model setup.")
                 output.write(chunk)
                 digest.update(chunk)
-    except (OSError, TimeoutError) as exc:
+    except (OSError, TimeoutError, http.client.HTTPException) as exc:
         raise TranslationError("Unable to download the public translation model. Check the connection and retry; the original transcript is retained.") from exc
     if size != spec["archive_bytes"] or digest.hexdigest() != spec["archive_sha256"]:
         raise TranslationError("The translation model download failed its checksum. No model was installed; retry model setup.")
