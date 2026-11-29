@@ -1417,10 +1417,13 @@ def create_library_highlights(item_id: str, request: Request):
             raise HTTPException(404, "Transcript not found.")
     except ValueError:
         raise HTTPException(409, "The transcript changed during selection. Reload it and try again.") from None
-    saved = library.get(item_id)
-    if saved is None:
-        raise HTTPException(404, "Transcript not found.")
+    # Re-read under the same lock used by editor/delete cache refreshes.
     with lock:
+        saved = library.get(item_id)
+        if saved is None:
+            raise HTTPException(404, "Transcript not found.")
+        if saved.get("highlights") is None:
+            raise HTTPException(409, "The transcript changed during selection. Reload it and try again.")
         if item_id in jobs and jobs[item_id].status == "done":
             _complete_job(item_id, saved, stage="Source highlights saved")
     return saved
