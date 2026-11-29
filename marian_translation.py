@@ -207,13 +207,28 @@ def prepare_model(pair: str, *, repair: bool = False) -> Path:
                 # A repair retains the previous cache until its verified replacement
                 # is ready. It never touches transcripts or another model's directory.
                 if directory.exists():
-                    previous = work / "previous"
-                    directory.rename(previous)
+                    # Keep the old cache outside the disposable preparation directory.
+                    # If both installation and rollback fail, cleanup must not delete it.
+                    backup = Path(tempfile.mkdtemp(prefix=f".repair-{pair}-", dir=root))
+                    previous = backup / "previous"
+                    try:
+                        directory.rename(previous)
+                    except OSError:
+                        shutil.rmtree(backup, ignore_errors=True)
+                        raise
                     try:
                         converted.rename(directory)
                     except OSError:
-                        previous.rename(directory)
+                        try:
+                            previous.rename(directory)
+                        except OSError as rollback_error:
+                            raise TranslationError(
+                                f"Translation model repair could not restore the previous cache. "
+                                f"It is retained at {previous}; restore it to {directory} before retrying."
+                            ) from rollback_error
+                        shutil.rmtree(backup, ignore_errors=True)
                         raise
+                    shutil.rmtree(backup, ignore_errors=True)
                 else:
                     converted.rename(directory)
                 _load_model.cache_clear()
