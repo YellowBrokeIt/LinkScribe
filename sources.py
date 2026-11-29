@@ -40,7 +40,11 @@ def parse_source(raw: str) -> Source:
         host = url.hostname.lower().rstrip(".")
     except (ValueError, TypeError):
         raise ValueError("Use a valid YouTube, Vimeo, or Dailymotion video link.") from None
-    path = url.path.strip("/")
+    # Remove only the URL path delimiter and one optional trailing slash.
+    # strip("/") would collapse malformed repeated slashes into a valid ID.
+    path = url.path[1:] if url.path.startswith("/") else url.path
+    if path.endswith("/"):
+        path = path[:-1]
     parts = path.split("/") if path else []
     if host == "youtu.be":
         video_id = path if len(parts) == 1 else ""

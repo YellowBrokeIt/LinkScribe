@@ -9,7 +9,17 @@ Development continues on `feature/linkscribe-v03-reliability` and draft PR #2.
 The stable branch remains unchanged while the release gates below are open.
 The application version remains **0.3.0**.
 
-## Latest verified state: 28 November 2026
+## Latest exact-head QA review: 29 November 2026
+
+At parent commit [`369d8a2`](https://github.com/YellowBrokeIt/LinkScribe/commit/369d8a2947123f1c0fb8dcebfb8d2824e5a05741), the standard unit/API matrix, fresh Linux launcher, actual Tiny upload pipeline, browser QA and candidate-artifact workflow completed successfully. The independent language QA did **not** pass: [run 46313691720](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/46313691720) completed the real Ollama evaluation but exited with 5 automatic passes, 4 review flags and 3 errors. The three errors were the Bitcoin-amount case and both long-form translation cases; the numeric guard correctly rejected a model conversion of `5,000 sats` to `5,00.000 sats`. The long-form outputs also contain mistranslated or incomplete content.
+
+The same run's smoke integration says execution `PASS`, but marks semantic quality `unreviewed`. Its captured English-to-Greek output mistranslates “transcript”; the English summary copies the instruction phrase `A concise factual summary of the transcript content in English, at most 8 key points`; the Greek summary repeats partial points. A completed HTTP/model response is not a quality pass. The raw artifact is retained as workflow artifact `15331401374`; the independent QA failure remains a release blocker. The default model, prompt, context, numeric guard and acceptance criteria are not being relaxed.
+
+## Current source-link follow-up
+
+The follow-up in this commit fixes `url.path.strip("/")` accepting malformed repeated-slash aliases as valid video IDs. Its exact production parser and no-network regression tests passed locally (38 tests). This narrow parser correction does not establish live provider availability. No hosted rerun was dispatched for this parser-only change because the parent already has full platform/browser/package results and the expensive Ollama job would not resolve this path-normalization risk; exact-new-commit hosted verification is therefore not claimed.
+
+## Historical integrated state: 28 November 2026
 
 The completed application and speaker evidence is saved in
 [checkpoint 6b779db](https://github.com/YellowBrokeIt/LinkScribe/commit/6b779dba8d0ac9a1b099628eadb98db7ad8d894e).
