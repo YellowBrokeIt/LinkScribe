@@ -388,8 +388,8 @@ def _translation_grouped_integer(value: str) -> str | None:
 def _translation_number_value(token: str, language: str | None) -> Decimal | None:
     """Parse a bounded numeric token using English/Greek decimal conventions.
 
-    A single non-locale separator with one or two trailing digits is accepted
-    as a decimal too. Ambiguous or malformed forms are left as exact digit
+    A single non-locale comma or period with one or two trailing digits is
+    accepted as a decimal too. Grouping-only punctuation is never decimal. Ambiguous or malformed forms are left as exact digit
     groups by the caller instead of being guessed.
     """
     if language not in {"en", "el"}:
@@ -422,7 +422,7 @@ def _translation_number_value(token: str, language: str | None) -> Decimal | Non
             return None
 
     separators = [char for char in token if char in _TRANSLATION_NUMBER_SEPARATORS]
-    if len(separators) == 1:
+    if len(separators) == 1 and separators[0] in ".,":
         separator = separators[0]
         integer, fraction = token.split(separator, 1)
         if integer.isdecimal() and fraction.isdecimal() and 1 <= len(fraction) <= 2:
