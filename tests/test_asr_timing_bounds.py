@@ -175,9 +175,11 @@ def test_mixed_batch_keeps_available_exports_and_explains_missing_subtitles(monk
                  processing_metadata={"warnings": ["Preserved earlier warning"]})
     library.save(identifiers[1], "source-b", "Normal", "en", "saved",
                  [{"start": 6.50, "end": 6.54, "text": "Keep source B"}])
-    stored = {"jobs": [{"id": identifier, "source": "source", "title": "Saved", "status": "done", "error": ""}
-                       for identifier in identifiers]}
-    monkeypatch.setattr(batch_store, "get", lambda _: stored)
+    batch_store.create("3" * 32, [{"id": identifier, "source": "source", "title": "Saved"}
+                                  for identifier in identifiers], {})
+    for identifier in identifiers:
+        assert batch_store.mark_item(identifier, "done", library_id=identifier) == "done"
+    batch_store.mark_batch("3" * 32, "done")
     with zipfile.ZipFile(io.BytesIO(app._batch_archive("3" * 32))) as archive:
         names = set(archive.namelist())
         for prefix in ("01_11111111", "02_22222222"):

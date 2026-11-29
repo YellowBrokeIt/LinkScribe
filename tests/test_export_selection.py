@@ -87,9 +87,11 @@ def test_nonzip_api_never_builds_archive_or_unrequested_subtitles(saved, monkeyp
 def test_batch_creates_only_outer_zip_preserves_warnings(saved, monkeypatch):
     job, record = saved
     components = app._exports(record, include_zip=False)
-    monkeypatch.setattr(batch_store, "get", lambda _: {"jobs": [
-        {"id": job.id, "source": record["source"], "title": record["title"], "status": "done", "error": ""}
-    ]})
+    batch_store.create("3" * 32, [
+        {"id": job.id, "source": record["source"], "title": record["title"]}
+    ], {})
+    assert batch_store.mark_item(job.id, "done", library_id=job.id) == "done"
+    batch_store.mark_batch("3" * 32, "done")
     real_zip = zipfile.ZipFile
     opened = []
     def counted(*args, **kwargs):
