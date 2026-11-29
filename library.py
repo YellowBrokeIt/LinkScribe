@@ -136,10 +136,17 @@ def _processing_metadata_json(value: Any) -> str:
         else:
             raise ValueError("Processing metadata contains an unsupported value.")
 
+    # A successful edit adds one fixed boolean marker. Reserve its exact
+    # overhead separately so previously valid provenance remains editable.
+    # No nested marker or arbitrary value receives this allowance.
+    bounded = ({key: entry for key, entry in value.items() if key != "user_edited"}
+               if value.get("user_edited") is True else value)
     try:
-        visit(value)
+        visit(bounded)
         encoded = json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
-        if len(encoded.encode("utf-8")) > 32768:
+        bounded_encoded = (encoded if bounded is value else
+                           json.dumps(bounded, ensure_ascii=False, allow_nan=False, separators=(",", ":")))
+        if len(bounded_encoded.encode("utf-8")) > 32768:
             raise ValueError("Processing metadata exceeds 32 KiB.")
     except (UnicodeError, RecursionError) as exc:
         raise ValueError("Processing metadata is not valid bounded Unicode JSON.") from exc

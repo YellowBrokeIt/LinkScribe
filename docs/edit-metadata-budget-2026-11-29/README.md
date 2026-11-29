@@ -1,0 +1,9 @@
+# Editable metadata at the existing bounds — 2026-11-29
+
+Parent 8a00439a12af8808eeb298fbba58ad3159d21411, draft PR #2. Read the release gates and parent subtitle evidence. The parent tests workflow 46266562507, candidate artifacts 46266555200 and browser QA 46266555106 all completed successfully.
+
+An accepted record could be saved and backed up but could not be edited if provenance occupied exactly 64 root fields, 1024 nodes, or 32768 UTF-8 bytes: update_revision adds user_edited=true, overflowing the validator. The edit was rolled back with ValueError. Account separately for that one fixed top-level boolean marker only (19 bytes maximum overhead including comma). All ordinary metadata field/node/byte/depth constraints and prohibited-field checks remain; nested or non-boolean marker values receive no allowance. No metadata is silently discarded.
+
+Local Python 3.13.5 / pytest 9.0.2 used exact parent library.py blob 7d5f491dfa4f47ce19c52719c30583d7ca11da81 and library_backup.py blob 98a0a55f700900195fc6d4faed3eae72c87e55f7, with real SQLite and actual ZIP backup/restore. Unrelated highlight validation was stubbed to fail if invoked and was not exercised. The baseline had 3 failed, 4 passed (0.16 s), with the three expected metadata validation errors; corrected source had 7 passed (0.10 s). Tests verify original and edited backups, deletion and restoration, repeat edits, Greek Unicode search, stale revision rejection, translation/summary invalidation, unchanged retained metadata, and rejection of extra arbitrary fields, nested markers and credentials.
+
+Locally tested corrected library.py Git blob: 7582d80e125ef16fadb5b46491d515591ea51ff6; test blob: f994a272c0726fa503f49b1e4e66019ed5b0e022. Full hosted app verification pending. Version and acceptance gates unchanged. Bilingual accuracy, generated meaning, provider compatibility and whole-machine resource fit remain open.
