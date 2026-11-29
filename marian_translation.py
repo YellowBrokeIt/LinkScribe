@@ -78,24 +78,40 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _unique_manifest_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate manifest key")
+        result[key] = value
+    return result
+
+
 def _read_manifest(directory: Path, pair: str, *, verify_files: bool) -> dict[str, Any]:
     try:
         if (directory / "manifest.json").stat().st_size > 65536:
             raise ValueError("Manifest is too large")
-        manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
-        if (manifest["format"] != "linkscribe-marian-v1" or manifest["pair"] != pair
+        manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"),
+                              object_pairs_hook=_unique_manifest_object)
+        if (not isinstance(manifest, dict) or manifest["format"] != "linkscribe-marian-v1"
+                or manifest["pair"] != pair
                 or manifest["source"] != MODEL_SPECS[pair]
                 or manifest["quantization"] != "int8"
+                or not isinstance(manifest["files"], dict)
                 or set(manifest["files"]) != RUNTIME_FILES):
             raise ValueError("Model identity mismatch")
         for name, info in manifest["files"].items():
+            if (not isinstance(info, dict) or type(info.get("bytes")) is not int
+                    or info["bytes"] < 0 or not isinstance(info.get("sha256"), str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", info["sha256"])):
+                raise ValueError("Invalid model file metadata")
             path = directory / name
             if path.is_symlink() or not path.is_file() or path.stat().st_size != info["bytes"]:
                 raise ValueError("Model file size mismatch")
             if verify_files and _sha256(path) != info["sha256"]:
                 raise ValueError("Model file checksum mismatch")
         return manifest
-    except (OSError, ValueError, TypeError, KeyError) as exc:
+    except (OSError, ValueError, TypeError, KeyError, RecursionError) as exc:
         raise TranslationError(f"The cached {pair} translator is incomplete or damaged. Run `python -m marian_translation --pair {pair} --repair` to rebuild this model cache.") from exc
 
 
