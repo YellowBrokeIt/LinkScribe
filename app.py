@@ -854,36 +854,35 @@ def _write_batch_archive(batch_id: str, stream: BinaryIO) -> None:
 
     Job workdirs and their temporary exports expire, but the library does not.
     """
-    stored = batch_store.get(batch_id)
-    if stored is None:
-        raise ReadableError("Batch not found in persistent history.")
-    records: list[dict[str, Any]] = []
-    with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for index, item in enumerate(stored["jobs"], start=1):
-            record = library.get(item["id"]) if item["status"] == "done" else None
-            entry = {"number": index, "source": item["source"], "status": item["status"],
-                     "title": record["title"] if record else item["title"],
-                     "error": item["error"], "warnings": [],
-                     "library_id": item["id"] if record else None}
-            if record:
-                prefix = f"{index:02d}_{item['id'][:8]}"
-                available = _exports(record, include_zip=False)
-                saved_warnings = record.get("processing_metadata", {}).get("warnings", [])
-                saved_warnings = [w for w in saved_warnings if isinstance(w, str)] if isinstance(saved_warnings, list) else []
-                export_warnings = available.get("export-notes.txt", b"").decode("utf-8").splitlines()
-                entry["warnings"] = list(dict.fromkeys(saved_warnings + export_warnings))
-                for filename, content in available.items():
-                    if filename.endswith((".txt", ".srt", ".vtt", ".json", ".md")):
-                        archive.writestr(f"{prefix}/{filename}", content)
-            elif item["status"] == "done":
-                entry["status"] = "error"
-                entry["error"] = "Transcript was removed from the library after processing."
-            records.append(entry)
-        manifest = {"batch_id": batch_id, "total": len(records),
-                    "completed": sum(item["status"] in {"done", "error"} for item in records),
-                    "failed": sum(item["status"] == "error" for item in records), "items": records}
-        archive.writestr("batch-report.json", json.dumps(manifest, ensure_ascii=False, indent=2))
-
+    with batch_store.archive_snapshot(batch_id) as (stored, get_record):
+        if stored is None:
+            raise ReadableError("Batch not found in persistent history.")
+        records: list[dict[str, Any]] = []
+        with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for index, item in enumerate(stored["jobs"], start=1):
+                record = get_record(item["id"]) if item["status"] == "done" else None
+                entry = {"number": index, "source": item["source"], "status": item["status"],
+                         "title": record["title"] if record else item["title"],
+                         "error": item["error"], "warnings": [],
+                         "library_id": item["id"] if record else None}
+                if record:
+                    prefix = f"{index:02d}_{item['id'][:8]}"
+                    available = _exports(record, include_zip=False)
+                    saved_warnings = record.get("processing_metadata", {}).get("warnings", [])
+                    saved_warnings = [w for w in saved_warnings if isinstance(w, str)] if isinstance(saved_warnings, list) else []
+                    export_warnings = available.get("export-notes.txt", b"").decode("utf-8").splitlines()
+                    entry["warnings"] = list(dict.fromkeys(saved_warnings + export_warnings))
+                    for filename, content in available.items():
+                        if filename.endswith((".txt", ".srt", ".vtt", ".json", ".md")):
+                            archive.writestr(f"{prefix}/{filename}", content)
+                elif item["status"] == "done":
+                    entry["status"] = "error"
+                    entry["error"] = "Transcript was removed from the library after processing."
+                records.append(entry)
+            manifest = {"batch_id": batch_id, "total": len(records),
+                        "completed": sum(item["status"] in {"done", "error"} for item in records),
+                        "failed": sum(item["status"] == "error" for item in records), "items": records}
+            archive.writestr("batch-report.json", json.dumps(manifest, ensure_ascii=False, indent=2))
 
 def _batch_archive(batch_id: str) -> bytes:
     """In-memory archive helper for callers that explicitly require bytes."""

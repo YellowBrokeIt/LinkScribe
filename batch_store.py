@@ -159,3 +159,22 @@ def recent(limit: int = 50) -> list[dict[str, Any]]:
         rows = conn.execute("""SELECT * FROM batch_queue ORDER BY created_at DESC
                                LIMIT ?""", (min(max(limit, 1), 100),)).fetchall()
         return [_read_batch(conn, row) for row in rows]
+
+
+@contextmanager
+def archive_snapshot(batch_id: str):
+    """Keep journal and streamed transcript reads in one WAL snapshot.
+
+    The reader is valid only inside this context. Read one record at a time
+    instead of retaining every transcript in a potentially large batch.
+    """
+    with _db() as conn:
+        conn.execute("BEGIN")
+        batch = conn.execute("SELECT * FROM batch_queue WHERE id=?", (batch_id,)).fetchone()
+        stored = _read_batch(conn, batch) if batch is not None else None
+
+        def get_record(identifier: str) -> dict[str, Any] | None:
+            row = conn.execute("SELECT * FROM transcripts WHERE id=?", (identifier,)).fetchone()
+            return library._row(row) if row is not None else None
+
+        yield stored, get_record
