@@ -181,10 +181,10 @@ def prepare_model(pair: str, *, repair: bool = False) -> Path:
             import sentencepiece  # noqa: F401: check all required runtime packages before downloading.
         except ImportError as exc:
             raise TranslationError("Install the core dependencies from requirements.txt, including sentencepiece, for local English/Greek translation.") from exc
-        root.mkdir(parents=True, exist_ok=True)
-        if shutil.disk_usage(root).free < 2_200_000_000:
-            raise TranslationError("Translation model setup needs about 2.2 GB of temporary free disk space. The final model uses about 250 MB per direction.")
         try:
+            root.mkdir(parents=True, exist_ok=True)
+            if shutil.disk_usage(root).free < 2_200_000_000:
+                raise TranslationError("Translation model setup needs about 2.2 GB of temporary free disk space. The final model uses about 250 MB per direction.")
             with tempfile.TemporaryDirectory(prefix=".prepare-", dir=root) as temporary:
                 work = Path(temporary)
                 archive = work / "source.zip"
