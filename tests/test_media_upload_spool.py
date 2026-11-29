@@ -121,10 +121,46 @@ def test_copy_failure_releases_job_directory_and_spool(monkeypatch):
             raise OSError("simulated spool read failure")
 
     incoming = FailingRead(b"audio")
-    with pytest.raises(OSError, match="simulated spool read failure"):
+    with pytest.raises(HTTPException) as error:
         app.submit_upload(Request({"type": "http", "headers": []}),
                           UploadFile(incoming, filename="clip.wav"),
                           "en", "small", True, False, "none", False, False)
+    assert error.value.status_code == 503
+    assert error.value.detail == "Processing storage is unavailable."
     assert incoming.closed
     assert not app.jobs
     assert not list(app.DATA_DIR.iterdir())
+
+
+def test_multipart_storage_failure_returns_503_and_retry_succeeds(monkeypatch):
+    existing = app._new_job(source="uploaded:existing.wav")
+    existing_input = existing.workdir / "input.wav"
+    existing_input.write_bytes(b"existing")
+    original_open = Path.open
+    submitted = []
+
+    def failing_open(path, mode="r", *args, **kwargs):
+        if path.name == "input.wav" and mode == "wb":
+            raise OSError("private storage error")
+        return original_open(path, mode, *args, **kwargs)
+
+    def start(job, worker, target, *options):
+        submitted.append(target.read_bytes())
+        return {"id": job.id}
+
+    monkeypatch.setattr(app, "_start_job", start)
+    with TestClient(site()) as client:
+        with monkeypatch.context() as fault:
+            fault.setattr(Path, "open", failing_open)
+            response = post(client, b"new audio")
+        assert response.status_code == 503
+        assert response.json() == {"detail": "Processing storage is unavailable."}
+        assert not submitted
+        assert set(app.jobs) == {existing.id}
+        assert list(app.DATA_DIR.iterdir()) == [existing.workdir]
+        assert existing_input.read_bytes() == b"existing"
+        response = post(client, b"new audio")
+        assert response.status_code == 200, response.text
+        assert response.json()["id"] in app.jobs
+        assert submitted == [b"new audio"]
+        assert existing_input.read_bytes() == b"existing"
