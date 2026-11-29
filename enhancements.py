@@ -411,12 +411,14 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
     if source == target or not any(segment["text"].strip() for segment in segments):
         return [dict(segment) for segment in segments]
     if translation_backend() == "marian":
-        from marian_translation import TranslationError, translate_segments as translate_locally
+        from marian_translation import TranslationError, release_model, translate_segments as translate_locally
         try:
             return _translation_result(segments, translate_locally(segments, source, target),
                                        source, target)
         except TranslationError as exc:
             raise EnhancementError(str(exc)) from exc
+        finally:
+            release_model()
     profile = translation_profile()
     if profile != "json":
         if source not in {"en", "el"}:

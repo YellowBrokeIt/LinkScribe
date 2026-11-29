@@ -214,3 +214,42 @@ def test_invalid_backend_is_not_silently_replaced(monkeypatch):
     monkeypatch.setenv("LINKSCRIBE_TRANSLATION_BACKEND", "misspelled")
     with pytest.raises(enhancements.EnhancementError, match="marian or ollama"):
         enhancements.translate_segments([{"text": "source"}], "el", source_language="en")
+
+
+@pytest.mark.parametrize("failure", [False, True])
+def test_application_releases_native_translation_model_after_phase(monkeypatch, failure):
+    from functools import lru_cache
+    import weakref
+
+    references = []
+    calls = []
+
+    class Engine:
+        def __init__(self):
+            self.cycle = self
+            references.append(weakref.ref(self))
+
+        def translate_batch(self, tokens, **kwargs):
+            calls.append(tokens)
+            if failure:
+                raise RuntimeError("native decoder failure")
+            return [SimpleNamespace(hypotheses=[list("Καλημέρα") + ["</s>"]]) for _ in tokens]
+
+    @lru_cache(maxsize=1)
+    def load(*args):
+        return Engine(), Characters(), Characters()
+
+    monkeypatch.setattr(mt, "_load_model", load)
+    monkeypatch.setenv("LINKSCRIBE_TRANSLATION_BACKEND", "marian")
+    source = [{"start": 1, "end": 2, "text": "Good morning", "speaker": "A"}]
+    before = copy.deepcopy(source)
+    if failure:
+        with pytest.raises(enhancements.EnhancementError, match="could not finish"):
+            enhancements.translate_segments(source, "el", source_language="en")
+    else:
+        assert enhancements.translate_segments(source, "el", source_language="en") == [
+            {**source[0], "text": "Καλημέρα"}]
+    assert source == before and len(calls) == 1
+    assert load.cache_info().currsize == 0
+    if not failure:
+        assert references[0]() is None

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 from functools import lru_cache
+import gc
 import hashlib
 import importlib.metadata
 import json
@@ -235,6 +236,13 @@ def _load_model(pair: str, root: str, threads: int):
         raise
     except (ImportError, OSError, RuntimeError, ValueError) as exc:
         raise TranslationError("The local English/Greek translator could not start. Check its model setup and dependencies.") from exc
+
+
+def release_model() -> None:
+    """Drop the native translator cache at the end of an application phase."""
+    if _load_model.cache_info().currsize:
+        _load_model.cache_clear()
+        gc.collect()
 
 
 def model_details(source: str, target: str) -> dict[str, Any]:
