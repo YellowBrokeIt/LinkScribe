@@ -179,6 +179,9 @@ def get_processing_warnings(identifiers: list[str]) -> dict[str, list[str]]:
     result = {}
     connection = _connect()
     try:
+        # Keep every chunk in the same WAL read snapshot. Closing the
+        # connection ends the read transaction even if decoding fails.
+        connection.execute("BEGIN")
         # Recent batch history can contain up to 1,000 items; keep each query
         # below the parameter limit of older supported SQLite builds.
         for offset in range(0, len(identifiers), 500):
