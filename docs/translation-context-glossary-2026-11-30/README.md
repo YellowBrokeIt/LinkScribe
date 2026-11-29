@@ -61,3 +61,15 @@ candidate's pending workflow results are not counted. The source was corrected
 to use the actual word-boundary expression. The five request-builder tests
 remain the acceptance check for this helper; the corrected exact-head hosted
 run must pass before any prompt effect is discussed.
+
+
+## Second implementation correction
+
+The exact-head hosted logs for `9a42d76` showed that the initial fix corrected
+the opening word boundary but left the closing boundary double-escaped in both
+English regexes. The new request-builder test therefore still failed on
+Python 3.11 and 3.13 (1,096 passed, 1 failed, 54 subtests). The production
+matcher now uses a single real word boundary at both ends of each expression.
+The local normalized-context probe was rerun for the English audio case, the
+Greek audio case and all three negative controls. The corrected exact-head
+hosted run is still required; neither earlier candidate's results are counted.

@@ -9,6 +9,14 @@ Development continues on `feature/linkscribe-v03-reliability` and draft PR #2.
 The stable branch remains unchanged while the release gates below are open.
 The application version remains **0.3.0**.
 
+## Translation matcher follow-up — 30 November 2026
+
+The `9a42d76` logs showed that the first regex correction fixed the opening
+word boundary but left both closing boundaries double-escaped. The same
+request-builder regression failed on Python 3.11 and 3.13. The source now uses
+single real boundaries at both ends. The prior candidate remains superseded;
+the new exact-head tests and actual model run are pending.
+
 ## Translation prompt implementation correction — 30 November 2026
 
 The first prompt-candidate commit `f427ab1` had a double-escaped Python word
