@@ -25,11 +25,16 @@ def parse_source(raw: str) -> Source:
     raw = raw.strip()
     if not raw or len(raw) > 2048 or any(ord(c) < 32 for c in raw):
         raise ValueError("Enter one valid video link (2048 characters or fewer).")
-    if raw.startswith(("youtu.be/", "youtube.com/", "www.youtube.com/", "m.youtube.com/", "vimeo.com/", "www.vimeo.com/", "dailymotion.com/", "www.dailymotion.com/", "dai.ly/")):
+    if raw.partition("/")[0].lower() in {
+        "youtu.be", "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com",
+        "www.youtube-nocookie.com", "vimeo.com", "www.vimeo.com", "player.vimeo.com",
+        "dailymotion.com", "www.dailymotion.com", "dai.ly",
+    }:
         raw = "https://" + raw
     try:
         url = urlsplit(raw)
-        if (url.scheme not in {"https", "http"} or not url.hostname or url.username or url.password
+        if (url.scheme not in {"https", "http"} or not url.hostname
+                or url.username is not None or url.password is not None
                 or url.port is not None or url.fragment and len(url.fragment) > 1024):
             raise ValueError
         host = url.hostname.lower().rstrip(".")
@@ -41,7 +46,11 @@ def parse_source(raw: str) -> Source:
         video_id = path if len(parts) == 1 else ""
     elif host in {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"}:
         if path == "watch":
-            video_id = parse_qs(url.query).get("v", [""])[0]
+            # Never silently select one video from an ambiguous watch URL.
+            values = parse_qs(url.query, keep_blank_values=True).get("v", [])
+            if len(values) > 1:
+                raise ValueError("Use a YouTube watch link with exactly one video ID.")
+            video_id = values[0] if values else ""
         elif len(parts) == 2 and parts[0] in {"shorts", "live", "embed"}:
             video_id = parts[1]
         else:
