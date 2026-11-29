@@ -19,6 +19,10 @@ The same run's smoke integration says execution `PASS`, but marks semantic quali
 
 The follow-up in this commit fixes `url.path.strip("/")` accepting malformed repeated-slash aliases as valid video IDs. Its exact production parser and no-network regression tests passed locally (38 tests). This narrow parser correction does not establish live provider availability. No hosted rerun was dispatched for this parser-only change because the parent already has full platform/browser/package results and the expensive Ollama job would not resolve this path-normalization risk; exact-new-commit hosted verification is therefore not claimed.
 
+## Current summary-output follow-up
+
+The 29 November real Ollama artifact exposed an accepted instruction echo in the summary field: `A concise factual summary of the transcript content in English, at most 8 key points`. The current follow-up rejects that exact template after Unicode/whitespace normalization while retaining legitimate summaries that quote the words inside a sentence. Four focused function-harness tests pass locally. This guard does not establish semantic quality, repair the repetitive Greek summary, or fix the three translation errors. No model, prompt, schema or acceptance threshold is changed; no expensive model rerun was dispatched for this narrow validation guard.
+
 ## Historical integrated state: 28 November 2026
 
 The completed application and speaker evidence is saved in

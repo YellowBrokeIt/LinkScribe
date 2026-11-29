@@ -868,6 +868,13 @@ def _summary_title(response: Any, source: str | None) -> str:
     return title[:120]
 
 
+_SUMMARY_INSTRUCTION_ECHO = re.compile(
+    r"a concise factual summary of the transcript content in (?:english|greek), "
+    r"at most \d+ key points\.?",
+    re.IGNORECASE,
+)
+
+
 def _summary_result(response: Any, chapters: list[dict[str, Any]]) -> dict[str, Any]:
     if (not isinstance(response, dict) or not isinstance(response.get("summary"), str)
             or not response["summary"].strip() or len(response["summary"]) > 12000
@@ -877,12 +884,18 @@ def _summary_result(response: Any, chapters: list[dict[str, Any]]) -> dict[str, 
                    for point in response["key_points"])):
         raise EnhancementError("Ollama did not return a valid summary.")
     try:
-        response["summary"].encode("utf-8")
+        summary = response["summary"].strip()
+        normalized_summary = " ".join(unicodedata.normalize("NFKC", summary).split())
+        if _SUMMARY_INSTRUCTION_ECHO.fullmatch(normalized_summary):
+            raise EnhancementError(
+                "Ollama returned an instruction placeholder instead of a factual summary."
+            )
+        summary.encode("utf-8")
         for point in response["key_points"]:
             point.encode("utf-8")
     except UnicodeError as exc:
         raise EnhancementError("Ollama returned invalid Unicode in a summary.") from exc
-    return {"summary": response["summary"].strip(),
+    return {"summary": summary,
             "key_points": [point.strip() for point in response["key_points"]],
             "chapters": chapters}
 
