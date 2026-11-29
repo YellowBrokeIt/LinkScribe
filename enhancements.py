@@ -6,8 +6,10 @@ Ollama server. Speaker diarization requires model access and explicit setup.
 from __future__ import annotations
 from contextlib import contextmanager
 from contextvars import ContextVar
+from decimal import Decimal, InvalidOperation
 import json
 import os
+import re
 from pathlib import Path
 import unicodedata
 import urllib.error
@@ -361,6 +363,133 @@ def _check_translation_scripts(segments: list[dict[str, Any]],
                 )
 
 
+
+_TRANSLATION_NUMBER_PATTERN = re.compile(r"\d+(?:[.,'’\u00a0\u202f ]\d+)*")
+_TRANSLATION_NUMBER_SEPARATORS = set(",.'’ \u00a0\u202f")
+
+
+def _translation_ascii_digits(value: str) -> str:
+    """Normalize Unicode decimal digits without changing their numeric value."""
+    return "".join(str(unicodedata.digit(char)) for char in value)
+
+
+def _translation_grouped_integer(value: str) -> str | None:
+    """Read an integer with conventional three-digit grouping, if unambiguous."""
+    parts = re.split(r"[.,'’ \u00a0\u202f]", value)
+    if not parts or any(not part.isdecimal() for part in parts):
+        return None
+    if len(parts) == 1:
+        return _translation_ascii_digits(parts[0])
+    if not 1 <= len(parts[0]) <= 3 or any(len(part) != 3 for part in parts[1:]):
+        return None
+    return "".join(_translation_ascii_digits(part) for part in parts)
+
+
+def _translation_number_value(token: str, language: str | None) -> Decimal | None:
+    """Parse a bounded numeric token using English/Greek decimal conventions.
+
+    A single non-locale separator with one or two trailing digits is accepted
+    as a decimal too. Ambiguous or malformed forms are left as exact digit
+    groups by the caller instead of being guessed.
+    """
+    if language not in {"en", "el"}:
+        return None
+    decimal_separator = "." if language == "en" else ","
+    separator_count = token.count(decimal_separator)
+    if separator_count == 1:
+        integer, fraction = token.rsplit(decimal_separator, 1)
+        if fraction.isdecimal():
+            integer_digits = _translation_grouped_integer(integer)
+            if integer_digits is not None:
+                try:
+                    return Decimal(integer_digits + "." + _translation_ascii_digits(fraction))
+                except InvalidOperation:
+                    return None
+    elif separator_count > 1:
+        grouped = _translation_grouped_integer(token)
+        if grouped is not None:
+            try:
+                return Decimal(grouped)
+            except InvalidOperation:
+                return None
+        return None
+
+    grouped = _translation_grouped_integer(token)
+    if grouped is not None:
+        try:
+            return Decimal(grouped)
+        except InvalidOperation:
+            return None
+
+    separators = [char for char in token if char in _TRANSLATION_NUMBER_SEPARATORS]
+    if len(separators) == 1:
+        separator = separators[0]
+        integer, fraction = token.split(separator, 1)
+        if integer.isdecimal() and fraction.isdecimal() and 1 <= len(fraction) <= 2:
+            try:
+                return Decimal(
+                    _translation_ascii_digits(integer) + "." + _translation_ascii_digits(fraction)
+                )
+            except InvalidOperation:
+                return None
+    return None
+
+
+def _translation_number_signature(text: str, language: str | None) -> tuple:
+    """Preserve ordered numeric values; ambiguous forms retain exact digit groups.
+
+    A leading minus is counted only when it is separated from an identifier or
+    range hyphen. Punctuation may change between English and Greek grouping,
+    but a locale-ambiguous value is rejected rather than silently reinterpreted.
+    """
+    signature = []
+    for match in _TRANSLATION_NUMBER_PATTERN.finditer(text):
+        start = match.start()
+        sign = ""
+        if start and text[start - 1] in "-−":
+            sign_start = start - 1
+            previous = text[sign_start - 1] if sign_start else ""
+            if not previous or not (previous.isalnum() or previous == "_"):
+                sign = "-"
+        token = match.group()
+        value = _translation_number_value(token, language)
+        if value is None:
+            groups = tuple(
+                _translation_ascii_digits(group) for group in re.findall(r"\d+", token)
+            )
+            signature.append(("digits", sign, groups))
+        else:
+            signature.append(("number", sign, value))
+    return tuple(signature)
+
+
+def _check_translation_numbers(
+    segments: list[dict[str, Any]],
+    results: list[dict[str, Any]],
+    source: str | None,
+    target: str,
+) -> None:
+    """Reject changed, added or dropped numeric values without mutating source text.
+
+    For a known English/Greek source, parse each side using its own locale.
+    Otherwise compare exact ordered digit groups and make no locale assumption.
+    This is a narrow corruption guard, not a check of currency, units, actors,
+    negation, grammar or overall translation meaning.
+    """
+    if len(segments) != len(results):
+        raise EnhancementError("The translation did not preserve the source segment count.")
+    source_locale = source if source in {"en", "el"} else None
+    target_locale = target if source_locale else None
+    for original, translated in zip(segments, results):
+        before = _translation_number_signature(original["text"], source_locale)
+        after = _translation_number_signature(translated["text"], target_locale)
+        if before != after:
+            raise EnhancementError(
+                "The translation changed, added, or dropped a numeric value. "
+                "It was not saved as a completed translation; the original transcript remains available."
+            )
+
+
 def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, Any]],
                         source: str | None, target: str) -> list[dict[str, Any]]:
     """Do not advertise a copied transcript as a separate language result.
@@ -382,6 +511,7 @@ def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, 
             "the original text unchanged. The original transcript remains available."
         )
     _check_translation_scripts(segments, results)
+    _check_translation_numbers(segments, results, source, target)
     return results
 
 
