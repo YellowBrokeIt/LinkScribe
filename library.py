@@ -9,6 +9,7 @@ import math
 import sqlite3
 import unicodedata
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -20,41 +21,54 @@ DB_FILE = Path(__file__).resolve().parent / "data" / "library.sqlite3"
 def _connect():
     DB_FILE.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(DB_FILE, timeout=30)
-    connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA busy_timeout=30000")
-    connection.execute("PRAGMA journal_mode=WAL")
-    connection.execute("""CREATE TABLE IF NOT EXISTS transcripts (
-      id TEXT PRIMARY KEY,
-      source TEXT NOT NULL,
-      title TEXT NOT NULL,
-      language TEXT NOT NULL,
-      method TEXT NOT NULL,
-      segments TEXT NOT NULL,
-      plain_text TEXT NOT NULL,
-      translations TEXT NOT NULL DEFAULT '{}',
-      summary TEXT,
-      highlights TEXT,
-      processing_metadata TEXT NOT NULL DEFAULT '{}',
-      created_at REAL NOT NULL,
-      updated_at REAL NOT NULL
-    )""")
-    if "processing_metadata" not in {row[1] for row in connection.execute("PRAGMA table_info(transcripts)")}:
-        try:
-            connection.execute("ALTER TABLE transcripts ADD COLUMN processing_metadata TEXT NOT NULL DEFAULT '{}'")
-        except sqlite3.OperationalError:
-            # Another local connection may have completed this additive migration.
-            if "processing_metadata" not in {row[1] for row in connection.execute("PRAGMA table_info(transcripts)")}:
-                connection.close()
-                raise
-    if "highlights" not in {row[1] for row in connection.execute("PRAGMA table_info(transcripts)")}:
-        try:
-            connection.execute("ALTER TABLE transcripts ADD COLUMN highlights TEXT")
-        except sqlite3.OperationalError:
-            if "highlights" not in {row[1] for row in connection.execute("PRAGMA table_info(transcripts)")}:
-                connection.close()
-                raise
-    connection.execute("CREATE INDEX IF NOT EXISTS idx_transcripts_created ON transcripts(created_at DESC)")
+    try:
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA busy_timeout=30000")
+        connection.execute("PRAGMA journal_mode=WAL")
+        connection.execute("""CREATE TABLE IF NOT EXISTS transcripts (
+          id TEXT PRIMARY KEY,
+          source TEXT NOT NULL,
+          title TEXT NOT NULL,
+          language TEXT NOT NULL,
+          method TEXT NOT NULL,
+          segments TEXT NOT NULL,
+          plain_text TEXT NOT NULL,
+          translations TEXT NOT NULL DEFAULT '{}',
+          summary TEXT,
+          highlights TEXT,
+          processing_metadata TEXT NOT NULL DEFAULT '{}',
+          created_at REAL NOT NULL,
+          updated_at REAL NOT NULL
+        )""")
+        if "processing_metadata" not in {row[1] for row in connection.execute("PRAGMA table_info(transcripts)")}:
+            try:
+                connection.execute("ALTER TABLE transcripts ADD COLUMN processing_metadata TEXT NOT NULL DEFAULT '{}'")
+            except sqlite3.OperationalError:
+                # Another local connection may have completed this additive migration.
+                if "processing_metadata" not in {row[1] for row in connection.execute("PRAGMA table_info(transcripts)")}:
+                    raise
+        if "highlights" not in {row[1] for row in connection.execute("PRAGMA table_info(transcripts)")}:
+            try:
+                connection.execute("ALTER TABLE transcripts ADD COLUMN highlights TEXT")
+            except sqlite3.OperationalError:
+                if "highlights" not in {row[1] for row in connection.execute("PRAGMA table_info(transcripts)")}:
+                    raise
+        connection.execute("CREATE INDEX IF NOT EXISTS idx_transcripts_created ON transcripts(created_at DESC)")
+    except BaseException:
+        connection.close()
+        raise
     return connection
+
+
+@contextmanager
+def _transaction():
+    """Commit or roll back, then release the connection even on errors."""
+    connection = _connect()
+    try:
+        with connection:
+            yield connection
+    finally:
+        connection.close()
 
 
 def _row(row: sqlite3.Row) -> dict[str, Any]:
@@ -140,7 +154,7 @@ def save(identifier: str, source: str, title: str, language: str, method: str,
     metadata_json = _processing_metadata_json(processing_metadata)
     if highlights is not None:
         validate_highlights(highlights, segments)
-    with _connect() as connection:
+    with _transaction() as connection:
         connection.execute("""INSERT INTO transcripts
           (id,source,title,language,method,segments,plain_text,translations,summary,processing_metadata,highlights,created_at,updated_at)
           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
@@ -153,7 +167,7 @@ def save(identifier: str, source: str, title: str, language: str, method: str,
 
 def set_highlights(identifier: str, highlights: dict[str, Any]) -> bool:
     """Bind derived excerpts to the current source atomically, preserving edits."""
-    with _connect() as connection:
+    with _transaction() as connection:
         connection.execute("BEGIN IMMEDIATE")
         row = connection.execute("SELECT segments,updated_at FROM transcripts WHERE id=?", (identifier,)).fetchone()
         if row is None:
@@ -166,7 +180,7 @@ def set_highlights(identifier: str, highlights: dict[str, Any]) -> bool:
 
 
 def get(identifier: str) -> dict[str, Any] | None:
-    with _connect() as connection:
+    with _transaction() as connection:
         row = connection.execute("SELECT * FROM transcripts WHERE id=?", (identifier,)).fetchone()
     return _row(row) if row else None
 
@@ -210,7 +224,7 @@ def list_page(query: str = "", limit: int = 50, *, before: tuple[float, str] | N
     limit = min(max(int(limit), 1), 100)
     clauses = []
     parameters = []
-    with _connect() as connection:
+    with _transaction() as connection:
         if query:
             # SQLite LIKE folds ASCII only; preserve literal Unicode search.
             connection.create_function("linkscribe_search_key", 1, _search_key, deterministic=True)
@@ -252,7 +266,7 @@ def _next_revision(previous: float) -> float:
 def update_revision(identifier: str, title: str, segments: list[dict[str, Any]],
                     *, expected_updated_at: float | None = None) -> float | None:
     # Caller validates IDs, segment count, timestamps, and text constraints.
-    with _connect() as connection:
+    with _transaction() as connection:
         connection.execute("BEGIN IMMEDIATE")
         existing = connection.execute("SELECT processing_metadata,updated_at FROM transcripts WHERE id=?", (identifier,)).fetchone()
         if existing is None:
@@ -279,6 +293,6 @@ def update(identifier: str, title: str, segments: list[dict[str, Any]]) -> bool:
 
 
 def delete(identifier: str) -> bool:
-    with _connect() as connection:
+    with _transaction() as connection:
         result = connection.execute("DELETE FROM transcripts WHERE id=?", (identifier,))
         return result.rowcount > 0
