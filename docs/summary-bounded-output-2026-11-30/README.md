@@ -49,3 +49,22 @@ The logs identify stale test doubles and expectations, not a production exceptio
 The exact candidate archive was downloaded from the successful GitHub artifact workflow and extracted locally. On Python 3.13.5, the three affected tests first reproduced the hosted failures (`3 failed, 1 passed`). After the correction, the complete focused summary/feature/robustness set passed: **82 tests passed**; an additional summary evaluator/prompt/placeholder/memory set passed **33 tests**. The full repository suite was not run locally because this container does not have `yt_dlp`; no network dependency installation was attempted.
 
 This correction changes test fixtures and expectations only. The bounded production schema, 384-token intermediate budget, 2,048-token direct/final budget, model, input limits, timeout, corpus and release gates are unchanged. Exact-head cross-platform tests and a fresh real Ollama run are required before the bounded-generation experiment can be accepted. No summary, translation or v1.0 gate is closed by this test correction.
+
+
+## Exact-head 7dc284b regression and correction — 30 November 2026
+
+The corrected 7dc284b exact-head runs passed candidate source-archive creation and fresh archive installation, fresh Linux startup, and browser QA. The cross-platform unit/API matrix still failed one test on all three operating systems and both independent Python versions: test_long_summary_keeps_every_note_during_reduction expected four chapter starts after its fixture had deliberately been expanded to eight source segments to exercise multiple bounded reduction groups. The production result correctly returned all eight source-derived chapters. Logs: [push run 46396252637](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/46396252637), [PR run 46396264740](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/46396264740), [independent QA 46396252775](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/46396252775).
+
+The assertion is corrected to expect the eight original source starts 0, 10, 20, 30, 40, 50, 60, 70. This is a stale test expectation, not a production chapter defect. The exact candidate archive and the complete local focused suites are being rerun before another hosted checkpoint. The real-audio and Ollama jobs were skipped because the unit/API prerequisite failed; the bounded maxLength behavior and six-case Qwen summary corpus therefore remain unverified. No release gate is closed.
+
+## Manual review of retained pre-boundary summary outputs
+
+The previous actual Qwen 3 4B artifact (run 46362631001, artifact 15352777531; summary-evaluation.json SHA-256 a4d612b088f03e0a971a3cb20bc07bb1ce08d97b6be933686663a237d37117c0) was manually inspected to guide the next prompt work. This review is separate from the evaluator's structural checks:
+
+- The Greek bicycle-workshop summary preserves the broad counts and pending purchase, but contains repeated non-native morphology and agreement errors (for example ποδήλατα ελεγχθήκαν, 2 ποδήλατα ανάγκη καινούρια καλώδια, Προσφορά δεν πληρωθεί). It is not acceptable as polished Greek output.
+- The Greek quotation/correction summary begins with Σύνολο 4 κλειδιά while eight key points follow; the summary also uses awkward list fragments rather than natural prose.
+- The English consent summary is largely a restatement of the source. Its eight key points stop before Beatrice's final booking/quotation checks, although those actions are present in the full summary.
+- The long English board-game summary includes both the provisional East Hall/14 September/36-person proposal and the later West Hall/21 September/28-place plan. The later plan is mentioned, but the key points omit it, so a skim reader can retain the superseded plan.
+- The long Greek photo-archive case did not reach final synthesis/persistence before the prior Ollama endpoint disconnected. It is not a successful summary.
+
+These observations make the next quality work clear: natural Greek sentence generation, concise summaries, explicit supersession of earlier proposals by later confirmed decisions, and key-point selection across the entire source rather than first-chunk bias. The 420-character map/reduce cap is not assumed to fix these semantic problems; the new exact-head model output must be reviewed.

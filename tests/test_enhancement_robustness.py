@@ -139,7 +139,7 @@ def test_long_summary_keeps_every_note_during_reduction(monkeypatch):
     assert len(reductions) >= 2  # Eight bounded notes exceed the 3,200-byte reduction input.
     assert all(len(request.encode("utf-8")) <= enhancements.MAX_SUMMARY_INPUT_BYTES
                for request in reductions)
-    assert [chapter["start"] for chapter in result["chapters"]] == [0, 10, 20, 30]
+    assert [chapter["start"] for chapter in result["chapters"]] == list(range(0, 80, 10))
 
 
 @pytest.mark.parametrize("notes", ["", "   ", "x" * (enhancements.MAX_SUMMARY_NOTE_CHARS + 1), "x" * 5001])

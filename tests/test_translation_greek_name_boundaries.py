@@ -60,6 +60,37 @@ def test_shared_prefix_shortening_between_two_names_is_rejected():
         ai._translation_result(source, target, "el", "en")
 
 
+def test_distinct_names_collapsed_to_one_complete_name_are_rejected():
+    # Exact output retained from the real Qwen 3 4B run 46362631001.
+    source = [
+        {"start": 0.5, "end": 5.0,
+         "text": "Ο Νίκος έστειλε το κείμενο στην Ελένη, όχι στην Έλενα."},
+        {"start": 5.0, "end": 10.5,
+         "text": "Η Ελένη είναι η μεταφράστρια. Ο Νίκος κάνει την ηχογράφηση και η Έλενα ελέγχει τους υπότιτλους."},
+    ]
+    target = [
+        {"start": 0.5, "end": 5.0,
+         "text": "Nick sent the text to Elena, not to Elena."},
+        {"start": 5.0, "end": 10.5,
+         "text": "Elena is the translator. Nick does the audio recording and Elena checks the subtitles."},
+    ]
+    with pytest.raises(ai.EnhancementError, match="collapsed distinct Greek personal names"):
+        ai._translation_result(source, target, "el", "en")
+
+
+def test_distinct_names_collapsed_across_segments_are_rejected():
+    source = [
+        {"start": 0, "end": 2, "text": "Η Ελένη έστειλε το κείμενο."},
+        {"start": 2, "end": 4, "text": "Η Έλενα έλεγξε τους υπότιτλους."},
+    ]
+    target = [
+        {"start": 0, "end": 2, "text": "Elena sent the text."},
+        {"start": 2, "end": 4, "text": "Elena checked the subtitles."},
+    ]
+    with pytest.raises(ai.EnhancementError, match="collapsed distinct Greek personal names"):
+        ai._translation_result(source, target, "el", "en")
+
+
 def test_complete_distinct_transliterations_are_accepted():
     source = [{
         "start": 0, "end": 5,

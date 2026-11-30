@@ -167,6 +167,47 @@ def test_rejected_translation_keeps_original_library_and_exports_with_warning(
     assert "Hello world" in client.get(f"/api/library/{job_id}/download/txt").text
 
 
+def test_collapsed_greek_names_warn_and_preserve_original_library_and_exports(client, monkeypatch):
+    source_segments = [
+        {"start": 0.5, "end": 5.0,
+         "text": "Ο Νίκος έστειλε το κείμενο στην Ελένη, όχι στην Έλενα."},
+        {"start": 5.0, "end": 10.5,
+         "text": "Η Ελένη είναι η μεταφράστρια. Ο Νίκος κάνει την ηχογράφηση και η Έλενα ελέγχει τους υπότιτλους."},
+    ]
+    monkeypatch.setattr(module, "_download_source_audio", fake_audio)
+    monkeypatch.setattr(module, "_recognize", lambda *_args, **_kwargs:
+                        module.RecognitionResult(source_segments, "el"))
+    monkeypatch.setattr(module, "translate_segments", enhancements.translate_segments)
+    for name in ("LINKSCRIBE_TRANSLATION_MODEL", "LINKSCRIBE_TRANSLATION_BACKEND", "LINKSCRIBE_OLLAMA_MODEL"):
+        monkeypatch.delenv(name, raising=False)
+
+    def duplicate_name_reply(payload):
+        encoded = payload["messages"][1]["content"].split("JSON input: ", 1)[1]
+        items = json.loads(encoded)
+        translated = [
+            "Nick sent the text to Elena, not to Elena.",
+            "Elena is the translator. Nick does the audio recording and Elena checks the subtitles.",
+        ]
+        return {"translations": [translated[item["id"]] for item in items]}
+
+    monkeypatch.setattr(enhancements, "_ollama", duplicate_name_reply)
+    response = client.post("/api/link", data={"url": VALID_VIMEO, "mode": "audio",
+        "consent": "true", "target_language": "en"})
+    assert response.status_code == 200
+    job_id = response.json()["id"]
+    job = client.get(f"/api/jobs/{job_id}").json()
+    assert job["status"] == "done" and not job["extras"]["translation_language"]
+    assert any("collapsed distinct Greek personal names" in warning for warning in job["warnings"])
+    record = client.get(f"/api/library/{job_id}").json()
+    assert record["segments"] == source_segments and record["translations"] == {}
+    assert client.get(f"/api/jobs/{job_id}/download/translation_txt").status_code == 404
+    assert "Ελένη" in client.get(f"/api/library/{job_id}/download/txt").text
+    module.jobs.clear()
+    reloaded = client.get(f"/api/library/{job_id}").json()
+    assert reloaded["segments"] == source_segments and reloaded["translations"] == {}
+    assert "Έλενα" in client.get(f"/api/library/{job_id}/download/txt").text
+
+
 def test_batch_is_one_queue_slot_and_continues_after_failure(client,monkeypatch):
     install_fake_models(monkeypatch)
     monkeypatch.setattr(module,"_captions",lambda ident,lang:([{"start":0,"end":1,"text":"Caption content"}],"en"))

@@ -139,3 +139,28 @@ alternate spellings beyond the conservative transliteration, or long-form
 semantic translation. No model, prompt, provider policy, frozen corpus,
 resource cap, or release threshold changed; no v1.0 gate is closed.
 
+
+
+## Full-name collision discovered in actual Qwen output — 30 November 2026
+
+A later retained translation artifact exposed a different failure from the already guarded Ele / Elena prefix shortening. In the exact-head independent run [46362631001](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/46362631001), artifact [15352777531](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/46362631001/artifacts/15352777531), the frozen dev-el-en-people-and-roles case had two distinct source names and roles:
+
+- Ο Νίκος έστειλε το κείμενο στην Ελένη, όχι στην Έλενα.
+- Η Ελένη είναι η μεταφράστρια. Ο Νίκος κάνει την ηχογράφηση και η Έλενα ελέγχει τους υπότιτλους.
+
+Ollama 0.40.12 with the unchanged qwen3:4b model returned:
+
+- Nick sent the text to Elena, not to Elena.
+- Elena is the translator. Nick does the audio recording and Elena checks the subtitles.
+
+The actual translation-evaluation.json has SHA-256 b73c8ee55da402ec527ea0e38a725daca7423fa751a3718d0e600edab9905105. The case was automatically flagged for review and its semantic quality remained unreviewed; it is direct evidence of a name-identity/role collapse, not an accepted translation.
+
+### Production guard added
+
+The transcript-wide guard now checks a second, distinct failure shape: when two distinct article-linked Greek names share a conservative Latin prefix, the output contains only one of their known full target forms. This catches Ελένη/Έλενα both becoming Elena. The existing shared-prefix-shortening check runs first, preserving its original diagnostic for Ele / Elena. The reviewed full English equivalent Helen remains allowed for Ελένη when the other person is rendered as Elena. The alternative list is intentionally tiny and evidence-backed; this is not general name recognition or transliteration.
+
+Two direct regressions replay the exact retained source/output and the same collapse across separate source/target segments. An application/API regression feeds the actual bad translation through the link pipeline and verifies that the job remains usable with a visible warning, no completed translation in SQLite or exports, and the original Greek transcript intact after clearing in-memory job state. Existing complete Eleni/Elena and Helen/Elena tests remain.
+
+Local verification on the exact candidate source plus the published 7dc284b test corrections: 243 translation boundary/model/name/numeric/duration/video tests and 82 summary/feature/robustness tests passed, with 33 additional summary evaluator/prompt/placeholder/memory tests passed. The full repository suite is reserved for hosted verification because the local container lacks yt_dlp.
+
+The new guard has not yet been published or run in the hosted matrix/model job. It can only reject this narrow observed collision; it does not prove that the names, roles or the rest of a translation are semantically correct. No English/Greek quality or v1.0 gate is closed.

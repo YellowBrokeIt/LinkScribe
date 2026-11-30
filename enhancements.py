@@ -738,6 +738,13 @@ def _greek_article_name_forms(text: str) -> list[str]:
     return list(dict.fromkeys(forms))
 
 
+# Only add established, context-appropriate English equivalents backed by a
+# frozen regression case. This is deliberately not a general name translator.
+_GREEK_NAME_ENGLISH_ALTERNATIVES = {
+    "eleni": frozenset({"helen"}),
+}
+
+
 def _check_translation_greek_name_roles(
     segments: list[dict[str, Any]], results: list[dict[str, Any]],
     source: str | None, target: str,
@@ -784,6 +791,22 @@ def _check_translation_greek_name_roles(
                     "The translation shortened distinct Greek personal names to a shared prefix. "
                     "It was not saved as a completed translation; the original transcript remains available."
                 )
+
+            # A different failure shape is two distinct source names both
+            # becoming the same complete target name (for example Ελένη and
+            # Έλενα both becoming Elena). Check only explicit source-derived
+            # forms and a tiny reviewed alias set; unknown equivalents remain
+            # outside this conservative guard.
+            left_targets = {left, *_GREEK_NAME_ENGLISH_ALTERNATIVES.get(left, ())}
+            right_targets = {right, *_GREEK_NAME_ENGLISH_ALTERNATIVES.get(right, ())}
+            if left_targets.isdisjoint(right_targets):
+                left_present = bool(left_targets.intersection(transcript_words))
+                right_present = bool(right_targets.intersection(transcript_words))
+                if left_present != right_present:
+                    raise EnhancementError(
+                        "The translation collapsed distinct Greek personal names into one English form. "
+                        "It was not saved as a completed translation; the original transcript remains available."
+                    )
 
 _ENGLISH_DURATION = re.compile(
     r"\b(?:take|takes|took|last|lasts|lasted|need|needs|needed|require|requires|required)\s+"
