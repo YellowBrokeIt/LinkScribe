@@ -837,3 +837,14 @@ The existing independent Qwen 3 4B run on `bb4bee3` remains a separate
 unmodified run; its result must still be reviewed. No model, prompt, decoding,
 provider rule, corpus, resource cap or acceptance threshold changed. No
 translation or v1.0 gate is closed.
+
+
+### Exact-source regex correction before hosted verification
+
+Inspection of the candidate source caught doubled raw-string escapes in the
+article-to-English-`the` check before hosted tests. The expression was
+corrected to actual regex boundaries in `76e756e`. The existing
+`The Nikos` regression is the direct check. Local replay after correction
+rejects that case, accepts the neuter common-noun control, and retains the
+expected outcomes for the seven swap/collision/pronoun/name cases. Hosted
+cross-platform and browser verification remain pending; no gate is closed.
