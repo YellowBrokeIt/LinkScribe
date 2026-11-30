@@ -56,6 +56,16 @@ syntax test in the follow-up candidate; its actual two-language model run is
 still required.
 
 
+The follow-up exact-head candidate `5bc6edd` also passed
+[hosted workflow 46338511085](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/46338511085):
+Ubuntu passed 1,106 tests and 54 subtests; Windows and macOS each passed 1,100
+tests and 54 subtests, skipping only six Linux-specific process controls. The
+new smoke-script AST test passed in all three environments. This verifies the
+diagnostic harness syntax and structural suite, not a live Ollama run. The
+summary prompt's effect on actual Qwen output remains unverified.
+
+
+
 
 ## Translation matcher follow-up — 30 November 2026
 

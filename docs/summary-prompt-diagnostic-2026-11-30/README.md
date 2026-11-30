@@ -104,3 +104,18 @@ warning is also present, and adds a syntax test for the smoke script itself.
 These small harness corrections require their own exact-head hosted test. No
 actual Ollama generation was run on the new prompt in this workflow; model
 compliance and semantic quality remain unverified.
+
+## Follow-up exact-head structural result
+
+The follow-up source checkpoint `5bc6edd3fdb485ba3f4f833f1f693c136e3ad528`
+completed [hosted workflow 46338511085](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/46338511085):
+Ubuntu passed 1,106 tests and 54 subtests; Windows and macOS each passed 1,100
+tests and 54 subtests, with six Linux-specific process-control tests skipped on
+each non-Linux platform. All three jobs succeeded. The added AST test confirmed
+that the revised real-model smoke script parses on all three platforms.
+
+This run did not start Ollama or execute the two-language smoke. The prompt's
+effect on generated summaries, actual translation quality and the smoke
+report's live export checks remain unverified. The next actual local-model run
+must be inspected from its retained request/response artifact; no semantic
+approval follows from this structural result.
