@@ -196,9 +196,72 @@ def expected_source_request(group):
     return "\n".join(rendered)
 
 
+def effective_summary_requests(case, requests):
+    """Allow only the documented single Greek intermediate length recovery.
+
+    Keep every raw request in the artifact. Collapse a failed attempt for source
+    and phase accounting only if its immediate inference successor is the same
+    request with the exact compact schema, and all later notes stay compact.
+    """
+    inference = [item for item in requests if item.get("kind") != "control"]
+    effective = []
+    compact = False
+
+    def schema_for(phase, *, compact):
+        properties = {"notes": {"type": "string", "minLength": 1,
+                                "maxLength": 220 if compact else 420}}
+        if phase == "map":
+            properties["chapter_title"] = {"type": "string", "minLength": 1,
+                                          "maxLength": 60 if compact else 120}
+        return {"type": "object", "properties": properties,
+                "required": list(properties), "additionalProperties": False}
+
+    for index, event in enumerate(inference):
+        phase = event.get("phase")
+        response = event.get("response_json")
+        length_failure = isinstance(response, dict) and response.get("done_reason") == "length"
+        if length_failure:
+            if (compact or case.get("source_language") != "el" or phase not in {"map", "reduce"}
+                    or index + 1 >= len(inference)):
+                return None
+            request = event.get("request", {})
+            following = inference[index + 1]
+            if (request.get("format") != schema_for(phase, compact=False)
+                    or request.get("options", {}).get("num_predict") != 384
+                    or following.get("phase") != phase
+                    or following.get("timeout_seconds") != event.get("timeout_seconds")):
+                return None
+            expected = deepcopy(request)
+            expected["format"] = schema_for(phase, compact=True)
+            if following.get("request") != expected:
+                return None
+            compact = True
+            continue
+        if compact and phase in {"map", "reduce"}:
+            request = event.get("request", {})
+            if (request.get("format") != schema_for(phase, compact=True)
+                    or request.get("options", {}).get("num_predict") != 384
+                    or not isinstance(response, dict) or response.get("done") is not True
+                    or not event.get("response_evidence_available")):
+                return None
+            try:
+                fields = json.loads(response["message"]["content"])
+                for name, spec in request["format"]["properties"].items():
+                    value = fields[name]
+                    if not isinstance(value, str) or not value.strip() or len(value) > spec["maxLength"]:
+                        return None
+            except (KeyError, TypeError, ValueError):
+                return None
+        effective.append(event)
+    return effective
+
+
 def source_requests_preserve_source(case, chunks, requests):
     """Check both lossless indexed reconstruction and exact observed prompt text."""
-    source_calls = [item for item in requests if item["phase"] in {"map", "direct"}]
+    effective = effective_summary_requests(case, requests)
+    if effective is None:
+        return False
+    source_calls = [item for item in effective if item["phase"] in {"map", "direct"}]
     expected = [expected_source_request(group) for group in chunks]
     actual = [item["request"]["messages"][-1]["content"] for item in source_calls]
     return bool(chunks) and source_coverage(case, chunks) and actual == expected
@@ -209,8 +272,9 @@ def inspect_case(case, record, requests, payloads, source_chunks):
     starts = {item["start"] for item in case["segments"]}
     chapters = summary.get("chapters", [])
     chapter_starts = list(dict.fromkeys(group[0]["start"] for group in source_chunks))[:100]
-    phases = [item["phase"] for item in requests if item["kind"] == "inference"]
-    phase_sequence = (phases == ["direct"] if len(source_chunks) == 1 else
+    effective = effective_summary_requests(case, requests)
+    phases = [item["phase"] for item in (effective or []) if item["kind"] == "inference"]
+    phase_sequence = effective is not None and (phases == ["direct"] if len(source_chunks) == 1 else
                       phases == ["map"] * len(source_chunks) + ["reduce"] * phases.count("reduce") + ["synthesis"])
     text = "\n".join((f"{item['speaker']}: " if item.get("speaker") else "")
                      + item["text"].strip().replace("\r", " ").replace("\n", " ")

@@ -23,6 +23,10 @@ class EnhancementError(Exception):
     pass
 
 
+class _OllamaResponseLimit(EnhancementError):
+    """The local model explicitly exhausted its generation budget."""
+
+
 MAX_OLLAMA_RESPONSE_BYTES = 2 * 1024 * 1024
 # These are serialized UTF-8 byte limits, not tokenizer-specific token counts.
 # Leave output headroom for English -> Greek expansion at 2048 generated tokens.
@@ -222,7 +226,7 @@ def _ollama(payload: dict[str, Any]) -> Any:
         if phase is not None and phase["task"] == task:
             phase["responses"] += 1
         if response.get("done_reason") == "length":
-            raise EnhancementError("Ollama reached its response limit. Try a smaller task or a different model.")
+            raise _OllamaResponseLimit("Ollama reached its response limit. Try a smaller task or a different model.")
         if "done" in response and response["done"] is not True:
             raise EnhancementError("Ollama returned an incomplete response. Try again or use a different model.")
         content = response["message"]["content"]
@@ -1102,18 +1106,44 @@ def summarize_segments(segments: list[dict[str, Any]],
                      "Do not fill the available space for its own sake. "
                      "Read the whole input before writing. Retain later confirmed decisions, "
                      "corrections and their conditions before less important background. ")
+    # A Greek note can exhaust the token budget before completing its JSON,
+    # even with a soft character target. Switch to a stricter grammar only
+    # after an explicit length failure. At most one extra inference is allowed
+    # for the entire summary, and no partial response is ever consumed.
+    compact_mode = False
+
+    def intermediate(system: str, text: str, *, include_chapter: bool = False):
+        nonlocal compact_mode
+
+        def request():
+            schema = _summary_note_schema(include_chapter=include_chapter, compact=compact_mode)
+            return _summary_call(system, text, response_schema=schema,
+                                 num_predict=MAX_SUMMARY_INTERMEDIATE_PREDICT)
+
+        try:
+            response = request()
+        except _OllamaResponseLimit:
+            if source != "el" or compact_mode:
+                raise
+            compact_mode = True
+            response = request()
+        if compact_mode:
+            # Some runtimes ignore schema limits. Reject rather than truncate
+            # a fact or accept the same overlong response through another path.
+            _validate_compact_summary_response(response, include_chapter=include_chapter)
+        return response
+
     notes: list[str] = []
     chapters: list[dict[str, Any]] = []
     chapter_starts: set[float] = set()
     for group in chunks:
-        response = _summary_call(
+        response = intermediate(
             "Extract concrete facts from this excerpt into notes and give a short topical chapter_title. "
             + note_grounding + compact_notes +
             "Keep the selected facts in chronological order. "
             "Return only JSON matching the supplied schema.",
             _summary_excerpt(group),
-            response_schema=_summary_note_schema(include_chapter=True),
-            num_predict=MAX_SUMMARY_INTERMEDIATE_PREDICT,
+            include_chapter=True,
         )
         notes.append(_summary_note(response, MAX_SUMMARY_NOTE_BYTES))
         start = group[0]["start"]
@@ -1131,13 +1161,11 @@ def summarize_segments(segments: list[dict[str, Any]],
         previous_size = len("\n\n".join(notes).encode("utf-8"))
         compressed = []
         for group in _summary_note_groups(notes):
-            response = _summary_call(
+            response = intermediate(
                 "Condense these chronological notes, retaining final decisions and "
                 "their conditions when later notes correct earlier proposals. " + note_grounding +
                 compact_notes + "Return only JSON matching the supplied schema.",
                 "\n\n".join(group),
-                response_schema=_summary_note_schema(),
-                num_predict=MAX_SUMMARY_INTERMEDIATE_PREDICT,
             )
             compressed.append(_summary_note(response, MAX_SUMMARY_REDUCED_NOTE_BYTES))
         reduction_rounds += 1
@@ -1160,6 +1188,8 @@ def summarize_segments(segments: list[dict[str, Any]],
 # claims about the outer API JSON's escaping overhead.
 MAX_SUMMARY_INPUT_BYTES = 3200
 MAX_SUMMARY_NOTE_CHARS = 420
+MAX_COMPACT_SUMMARY_NOTE_CHARS = 220
+MAX_COMPACT_SUMMARY_TITLE_CHARS = 60
 # Four bytes per Unicode code point is a conservative UTF-8 upper bound.
 MAX_SUMMARY_NOTE_BYTES = MAX_SUMMARY_NOTE_CHARS * 4
 MAX_SUMMARY_REDUCED_NOTE_BYTES = MAX_SUMMARY_NOTE_BYTES
@@ -1287,14 +1317,28 @@ def _summary_result_schema(*, include_chapter: bool = False) -> dict[str, Any]:
             "required": list(properties), "additionalProperties": False}
 
 
-def _summary_note_schema(*, include_chapter: bool = False) -> dict[str, Any]:
+def _summary_note_schema(*, include_chapter: bool = False, compact: bool = False) -> dict[str, Any]:
     properties: dict[str, Any] = {
-        "notes": {"type": "string", "minLength": 1, "maxLength": MAX_SUMMARY_NOTE_CHARS},
+        "notes": {"type": "string", "minLength": 1, "maxLength": (
+            MAX_COMPACT_SUMMARY_NOTE_CHARS if compact else MAX_SUMMARY_NOTE_CHARS)},
     }
     if include_chapter:
-        properties["chapter_title"] = {"type": "string", "minLength": 1, "maxLength": 120}
+        properties["chapter_title"] = {"type": "string", "minLength": 1, "maxLength": (
+            MAX_COMPACT_SUMMARY_TITLE_CHARS if compact else 120)}
     return {"type": "object", "properties": properties,
             "required": list(properties), "additionalProperties": False}
+
+
+def _validate_compact_summary_response(response: Any, *, include_chapter: bool) -> None:
+    if not isinstance(response, dict):
+        raise EnhancementError("Ollama did not return valid compact summary notes.")
+    limits = {"notes": MAX_COMPACT_SUMMARY_NOTE_CHARS}
+    if include_chapter:
+        limits["chapter_title"] = MAX_COMPACT_SUMMARY_TITLE_CHARS
+    for field, limit in limits.items():
+        text = response.get(field)
+        if not isinstance(text, str) or not text.strip() or len(text) > limit:
+            raise EnhancementError("Ollama did not return valid compact summary notes.")
 
 
 def _summary_call(system: str, text: str,
