@@ -41,7 +41,7 @@ def test_short_or_already_isolated_ending_does_not_add_map():
     assert len(enhancements._summary_source_chunks(_source(8, "x" * 410))) == 2
 
 
-@pytest.mark.parametrize("language,target", [("el-GR", 220), ("en", 300)])
+@pytest.mark.parametrize("language,target", [("el-GR", 150), ("en", 300)])
 def test_compact_intermediate_prompt_keeps_hard_contract(monkeypatch, language, target):
     calls = []
 

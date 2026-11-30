@@ -1114,7 +1114,8 @@ def summarize_segments(segments: list[dict[str, Any]],
         "Do not add an unstated recipient, owner, responsible person or causal relationship. "
         "Prioritize decisions, constraints and assigned actions over background detail. "
         "Never describe the summarization task, restate these instructions, or output a generic "
-        "placeholder. Any final summary or key point must be a concrete fact from the transcript; "
+        "placeholder. Return source facts, not JSON type labels or schema descriptions. "
+        "Any final summary or key point must be a concrete fact from the transcript; "
         "key points must be distinct, complete propositions, not fragments or repetitions. "
         + language_rule
     )
@@ -1142,7 +1143,8 @@ def summarize_segments(segments: list[dict[str, Any]],
         "negation, permission limits and the specific governed actions (record, publish, use, disclose). "
         "Distinguish completed actions, plans and unanswered questions; do not invent people, "
         "ownership or causal links. Prioritize final decisions, constraints and assigned actions. "
-        "Never describe the summarization task or restate instructions. " + language_rule
+        "Never describe the summarization task or restate instructions. "
+        "Return source facts and a topical title, not JSON type labels or schema descriptions. " + language_rule
     )
     if any(part.get("speaker") for chunk in chunks for part in chunk):
         note_grounding += ("Speaker labels are annotations; preserve attribution when relevant, "
@@ -1150,9 +1152,9 @@ def summarize_segments(segments: list[dict[str, Any]],
     # Aim below the hard schema limit; Greek text can use more tokens per
     # character. Leave headroom for JSON and chapter titles without increasing
     # the existing generation or request limits.
-    note_target = 220 if source == "el" else 300
+    note_target = 150 if source == "el" else 300
     compact_notes = (f"Aim for {note_target} characters of notes, using short complete factual sentences. "
-                     "Do not fill the available space for its own sake. "
+                     "Finish each sentence before the character limit; do not fill the available space for its own sake. "
                      "Read the whole input before writing. Retain later confirmed decisions, "
                      "corrections and their conditions before less important background. ")
     # A Greek note can exhaust the token budget before completing its JSON,
@@ -1412,6 +1414,11 @@ def _validate_compact_summary_response(response: Any, *, include_chapter: bool) 
         text = response.get(field)
         if not isinstance(text, str) or not text.strip() or len(text) > limit:
             raise EnhancementError("Ollama did not return valid compact summary notes.")
+    note = response["notes"]
+    # The retained Greek run hit exactly 220 characters on five notes,
+    # each ending mid-sentence or mid-word despite a successful JSON stop.
+    if len(note) == MAX_COMPACT_SUMMARY_NOTE_CHARS and not note.rstrip().rstrip('»”\"’)]').endswith(('.', '!', '?', ';', '…')):
+        raise EnhancementError("Ollama returned possibly truncated compact summary notes at the character limit.")
 
 
 def _summary_call(system: str, text: str,
@@ -1425,7 +1432,23 @@ def _summary_call(system: str, text: str,
         payload["response_schema"] = response_schema
     if num_predict is not None:
         payload["num_predict"] = num_predict
-    return _ollama(payload)
+    response = _ollama(payload)
+    if isinstance(response, dict):
+        source_text = " ".join(unicodedata.normalize("NFKC", text).casefold().split())
+        fields = [response.get(field) for field in ("notes", "chapter_title", "summary")]
+        if isinstance(response.get("key_points"), list):
+            fields.extend(response["key_points"])
+        for field in fields:
+            if not isinstance(field, str):
+                continue
+            normalized = " ".join(unicodedata.normalize("NFKC", field).casefold().split())
+            # Exact observed schema labels only; a real programming transcript
+            # may legitimately discuss these terms, so check the supplied text.
+            if normalized in {"string", "array of strings"} and not re.search(
+                r"(?<!\w)" + re.escape(normalized) + r"(?!\w)", source_text
+            ):
+                raise EnhancementError("Ollama returned a schema placeholder instead of source content.")
+    return response
 
 
 def _summary_note(response: Any, maximum: int) -> str:
