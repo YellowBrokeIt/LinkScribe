@@ -157,3 +157,28 @@ def test_complete_distinct_names_across_source_segments_are_accepted():
     ]
     assert ai._translation_result(source, target, "el", "en") == target
 
+
+
+def test_distinct_names_swapped_across_segments_are_rejected():
+    source = [
+        {"start": 0, "end": 2, "text": "Η Ελένη έστειλε το κείμενο."},
+        {"start": 2, "end": 4, "text": "Η Έλενα έλεγξε τους υπότιτλους."},
+    ]
+    target = [
+        {"start": 0, "end": 2, "text": "Elena sent the text."},
+        {"start": 2, "end": 4, "text": "Eleni checked the subtitles."},
+    ]
+    with pytest.raises(ai.EnhancementError, match="changed the identity of a distinct Greek personal name"):
+        ai._translation_result(source, target, "el", "en")
+
+
+def test_a_distinct_name_may_be_replaced_by_a_pronoun_without_false_collision():
+    source = [
+        {"start": 0, "end": 2, "text": "Η Ελένη έστειλε το κείμενο."},
+        {"start": 2, "end": 4, "text": "Η Έλενα έλεγξε τους υπότιτλους."},
+    ]
+    target = [
+        {"start": 0, "end": 2, "text": "She sent the text."},
+        {"start": 2, "end": 4, "text": "Elena checked the subtitles."},
+    ]
+    assert ai._translation_result(source, target, "el", "en") == target
