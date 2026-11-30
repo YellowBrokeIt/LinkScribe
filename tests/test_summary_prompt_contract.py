@@ -40,18 +40,17 @@ def capture_transport(monkeypatch, respond):
         assert timeout == 240
         assert body["model"] == "unit-summary-protocol"
         assert body["stream"] is False and body["think"] is False
-        assert body["options"] == {"temperature": 0, "num_ctx": 8192,
-                                   "num_predict": 2048, "num_thread": 4}
         assert [message["role"] for message in body["messages"]] == ["system", "user"]
         assert len(body["messages"][1]["content"].encode("utf-8")) <= 3200
         system = body["messages"][0]["content"]
-        if isinstance(body["format"], dict):
-            stage = "direct" if "chapter_title" in body["format"]["properties"] else "final"
-        elif system.startswith("Summarize a transcript excerpt factually."):
-            stage = "notes"
+        properties = body["format"].get("properties", {})
+        if "notes" in properties:
+            stage = "notes" if "chapter_title" in properties else "reduce"
         else:
-            assert system.startswith("Condense these chronological notes,")
-            stage = "reduce"
+            stage = "direct" if "chapter_title" in properties else "final"
+        expected_predict = 384 if stage in {"notes", "reduce"} else 2048
+        assert body["options"] == {"temperature": 0, "num_ctx": 8192,
+                                   "num_predict": expected_predict, "num_thread": 4}
         assert observer.summary_request_phase(body, control=False) == {
             "direct": "direct", "notes": "map", "reduce": "reduce", "final": "synthesis"}[stage]
         calls.append({"stage": stage, "body": body})
@@ -109,13 +108,15 @@ def test_notes_reduction_and_final_keep_complete_inputs_coordinates_and_unloads(
 
     def respond(stage, body):
         if stage == "notes":
-            note = f"NOTE_{len(notes)} " + "α" * 1100
+            prefix = f"NOTE_{len(notes)} "
+            note = prefix + "α" * (420 - len(prefix))
             notes.append(note)
             return {"notes": note, "chapter_title": f"Section {len(notes)}"}
         if stage == "reduce":
             user = body["messages"][1]["content"]
-            assert user in notes
-            shortened = user.split()[0]
+            members = user.split("\n\n")
+            assert members and all(member in notes for member in members)
+            shortened = " ".join(member.split()[0] for member in members)
             reduced.append(shortened)
             return {"notes": shortened}
         assert stage == "final"
@@ -127,15 +128,19 @@ def test_notes_reduction_and_final_keep_complete_inputs_coordinates_and_unloads(
     maps = [call["body"] for call in calls if call["stage"] == "notes"]
     reductions = [call["body"] for call in calls if call["stage"] == "reduce"]
     finals = [call["body"] for call in calls if call["stage"] == "final"]
-    assert len(maps) == len(reductions) == 4 and len(finals) == 1
+    assert len(maps) == 4 and len(reductions) == 2 and len(finals) == 1
     assert [body["messages"][1]["content"] for body in maps] == [
         f"[{segment['start']:.1f}s] [speaker=\"Speaker 3\"] {segment['text']}" for segment in source]
     assert all(LITERAL_EXAMPLES in body["messages"][1]["content"] for body in maps)
-    assert all(body["format"] == "json" and body["messages"][0]["content"].endswith(
-        "Return only JSON with the string fields `notes` and `chapter_title`.") for body in maps)
-    assert [body["messages"][1]["content"] for body in reductions] == notes
+    assert all(body["format"] == enhancements._summary_note_schema(include_chapter=True)
+               and body["messages"][0]["content"].endswith("Return only JSON matching the supplied schema.")
+               for body in maps)
+    assert all(body["format"] == enhancements._summary_note_schema()
+               for body in reductions)
+    assert [body["messages"][1]["content"] for body in reductions] == [
+        "\n\n".join(notes[:3]), notes[3]]
     assert finals[0]["messages"][1]["content"] == "\n\n".join(reduced)
-    assert reduced == [f"NOTE_{index}" for index in range(4)]
+    assert reduced == ["NOTE_0 NOTE_1 NOTE_2", "NOTE_3"]
     assert_result_schema(finals[0]["format"], direct=False)
     assert finals[0]["messages"][0]["content"].endswith("Return only JSON matching the supplied schema.")
     inference = [call for call in calls if call["stage"] != "unload"]

@@ -8,6 +8,15 @@ import pytest
 import enhancements
 
 
+def _summary_stage(payload):
+    properties = payload.get("response_schema", {}).get("properties", {})
+    if "notes" in properties:
+        return "map" if "chapter_title" in properties else "reduce"
+    if "key_points" in properties:
+        return "direct" if "chapter_title" in properties else "final"
+    return "unknown"
+
+
 def test_short_source_has_one_direct_call_with_known_language(monkeypatch):
     source = [{"start": 0.5, "end": 4, "text": "Η Άνθη περιμένει ακόμη.", "speaker": "Speaker 1"},
               {"start": 4, "end": 7, "text": "Δεν έχει εγκρίνει την αλλαγή.", "speaker": "Speaker 2"}]
@@ -45,13 +54,13 @@ def test_oversized_unicode_segment_reaches_all_maps_without_new_times(monkeypatc
     def respond(payload):
         calls.append(deepcopy(payload))
         system, user = [item["content"] for item in payload["messages"]]
-        if "chapter_title" in system:
+        if _summary_stage(payload) == "map":
             return {"notes": f"Τμήμα {len(calls)} διατηρήθηκε.", "chapter_title": "Ενότητα"}
         return {"summary": "Διατηρήθηκαν τα τμήματα.", "key_points": ["Η τελική απόφαση παραμένει."]}
 
     monkeypatch.setattr(enhancements, "_ollama", respond)
     result = enhancements.summarize_segments(source, source_language="el")
-    maps = [call for call in calls if "chapter_title" in call["messages"][0]["content"]]
+    maps = [call for call in calls if _summary_stage(call) == "map"]
     assert [call["messages"][1]["content"] for call in maps] == [enhancements._summary_excerpt(c) for c in chunks]
     assert all(len(call["messages"][1]["content"].encode("utf-8")) <= enhancements.MAX_SUMMARY_INPUT_BYTES
                for call in calls)
@@ -76,8 +85,8 @@ def test_greek_notes_are_reduced_within_byte_budget_without_dropping_later_notes
     def respond(payload):
         system, user = [item["content"] for item in payload["messages"]]
         all_calls.append(payload)
-        if "chapter_title" in system:
-            note = f"MARKER_{len(maps)} " + "α" * 1050
+        if _summary_stage(payload) == "map":
+            note = f"MARKER_{len(maps)} " + "α" * 400
             maps.append(user)
             return {"notes": note, "chapter_title": "Μέρος"}
         if "Condense" in system:
@@ -134,52 +143,62 @@ def test_valid_large_contractions_can_fit_after_multiple_bounded_reductions(monk
     requests = []
     source_calls = 0
     reduction_sizes = []
+    reduction_groups = {}
 
     def respond(payload):
         nonlocal source_calls
-        system, user = [item["content"] for item in payload["messages"]]
+        user = payload["messages"][1]["content"]
         requests.append(payload)
-        if "chapter_title" in system:
-            note = f"MARKER_{source_calls} " + "x" * 2000
+        if _summary_stage(payload) == "map":
+            marker = f"MARKER_{source_calls}"
             source_calls += 1
+            note = marker + "🙂" * (420 - len(marker))
             return {"notes": note, "chapter_title": "Section"}
-        if "Condense" in system:
-            markers = " ".join(re.findall(r"MARKER_\d+", user))
-            # A useful contraction above the former arbitrary 1200-byte limit.
-            note = markers + " " + "x" * (1500 - len(markers) - 1)
+        if _summary_stage(payload) == "reduce":
+            group_size = len(user.split("\n\n"))
+            reduction_groups[group_size] = reduction_groups.get(group_size, 0) + 1
+            markers = re.findall(r"MARKER_\d+", user)
+            target_chars = 350 if group_size == 1 else 250 if group_size == 2 else 100
+            note = " ".join(markers)
+            note += "🙂" * (target_chars - len(note))
             reduction_sizes.append(len(note.encode("utf-8")))
             return {"notes": note}
         return {"summary": user, "key_points": ["All original note markers remain."]}
 
     monkeypatch.setattr(enhancements, "_ollama", respond)
     source = [{"start": index * 10, "end": index * 10 + 5, "text": f"SOURCE_{index} " + "x" * 2100}
-              for index in range(4)]
+              for index in range(8)]
     result = enhancements.summarize_segments(source, "en")
-    assert reduction_sizes and all(size == 1500 for size in reduction_sizes)
-    assert len(reduction_sizes) > 4  # More than one reduction round was needed.
-    assert all(f"MARKER_{index}" in result["summary"] for index in range(4))
+    assert source_calls == 8
+    assert reduction_groups == {1: 9, 2: 4, 3: 1}
+    assert len(reduction_sizes) == 14
+    assert all(size <= enhancements.MAX_SUMMARY_NOTE_BYTES for size in reduction_sizes)
+    assert all(f"MARKER_{index}" in result["summary"] for index in range(8))
     assert all(len(call["messages"][1]["content"].encode("utf-8")) <= enhancements.MAX_SUMMARY_INPUT_BYTES
                for call in requests)
+
+
 
 
 def test_nonshrinking_reducer_stops_without_unbounded_retry(monkeypatch):
     phases = []
 
     def respond(payload):
-        system, user = [item["content"] for item in payload["messages"]]
-        if "chapter_title" in system:
+        if _summary_stage(payload) == "map":
             phases.append("map")
-            return {"notes": "α" * 1050, "chapter_title": "Ενότητα"}
-        assert "Condense" in system
+            return {"notes": "🙂" * 420, "chapter_title": "Ενότητα"}
+        assert _summary_stage(payload) == "reduce"
         phases.append("reduce")
-        return {"notes": user}
+        return {"notes": payload["messages"][1]["content"]}
 
     monkeypatch.setattr(enhancements, "_ollama", respond)
     source = [{"start": index * 10, "end": index * 10 + 5, "text": "x" * 2100}
-              for index in range(4)]
+              for index in range(8)]
     with pytest.raises(enhancements.EnhancementError, match="fit all transcript notes"):
         enhancements.summarize_segments(source, "el")
-    assert phases == ["map"] * 4 + ["reduce"] * 4
+    assert phases == ["map"] * 8 + ["reduce"] * 8
+
+
 
 
 @pytest.mark.parametrize("long_source", [False, True])
@@ -195,7 +214,7 @@ def test_actual_direct_and_final_requests_bound_key_points_in_schema(monkeypatch
         assert timeout == 240
         assert payload["options"]["num_predict"] == 2048
         system = payload["messages"][0]["content"]
-        if "chapter_title" in system and "key_points" not in system:
+        if _summary_stage(payload) == "map":
             result = {"notes": "The stated task remains pending.", "chapter_title": "Pending task"}
         else:
             result = {"summary": "The task remains pending.", "key_points": ["It is not completed."]}
@@ -257,7 +276,7 @@ def test_speaker_context_survives_every_bounded_fragment(monkeypatch):
     def reply(payload):
         calls.append(payload)
         system = payload["messages"][0]["content"]
-        if "chapter_title" in system:
+        if _summary_stage(payload) == "map":
             return {"notes": "Source excerpt retained.", "chapter_title": "Section"}
         return {"summary": "A synthetic summary.", "key_points": ["A point."]}
     monkeypatch.setattr(enhancements, "_ollama", reply)

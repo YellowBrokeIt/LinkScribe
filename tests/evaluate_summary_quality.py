@@ -250,13 +250,11 @@ def summary_request_phase(payload, *, control):
     if control:
         return "unload"
     schema = payload.get("format")
-    if isinstance(schema, dict) and "key_points" in schema.get("properties", {}):
-        return "direct" if "chapter_title" in schema["properties"] else "synthesis"
-    system = payload["messages"][0]["content"]
-    if schema == "json" and system.startswith("Summarize a transcript excerpt factually."):
-        return "map"
-    if schema == "json" and system.startswith("Condense these chronological notes,"):
-        return "reduce"
+    properties = schema.get("properties", {}) if isinstance(schema, dict) else {}
+    if "notes" in properties:
+        return "map" if "chapter_title" in properties else "reduce"
+    if "key_points" in properties:
+        return "direct" if "chapter_title" in properties else "synthesis"
     return "unknown"
 
 

@@ -190,11 +190,18 @@ def _ollama(payload: dict[str, Any]) -> Any:
     task = payload.get("task", "summary")
     model = _phase_model(task)
     plain_text = payload.get("plain_text", False)
+    options = ollama_inference_options()
+    output_budget = payload.get("num_predict")
+    if output_budget is not None:
+        if (isinstance(output_budget, bool) or not isinstance(output_budget, int)
+                or not 1 <= output_budget <= 2048):
+            raise EnhancementError("The local summary response token budget must be an integer from 1 through 2048.")
+        options["num_predict"] = output_budget
     body = {
         "model": model,
         "stream": False,
         "messages": payload["messages"],
-        "options": ollama_inference_options(),
+        "options": options,
     }
     if not plain_text:
         body["format"] = payload.get("response_schema", "json")
@@ -1047,9 +1054,13 @@ def summarize_segments(segments: list[dict[str, Any]],
     for group in chunks:
         response = _summary_call(
             "Summarize a transcript excerpt factually. " + grounding +
-            "Keep notes under 700 characters. "
-            "Return only JSON with the string fields `notes` and `chapter_title`.",
+            f"Keep notes to at most {MAX_SUMMARY_NOTE_CHARS} characters. Retain decision-critical "
+            "facts, names, quantities, negation, permission limits, chronology and next actions; "
+            "omit repeated background. "
+            "Return only JSON matching the supplied schema.",
             _summary_excerpt(group),
+            response_schema=_summary_note_schema(include_chapter=True),
+            num_predict=MAX_SUMMARY_INTERMEDIATE_PREDICT,
         )
         notes.append(_summary_note(response, MAX_SUMMARY_NOTE_BYTES))
         start = group[0]["start"]
@@ -1070,8 +1081,12 @@ def summarize_segments(segments: list[dict[str, Any]],
             response = _summary_call(
                 "Condense these chronological notes, retaining final decisions and "
                 "their conditions when later notes correct earlier proposals. " + grounding +
-                "Keep the result under 400 characters. Reply JSON with one string field `notes`.",
+                f"Keep notes to at most {MAX_SUMMARY_NOTE_CHARS} characters. Retain all distinct "
+                "facts, actors, quantities, negation and conditions. "
+                "Return only JSON matching the supplied schema.",
                 "\n\n".join(group),
+                response_schema=_summary_note_schema(),
+                num_predict=MAX_SUMMARY_INTERMEDIATE_PREDICT,
             )
             compressed.append(_summary_note(response, MAX_SUMMARY_REDUCED_NOTE_BYTES))
         reduction_rounds += 1
@@ -1093,10 +1108,11 @@ def summarize_segments(segments: list[dict[str, Any]],
 # separators. These are workload bounds, not tokenizer-specific guarantees or
 # claims about the outer API JSON's escaping overhead.
 MAX_SUMMARY_INPUT_BYTES = 3200
-# Intermediate text only needs to fit the next bounded request. Rejecting a
-# shorter note at a lower arbitrary limit can discard a valid contraction.
-MAX_SUMMARY_NOTE_BYTES = MAX_SUMMARY_INPUT_BYTES
-MAX_SUMMARY_REDUCED_NOTE_BYTES = MAX_SUMMARY_INPUT_BYTES
+MAX_SUMMARY_NOTE_CHARS = 420
+# Four bytes per Unicode code point is a conservative UTF-8 upper bound.
+MAX_SUMMARY_NOTE_BYTES = MAX_SUMMARY_NOTE_CHARS * 4
+MAX_SUMMARY_REDUCED_NOTE_BYTES = MAX_SUMMARY_NOTE_BYTES
+MAX_SUMMARY_INTERMEDIATE_PREDICT = 384
 MAX_SUMMARY_KEY_POINTS = 8
 
 
@@ -1202,14 +1218,27 @@ def _summary_result_schema(*, include_chapter: bool = False) -> dict[str, Any]:
             "required": list(properties), "additionalProperties": False}
 
 
+def _summary_note_schema(*, include_chapter: bool = False) -> dict[str, Any]:
+    properties: dict[str, Any] = {
+        "notes": {"type": "string", "minLength": 1, "maxLength": MAX_SUMMARY_NOTE_CHARS},
+    }
+    if include_chapter:
+        properties["chapter_title"] = {"type": "string", "minLength": 1, "maxLength": 120}
+    return {"type": "object", "properties": properties,
+            "required": list(properties), "additionalProperties": False}
+
+
 def _summary_call(system: str, text: str,
-                  *, response_schema: dict[str, Any] | None = None) -> Any:
+                  *, response_schema: dict[str, Any] | None = None,
+                  num_predict: int | None = None) -> Any:
     if not text.strip() or len(text.encode("utf-8")) > MAX_SUMMARY_INPUT_BYTES:
         raise EnhancementError("The summary input exceeds its bounded request size.")
     payload = {"messages": [{"role": "system", "content": system},
                             {"role": "user", "content": text}]}
     if response_schema is not None:
         payload["response_schema"] = response_schema
+    if num_predict is not None:
+        payload["num_predict"] = num_predict
     return _ollama(payload)
 
 
@@ -1221,8 +1250,11 @@ def _summary_note(response: Any, maximum: int) -> str:
         size = len(text.encode("utf-8"))
     except UnicodeError as exc:
         raise EnhancementError("Ollama returned invalid Unicode in summary notes.") from exc
-    if size > maximum:
-        raise EnhancementError("Ollama returned oversized summary notes. Try a smaller task or a different model.")
+    if size > maximum or len(text) > MAX_SUMMARY_NOTE_CHARS:
+        raise EnhancementError(
+            "Ollama returned oversized summary notes instead of the bounded intermediate schema. "
+            "Try a smaller task or a different model."
+        )
     return text.strip()
 
 
