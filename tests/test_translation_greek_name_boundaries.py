@@ -78,7 +78,7 @@ def test_distinct_names_collapsed_to_one_complete_name_are_rejected():
         ai._translation_result(source, target, "el", "en")
 
 
-def test_distinct_names_collapsed_across_segments_are_rejected():
+def test_distinct_names_mapped_to_one_peer_form_across_segments_are_rejected():
     source = [
         {"start": 0, "end": 2, "text": "Η Ελένη έστειλε το κείμενο."},
         {"start": 2, "end": 4, "text": "Η Έλενα έλεγξε τους υπότιτλους."},
@@ -87,7 +87,7 @@ def test_distinct_names_collapsed_across_segments_are_rejected():
         {"start": 0, "end": 2, "text": "Elena sent the text."},
         {"start": 2, "end": 4, "text": "Elena checked the subtitles."},
     ]
-    with pytest.raises(ai.EnhancementError, match="collapsed distinct Greek personal names"):
+    with pytest.raises(ai.EnhancementError, match="changed the identity of a distinct Greek personal name"):
         ai._translation_result(source, target, "el", "en")
 
 
