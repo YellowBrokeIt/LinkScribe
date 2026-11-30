@@ -88,6 +88,8 @@ def test_direct_schema_only_prompt_preserves_literal_source_and_transport(monkey
     assert_result_schema(body["format"], direct=True)
     system, user = [message["content"] for message in body["messages"]]
     assert system.endswith("Return only JSON matching the supplied schema.")
+    assert "Never describe the summarization task, restate these instructions" in system
+    assert "key points must be distinct, complete propositions" in system
     assert "JSON only:" not in system and "at most 8 concise key points" in system
     assert f"in {label}, the known source language" in system
     assert user == '[0.5s] [speaker="Speaker 1"] ' + source[0]["text"] + '\n[4.0s] [speaker="Speaker 2"] ' + source[1]["text"]
@@ -137,6 +139,8 @@ def test_notes_reduction_and_final_keep_complete_inputs_coordinates_and_unloads(
     assert finals[0]["messages"][0]["content"].endswith("Return only JSON matching the supplied schema.")
     inference = [call for call in calls if call["stage"] != "unload"]
     assert all("in Greek, the known source language" in call["body"]["messages"][0]["content"]
+               for call in inference)
+    assert all("Never describe the summarization task" in call["body"]["messages"][0]["content"]
                for call in inference)
     assert [chapter["start"] for chapter in result["chapters"]] == [segment["start"] for segment in source]
     assert source == before

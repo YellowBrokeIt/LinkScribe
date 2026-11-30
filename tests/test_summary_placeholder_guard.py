@@ -37,3 +37,28 @@ def test_normal_factual_summary_is_unchanged():
         {"summary": expected["summary"], "key_points": expected["key_points"]},
         expected["chapters"],
     ) == expected
+
+
+
+def test_duplicate_key_points_are_rejected_after_unicode_and_punctuation_normalization():
+    with pytest.raises(enhancements.EnhancementError, match="duplicate key points"):
+        enhancements._summary_result(
+            {
+                "summary": "Maria recorded three videos.",
+                "key_points": [
+                    "Maria recorded three videos.",
+                    "  MARIA   RECORDED THREE VIDEOS!  ",
+                ],
+            },
+            [],
+        )
+
+
+def test_distinct_key_points_are_preserved_without_reordering():
+    points = ["Maria recorded three videos.", "She saved the transcript as a text file."]
+    result = enhancements._summary_result(
+        {"summary": "Maria recorded videos and saved the transcript.",
+         "key_points": points},
+        [{"start": 0.5, "title": "Recording"}],
+    )
+    assert result["key_points"] == points

@@ -9,6 +9,43 @@ Development continues on `feature/linkscribe-v03-reliability` and draft PR #2.
 The stable branch remains unchanged while the release gates below are open.
 The application version remains **0.3.0**.
 
+## Summary prompt and diagnostic follow-up — 30 November 2026
+
+The exact-head default-model run [46328930052](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/46328930052)
+completed all twelve Qwen 3 4B translation cases but failed the independent
+language gate: **6 automatic passes, 3 review flags and 3 errors**. The duration
+case was now rejected by the new elapsed-duration guard; the Bitcoin amount
+`5,000 sats` was correctly rejected after the model emitted `5,00.000 sats`;
+the long Greek-to-English case was rejected for changed numeric values. Automatic
+passes are still not semantic approval: retained output includes wrong names,
+objects and approval wording, and the long Greek translation is incomplete.
+
+The same run's actual smoke integration failed when the summary placeholder
+guard correctly rejected a generic instruction echo. The application preserved
+the transcript and saved warning, but the smoke script asserted that a completed
+job had no warnings and stopped before checking the saved translation, exports
+or the Greek direction. Its `integration.json` artifact was empty. The exact
+artifact is retained as workflow artifact `15337762724` (ZIP SHA-256
+`7f72248bc3a58c68f7eb6192809ef5d006fa1b9731949b75c2169be5835177d8`).
+
+The current candidate adds generic anti-placeholder and distinct-proposition
+instructions to every summary stage, rejects normalized duplicate key points
+instead of silently deduplicating them, and upgrades the real Ollama smoke
+observer to retain each actual request message and parsed response content.
+The smoke integration now continues through both English and Greek cases,
+checks transcript/translation persistence and exports even when an optional
+summary is rejected, and records the summary's 404 exports explicitly. It
+still exits nonzero for any missing/rejected summary or warning; this is
+diagnostic completeness, not a relaxed acceptance gate.
+
+Focused request-contract and duplicate-point tests were added. Exact-head
+hosted tests and a new actual default-model evaluation remain required.
+The captured summary response is unreviewed until its artifact is inspected
+against the original source and criteria. No model, provider access rule,
+resource cap, output schema, validation corpus or release threshold changed.
+No v1.0 gate is closed by this candidate.
+
+
 ## Translation matcher follow-up — 30 November 2026
 
 The `9a42d76` logs showed that the first regex correction fixed the opening
