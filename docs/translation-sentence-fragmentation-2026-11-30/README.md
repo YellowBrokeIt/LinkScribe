@@ -46,3 +46,18 @@ At parent `fd8831a040e3ad03410447e77e0275c4ecc4d749`:
 - The small bilingual smoke reported execution pass but `semantic_quality: unreviewed`; it is not language approval.
 
 This change fixes source fragmentation and reassembly. It does not claim that `qwen3:4b` now translates accurately, repair all names/roles/ordinary word senses, validate summaries, approve speaker labels, or establish whole-machine resource limits. The next exact-head model artifact must be reviewed against the unchanged source and review criteria. No v1.0 gate is closed by this change.
+
+## Follow-up regression found and corrected
+
+The first exact-head run on `3eaa0a2` failed one pre-existing assertion in `tests/test_translation_models.py`. The old test expected the concatenation of model-input fragments to equal the full source, but the new implementation deliberately removes only each fragment's edge whitespace before inference and reattaches those exact separators after translation. The assertion was obsolete.
+
+The test now checks the exact non-whitespace cores passed to the model, then reconstructs the expected translated segment by restoring each fragment's original leading/trailing whitespace. This keeps the test strict about source coverage and exact separator preservation rather than requiring whitespace to be sent to the model.
+
+Local verification from the exact candidate source archive:
+- `tests/test_translation_boundaries.py` + `tests/test_translation_models.py`: **141 passed**.
+- A full local collection attempt could not start because this runtime lacks `yt_dlp`; no dependency install was attempted without network access.
+- The hosted matrix on `3eaa0a2` reported the same single assertion failure on Ubuntu, Windows, macOS, Python 3.11 and Python 3.13 (1,128 passed and 54 subtests passed in the Ubuntu run before the one failure).
+- Browser QA, fresh Linux installation and source-archive installation passed.
+- Real upload and real-model jobs were skipped because the independent unit/API prerequisite failed.
+
+This test-only follow-up is not a production-code rollback. The exact-head hosted matrix and fresh real-model evaluation must pass before the fragmentation checkpoint can be treated as verified.

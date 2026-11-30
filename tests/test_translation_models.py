@@ -130,7 +130,20 @@ def test_dedicated_long_input_preserves_all_source_and_segment_metadata(monkeypa
     monkeypatch.setattr(ai, "local_ollama_json", respond)
     result = ai.translate_segments(source, "el", "en")
     assert len(sent) > len(source)
-    assert "".join(sent) == source[0]["text"] + source[2]["text"]
+    expected_fragments = list(ai._translation_fragments(source[0]["text"]))
+    expected_cores = [fragment.strip() for fragment in expected_fragments if fragment.strip()]
+    assert sent == expected_cores + ["A final remark."]
+    expected_first = []
+    for fragment in expected_fragments:
+        if not fragment.strip():
+            expected_first.append(fragment)
+            continue
+        leading = fragment[:len(fragment) - len(fragment.lstrip())]
+        trailing = fragment[len(fragment.rstrip()):]
+        core_end = len(fragment) - len(trailing) if trailing else len(fragment)
+        core = fragment[len(leading):core_end]
+        expected_first.append(leading + "Synthetic output: " + core + trailing)
+    assert result[0]["text"] == "".join(expected_first)
     assert len(result) == len(source) and result[1] == source[1]
     assert result[0]["text"].count("Synthetic output: ") == len(sent) - 1
     assert result[2]["text"] == "Synthetic output: A final remark."

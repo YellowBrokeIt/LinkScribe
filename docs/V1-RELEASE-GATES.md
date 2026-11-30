@@ -20,6 +20,10 @@ The exact parent language run [46347132400](https://github.com/YellowBrokeIt/Lin
 
 [Fragmentation evidence](translation-sentence-fragmentation-2026-11-30/README.md).
 
+### Sentence-fragmentation regression follow-up — 30 November 2026
+
+The first exact-head candidate run at `3eaa0a2` exposed one stale test expectation, not a production failure: `tests/test_translation_models.py` still asserted that concatenating model-input cores reproduced the source without restoring whitespace. The corrected test now verifies the exact non-whitespace cores sent to the model and separately verifies that the application reassembles them with every original separator. A local targeted run passed 141 tests. The hosted matrix at `3eaa0a2` is therefore not green: Linux/Windows/macOS and Python 3.11/3.13 failed on that single obsolete assertion; browser, fresh Linux installation and source-archive installation passed. Real upload/Ollama jobs were skipped after the unit/API failure. A new exact-head run is required after the test correction.
+
 ## Video-recording / transcription regression — 30 November 2026
 
 The exact-head run on `1b368d1` ([workflow 46339141992](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/46339141992))
