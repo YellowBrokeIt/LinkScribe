@@ -749,31 +749,34 @@ def _check_translation_greek_name_roles(
     segments: list[dict[str, Any]], results: list[dict[str, Any]],
     source: str | None, target: str,
 ) -> None:
-    """Reject two narrow Greek-to-English name errors observed in real model output.
+    """Reject narrow Greek-to-English name substitutions observed in real output.
 
     Article-to-"the" checks remain segment-local. Shared-prefix shortening is
-    checked across the complete translated transcript because ASR segment
-    boundaries do not necessarily align with sentences or name references.
-    This is not general entity recognition; it only handles capitalized Greek
-    names immediately following a definite article in the source.
+    checked across the complete transcript. Distinct-name mapping checks retain
+    source/result segment pairing: a segment naming only one person must not
+    translate that person as a different peer name. A name may still be
+    replaced by a pronoun; absence alone is not treated as an identity error.
+    This is not general entity recognition.
     """
     if source != "el" or target != "en" or len(segments) != len(results):
         return
     transcript_forms: list[str] = []
     transcript_words: set[str] = set()
+    segment_name_data: list[tuple[list[str], set[str]]] = []
     for original, translated in zip(segments, results):
         forms = _greek_article_name_forms(original["text"])
-        if not forms:
-            continue
         target_text = _normalized_duration_text(translated["text"])
+        target_words = set(re.findall(r"[a-z]+", target_text))
         for form in forms:
-            if re.search(rf"\bthe\s+{re.escape(form)}\b", target_text):
+            if re.search(rf"\\bthe\\s+{re.escape(form)}\\b", target_text):
                 raise EnhancementError(
                     "The translation rendered a Greek personal-name article as English 'the'. "
                     "It was not saved as a completed translation; the original transcript remains available."
                 )
-        transcript_forms.extend(forms)
-        transcript_words.update(re.findall(r"[a-z]+", target_text))
+        if forms:
+            transcript_forms.extend(forms)
+            transcript_words.update(target_words)
+            segment_name_data.append((forms, target_words))
 
     forms = list(dict.fromkeys(transcript_forms))
     for index, left in enumerate(forms):
@@ -792,21 +795,29 @@ def _check_translation_greek_name_roles(
                     "It was not saved as a completed translation; the original transcript remains available."
                 )
 
-            # A different failure shape is two distinct source names both
-            # becoming the same complete target name (for example Ελένη and
-            # Έλενα both becoming Elena). Check only explicit source-derived
-            # forms and a tiny reviewed alias set; unknown equivalents remain
-            # outside this conservative guard.
             left_targets = {left, *_GREEK_NAME_ENGLISH_ALTERNATIVES.get(left, ())}
             right_targets = {right, *_GREEK_NAME_ENGLISH_ALTERNATIVES.get(right, ())}
             if left_targets.isdisjoint(right_targets):
-                left_present = bool(left_targets.intersection(transcript_words))
-                right_present = bool(right_targets.intersection(transcript_words))
-                if left_present != right_present:
-                    raise EnhancementError(
-                        "The translation collapsed distinct Greek personal names into one English form. "
-                        "It was not saved as a completed translation; the original transcript remains available."
-                    )
+                for source_forms, target_words in segment_name_data:
+                    has_left = left in source_forms
+                    has_right = right in source_forms
+                    left_present = bool(left_targets.intersection(target_words))
+                    right_present = bool(right_targets.intersection(target_words))
+                    if has_left and has_right and left_present != right_present:
+                        raise EnhancementError(
+                            "The translation collapsed distinct Greek personal names into one English form. "
+                            "It was not saved as a completed translation; the original transcript remains available."
+                        )
+                    if has_left and not has_right and right_present and not left_present:
+                        raise EnhancementError(
+                            "The translation changed the identity of a distinct Greek personal name. "
+                            "It was not saved as a completed translation; the original transcript remains available."
+                        )
+                    if has_right and not has_left and left_present and not right_present:
+                        raise EnhancementError(
+                            "The translation changed the identity of a distinct Greek personal name. "
+                            "It was not saved as a completed translation; the original transcript remains available."
+                        )
 
 _ENGLISH_DURATION = re.compile(
     r"\b(?:take|takes|took|last|lasts|lasted|need|needs|needed|require|requires|required)\s+"
