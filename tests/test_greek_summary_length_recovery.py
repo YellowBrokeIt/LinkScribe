@@ -71,7 +71,7 @@ def test_first_map_length_retries_once_and_uses_compact_schema_thereafter(monkey
         resident = 0 if e["kind"] == "control" else resident + 1
         assert resident <= 2
     case = {"segments": segments, "source_language": "el"}
-    chunks = enhancements._summary_source_chunks(segments)
+    chunks = enhancements._summary_source_chunks(segments, source_language="el")
     assert evaluator.source_requests_preserve_source(case, chunks, events)
     for mutation in ("changed_source", "changed_model", "changed_budget", "duplicate_failure", "noncompact_later", "oversized_note"):
         bad = deepcopy(events)
@@ -109,7 +109,7 @@ def test_reduction_length_failure_gets_same_bounded_recovery(monkeypatch):
     summary = run_summary(monkeypatch, "el", segments, respond, events)
     assert all(f"MARKER_{i}" in summary["summary"] for i in range(5))
     assert evaluator.source_requests_preserve_source({"segments": segments, "source_language": "el"},
-                                                     enhancements._summary_source_chunks(segments), events)
+                                                     enhancements._summary_source_chunks(segments, source_language="el"), events)
 
 
 @pytest.mark.parametrize("language,short,expected", [("el", False, 2), ("en", False, 1), ("el", True, 1)])

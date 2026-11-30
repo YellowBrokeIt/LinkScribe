@@ -70,4 +70,4 @@ def test_native_greek_intermediate_instructions_keep_source_and_speaker_contract
         assert 'Μην επαναλαμβάνεις οδηγίες' in system
         assert p['num_predict'] == 384
         assert len(p['messages'][1]['content'].encode('utf-8')) <= 3200
-    assert [p['messages'][1]['content'] for p in maps] == [e._summary_excerpt(c) for c in e._summary_source_chunks(source)]
+    assert [p['messages'][1]['content'] for p in maps] == [e._summary_excerpt(c) for c in e._summary_source_chunks(source, source_language="el")]

@@ -158,7 +158,7 @@ def test_greek_length_recovery_and_synthesis_evidence_work_together(monkeypatch)
     monkeypatch.setattr(enhancements, "local_ollama_json", transport)
     enhancements.summarize_segments(source, "el")
     case = {"segments": source, "source_language": "el"}
-    chunks = enhancements._summary_source_chunks(source)
+    chunks = enhancements._summary_source_chunks(source, source_language="el")
     effective = evaluator.effective_summary_requests(case, requests)
     assert [item["phase"] for item in effective] == ["map"] * len(chunks) + ["synthesis"]
     assert evaluator.source_requests_preserve_source(case, chunks, requests)

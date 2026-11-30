@@ -45,7 +45,7 @@ def test_oversized_unicode_segment_reaches_all_maps_without_new_times(monkeypatc
                         for index in range(24)) + "\nΤελική απόφαση: διατήρηση όλου του κειμένου.\n"
     source = [{"start": 12.25, "end": 430.5, "text": text, "speaker": "Speaker 4"}]
     original = deepcopy(source)
-    chunks = enhancements._summary_source_chunks(source)
+    chunks = enhancements._summary_source_chunks(source, source_language="el")
     assert len(chunks) > 1
     assert "".join(part["text"] for chunk in chunks for part in chunk) == text
     assert {part["source_index"] for chunk in chunks for part in chunk} == {0}

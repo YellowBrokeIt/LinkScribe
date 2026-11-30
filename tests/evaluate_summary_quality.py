@@ -426,8 +426,8 @@ def main(argv=None):
         original_transport = enhancements.local_ollama_json
         original_chunker = enhancements._summary_source_chunks
 
-        def observe_chunks(source):
-            chunks = original_chunker(source)
+        def observe_chunks(source, *, source_language=None):
+            chunks = original_chunker(source, source_language=source_language)
             if active is not None:
                 active["chunker_input"] = deepcopy(source)
                 active["source_chunks"] = deepcopy(chunks)

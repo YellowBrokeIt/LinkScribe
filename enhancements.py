@@ -1100,9 +1100,9 @@ def summarize_segments(segments: list[dict[str, Any]],
     Longer sources use byte-bounded excerpts and hierarchical notes. Splitting
     a large timed segment never invents a new timestamp or mutates the source.
     """
-    chunks = _summary_source_chunks(segments)
     source = (source_language.strip().lower().replace("_", "-").split("-", 1)[0]
               if isinstance(source_language, str) else None)
+    chunks = _summary_source_chunks(segments, source_language=source)
     language = {"en": "English", "el": "Greek"}.get(source)
     language_rule = (f"Write every text field in {language}, the known source language. "
                      if language else "Write in the same language as the source transcript. ")
@@ -1273,6 +1273,7 @@ def summarize_segments(segments: list[dict[str, Any]],
 # separators. These are workload bounds, not tokenizer-specific guarantees or
 # claims about the outer API JSON's escaping overhead.
 MAX_SUMMARY_INPUT_BYTES = 3200
+GREEK_SUMMARY_MAP_TARGET_BYTES = 2200
 MAX_SUMMARY_NOTE_CHARS = 420
 MAX_COMPACT_SUMMARY_NOTE_CHARS = 220
 MAX_COMPACT_SUMMARY_TITLE_CHARS = 60
@@ -1345,7 +1346,8 @@ def _summary_synthesis_input(notes: list[str], closing_group: list[dict[str, Any
     return joined, False
 
 
-def _summary_source_chunks(segments: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+def _summary_source_chunks(segments: list[dict[str, Any]], *,
+                           source_language: str | None = None) -> list[list[dict[str, Any]]]:
     import math
     if not isinstance(segments, list) or not segments:
         raise EnhancementError("There is no transcript text to summarize.")
@@ -1387,6 +1389,24 @@ def _summary_source_chunks(segments: list[dict[str, Any]]) -> list[list[dict[str
             size += part_size
     if current:
         chunks.append(current)
+    # Greek maps repeatedly exhausted the generation budget while copying the
+    # beginning of dense excerpts. Repack long Greek sources into smaller
+    # groups of existing parts, without fragmenting any additional source
+    # segment, changing direct summaries, or raising the hard request cap.
+    if source_language == "el" and len(chunks) > 1:
+        repacked: list[list[dict[str, Any]]] = []
+        current, size = [], 0
+        for chunk in chunks:
+            for part in chunk:
+                part_size = len((_summary_prefix(part) + part["text"]).encode("utf-8"))
+                if current and size + 1 + part_size > GREEK_SUMMARY_MAP_TARGET_BYTES:
+                    repacked.append(current)
+                    current, size = [], 0
+                size += part_size + bool(current)
+                current.append(part)
+        if current:
+            repacked.append(current)
+        chunks = repacked
     # A dense closing excerpt can spend its entire map-note budget describing
     # early background and lose the closing decisions. Give the ending its own
     # bounded request, at a real source boundary. Only long transcripts qualify,
