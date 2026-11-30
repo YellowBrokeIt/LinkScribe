@@ -126,3 +126,39 @@ def test_complete_distinct_names_across_source_segments_are_accepted():
     ]
     assert ai._translation_result(source, target, "el", "en") == target
 
+def test_distinct_names_collapsed_to_one_full_name_are_rejected_across_segments():
+    source = [
+        {"start": 0, "end": 2, "text": "Η Ελένη έστειλε το κείμενο."},
+        {"start": 2, "end": 4, "text": "Η Έλενα έλεγξε τους υπότιτλους."},
+    ]
+    target = [
+        {"start": 0, "end": 2, "text": "Elena sent the text."},
+        {"start": 2, "end": 4, "text": "Elena checked the subtitles."},
+    ]
+    with pytest.raises(ai.EnhancementError, match="merged distinct Greek personal names"):
+        ai._translation_result(source, target, "el", "en")
+
+
+def test_repeated_source_name_occurrences_do_not_trigger_a_collision():
+    source = [{
+        "start": 0, "end": 6,
+        "text": "Η Έλενα έφτασε. Η Έλενα μίλησε. Η Ελένη απάντησε.",
+    }]
+    target = [{
+        "start": 0, "end": 6,
+        "text": "Elena arrived. Elena spoke. Eleni answered.",
+    }]
+    assert ai._translation_result(source, target, "el", "en") == target
+
+
+def test_alternate_full_name_remains_accepted_by_occurrence_guard():
+    source = [{
+        "start": 0, "end": 4,
+        "text": "Η Ελένη μίλησε. Η Έλενα απάντησε.",
+    }]
+    target = [{
+        "start": 0, "end": 4,
+        "text": "Helen spoke. Elena answered.",
+    }]
+    assert ai._translation_result(source, target, "el", "en") == target
+

@@ -719,8 +719,8 @@ def _check_translation_video_recording_roles(
             )
 
 
-def _greek_article_name_forms(text: str) -> list[str]:
-    """Return conservative Latin forms for capitalized names after Greek articles."""
+def _greek_article_name_occurrences(text: str) -> list[str]:
+    """Return conservative Latin forms, retaining repeated source occurrences."""
     forms = []
     for match in _GREEK_ARTICLE_NAME_PATTERN.finditer(text):
         normalized = unicodedata.normalize("NFKD", match.group(1)).casefold()
@@ -728,40 +728,69 @@ def _greek_article_name_forms(text: str) -> list[str]:
         latin = normalized.translate(_GREEK_NAME_TRANSLITERATION)
         if len(latin) >= 3 and latin.isascii() and latin.isalpha():
             forms.append(latin)
-    return list(dict.fromkeys(forms))
+    return forms
+
+
+def _greek_article_name_forms(text: str) -> list[str]:
+    """Return unique conservative Latin forms for article-linked Greek names."""
+    return list(dict.fromkeys(_greek_article_name_occurrences(text)))
 
 
 def _check_translation_greek_name_roles(
     segments: list[dict[str, Any]], results: list[dict[str, Any]],
     source: str | None, target: str,
 ) -> None:
-    """Reject two narrow Greek-to-English name errors observed in real model output.
+    """Reject narrow Greek-to-English personal-name corruption seen in real output.
 
-    Article-to-"the" checks remain segment-local. Shared-prefix shortening is
-    checked across the complete translated transcript because ASR segment
-    boundaries do not necessarily align with sentences or name references.
-    This is not general entity recognition; it only handles capitalized Greek
-    names immediately following a definite article in the source.
+    Article-to-"the" checks remain segment-local. Shared-prefix and occurrence
+    checks aggregate across the transcript because ASR boundaries need not
+    align with sentences or name references. This is not general entity
+    recognition; it only handles capitalized Greek names after definite articles.
     """
     if source != "el" or target != "en" or len(segments) != len(results):
         return
     transcript_forms: list[str] = []
     transcript_words: set[str] = set()
+    source_counts: Counter[str] = Counter()
+    translated_counts: Counter[str] = Counter()
     for original, translated in zip(segments, results):
-        forms = _greek_article_name_forms(original["text"])
-        if not forms:
-            continue
+        occurrences = _greek_article_name_occurrences(original["text"])
         target_text = _normalized_duration_text(translated["text"])
-        for form in forms:
+        target_words = re.findall(r"[a-z]+", target_text)
+        translated_counts.update(target_words)
+        if not occurrences:
+            continue
+        source_counts.update(occurrences)
+        forms_in_segment = list(dict.fromkeys(occurrences))
+        for form in forms_in_segment:
             if re.search(rf"\bthe\s+{re.escape(form)}\b", target_text):
                 raise EnhancementError(
                     "The translation rendered a Greek personal-name article as English 'the'. "
                     "It was not saved as a completed translation; the original transcript remains available."
                 )
-        transcript_forms.extend(forms)
-        transcript_words.update(re.findall(r"[a-z]+", target_text))
+        transcript_forms.extend(occurrences)
+        transcript_words.update(target_words)
 
     forms = list(dict.fromkeys(transcript_forms))
+    # A model can collapse two distinct names into the same complete output
+    # name, which a prefix-only guard cannot see (e.g. Eleni + Elena -> Elena
+    # twice). Reject only when one source-derived full form is overrepresented
+    # and a distinct shared-prefix form is underrepresented.
+    for form in forms:
+        if translated_counts[form] <= source_counts[form]:
+            continue
+        missing_shared_names = [
+            other for other in forms
+            if other != form
+            and len(os.path.commonprefix((form, other))) >= 3
+            and translated_counts[other] < source_counts[other]
+        ]
+        if missing_shared_names:
+            raise EnhancementError(
+                "The translation merged distinct Greek personal names into one English name. "
+                "It was not saved as a completed translation; the original transcript remains available."
+            )
+
     for index, left in enumerate(forms):
         for right in forms[index + 1:]:
             common = os.path.commonprefix((left, right))
