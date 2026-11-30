@@ -175,7 +175,8 @@ def source_coverage(case, chunks):
             index = part.get("source_index")
             if (isinstance(index, bool) or not isinstance(index, int)
                     or not 0 <= index < len(reconstructed) or index < previous
-                    or part["start"] != case["segments"][index]["start"]):
+                    or part["start"] != case["segments"][index]["start"]
+                    or part.get("speaker", "") != case["segments"][index].get("speaker", "")):
                 return False
             reconstructed[index] += part["text"]
             previous = index
@@ -267,6 +268,67 @@ def source_requests_preserve_source(case, chunks, requests):
     return bool(chunks) and source_coverage(case, chunks) and actual == expected
 
 
+def synthesis_inputs_preserved(chunks, effective):
+    """Independently replay note grouping and the optional verbatim closing excerpt."""
+    if not chunks or effective is None:
+        return False
+    if len(chunks) == 1:
+        return [event.get("phase") for event in effective] == ["direct"]
+    budget = 3200
+
+    def observed_note(event):
+        response = event["response_json"]
+        if (not event.get("response_evidence_available") or response.get("done") is not True
+                or response.get("done_reason") == "length"):
+            raise ValueError("Missing completed note evidence.")
+        note = json.loads(response["message"]["content"])["notes"]
+        if not isinstance(note, str) or not note.strip() or len(note) > 420:
+            raise ValueError("Invalid observed note.")
+        return note.strip()
+
+    def user(event):
+        return event["request"]["messages"][-1]["content"]
+
+    try:
+        cursor = len(chunks)
+        maps = effective[:cursor]
+        if len(maps) != cursor or any(event.get("phase") != "map" for event in maps):
+            return False
+        notes = [observed_note(event) for event in maps]
+        for _ in range(12):
+            joined = "\n\n".join(notes)
+            if len(joined.encode("utf-8")) <= budget:
+                break
+            groups, group = [], []
+            for note in notes:
+                if group and len("\n\n".join(group + [note]).encode("utf-8")) > budget:
+                    groups.append(group)
+                    group = []
+                group.append(note)
+            if group:
+                groups.append(group)
+            reduced = []
+            for group in groups:
+                event = effective[cursor]
+                if event.get("phase") != "reduce" or user(event) != "\n\n".join(group):
+                    return False
+                reduced.append(observed_note(event))
+                cursor += 1
+            if len("\n\n".join(reduced).encode("utf-8")) >= len(joined.encode("utf-8")):
+                return False
+            notes = reduced
+        joined = "\n\n".join(notes)
+        if len(joined.encode("utf-8")) > budget or len(effective) != cursor + 1:
+            return False
+        if any(part["text"].strip() for part in chunks[-1]):
+            candidate = joined + "\n\n[Original closing transcript excerpt]\n" + expected_source_request(chunks[-1])
+            if len(candidate.encode("utf-8")) <= budget:
+                joined = candidate
+        return effective[cursor].get("phase") == "synthesis" and user(effective[cursor]) == joined
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+        return False
+
+
 def inspect_case(case, record, requests, payloads, source_chunks):
     summary = record.get("summary") or {}
     starts = {item["start"] for item in case["segments"]}
@@ -288,6 +350,7 @@ def inspect_case(case, record, requests, payloads, source_chunks):
               "chapter_order": [item["start"] for item in chapters] == sorted(item["start"] for item in chapters),
               "chapters_match_actual_chunk_starts": [item["start"] for item in chapters] == chapter_starts,
               "valid_summary_phase_sequence": phase_sequence,
+              "synthesis_inputs_preserved": synthesis_inputs_preserved(source_chunks, effective),
               "transcript_txt_preserved": payloads.get("transcript.txt") == text.encode("utf-8"),
               "transcript_json_preserved": json.loads(payloads["transcript.json"])["segments"] == case["segments"],
               "summary_json_preserved": json.loads(payloads.get("summary.json", b"null")) == summary,

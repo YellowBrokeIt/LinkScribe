@@ -139,7 +139,10 @@ def test_notes_reduction_and_final_keep_complete_inputs_coordinates_and_unloads(
                for body in reductions)
     assert [body["messages"][1]["content"] for body in reductions] == [
         "\n\n".join(notes[:3]), notes[3]]
-    assert finals[0]["messages"][1]["content"] == "\n\n".join(reduced)
+    assert finals[0]["messages"][1]["content"] == (
+        "\n\n".join(reduced) + "\n\n[Original closing transcript excerpt]\n"
+        + maps[-1]["messages"][1]["content"])
+    assert "planned, pending or already completed" in finals[0]["messages"][0]["content"]
     assert reduced == ["NOTE_0 NOTE_1 NOTE_2", "NOTE_3"]
     assert_result_schema(finals[0]["format"], direct=False)
     assert finals[0]["messages"][0]["content"].endswith("Return only JSON matching the supplied schema.")

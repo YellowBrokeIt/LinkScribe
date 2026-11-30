@@ -1172,12 +1172,19 @@ def summarize_segments(segments: list[dict[str, Any]],
         if len("\n\n".join(compressed).encode("utf-8")) >= previous_size:
             raise EnhancementError("Ollama could not fit all transcript notes into a bounded summary request.")
         notes = compressed
+    synthesis_input, has_closing_source = _summary_synthesis_input(notes, chunks[-1])
+    source_rule = ("chronological notes and the original closing transcript excerpt. "
+                   "The closing excerpt repeats source material, not a separate event. "
+                   "Use its exact statements to correct any conflicting notes, particularly "
+                   "whether an action is planned, pending or already completed. "
+                   "Reflect final decisions when later evidence corrects earlier proposals. "
+                   if has_closing_source else
+                   "chronological notes. Reflect final decisions when later notes correct earlier proposals. ")
     response = _summary_call(
         f"Write a concise factual summary and at most {MAX_SUMMARY_KEY_POINTS} concise key points "
-        "strictly based on all supplied "
-        "chronological notes. Reflect final decisions when later notes correct earlier proposals. "
+        "strictly based on all supplied " + source_rule
         + grounding + "Return only JSON matching the supplied schema.",
-        "\n\n".join(notes),
+        synthesis_input,
         response_schema=_summary_result_schema(),
     )
     return _summary_result(response, chapters[:100])
@@ -1240,6 +1247,23 @@ def _summary_prefix(segment: dict[str, Any]) -> str:
 
 def _summary_excerpt(group: list[dict[str, Any]]) -> str:
     return "\n".join(_summary_prefix(segment) + segment["text"] for segment in group)
+
+
+def _summary_synthesis_input(notes: list[str], closing_group: list[dict[str, Any]]) -> tuple[str, bool]:
+    """Use spare synthesis capacity for original closing evidence, never drop notes.
+
+    Intermediate notes can omit a final qualification or change the status of
+    an action. If the entire original ending fits alongside all existing notes,
+    give the final model the timestamped, speaker-labelled source to cross-check.
+    No truncation, additional inference, or extra reduction is performed.
+    """
+    joined = "\n\n".join(notes)
+    if not any(part["text"].strip() for part in closing_group):
+        return joined, False
+    candidate = joined + "\n\n[Original closing transcript excerpt]\n" + _summary_excerpt(closing_group)
+    if len(candidate.encode("utf-8")) <= MAX_SUMMARY_INPUT_BYTES:
+        return candidate, True
+    return joined, False
 
 
 def _summary_source_chunks(segments: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
