@@ -93,3 +93,20 @@ evidence.
 The exact-head push workflows must pass. The independent Ollama run must be
 reviewed separately; successful execution or a reduced warning count is not
 semantic approval. The existing language-quality gate remains open.
+
+
+## Initial implementation failure and correction
+
+The first production commit 9b36b4a failed three focused tests in both Python
+3.11 and 3.13. The exact logs from workflow 46344704683 showed that the raw
+Greek article pattern and English article check had doubled backslashes in
+their word/space boundaries. Consequently the matcher returned no source
+names, the conditional prompt note was absent, and neither rejection guard
+fired. The dependent real Ollama and real-speech jobs were skipped. These
+results are a failed candidate, not verification.
+
+The correction uses single raw-regex boundaries in both places. Six local
+matcher probes now pass, including the exact “The Nikos” and “Ele / Elena”
+outputs, complete Eleni / Elena, a full alternative equivalent, and a
+neuter common-noun negative control. The corrected production source still
+requires exact-head hosted verification and a fresh model artifact review.

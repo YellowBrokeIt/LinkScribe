@@ -700,3 +700,24 @@ and a fresh real-model evaluation are required. No model, provider restriction,
 frozen corpus, resource cap or acceptance threshold changed. No v1.0 gate is
 closed by this candidate.
 
+
+
+## First exact-head correction attempt and diagnosis
+
+The first production commit, 9b36b4a, did not pass its exact-head API matrix.
+Workflow [46344704683](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/46344704683)
+failed three new focused tests on both Python 3.11 and 3.13: 1,119 existing/new
+tests and 54 subtests passed, but the article-name context and both rejection
+guards did not activate. The logs show the raw patterns retained doubled
+backslashes for the word/space boundaries, so neither the Greek source matcher
+nor the English target check matched the actual text. The dependent Ollama and
+real-speech jobs were skipped; no model-quality result exists for that
+candidate.
+
+The corrected source now uses one actual regex boundary in the raw Greek
+article pattern and one actual boundary in the English “the + name” check.
+Six local matcher probes passed for the exact observed outputs, complete
+Eleni/Elena, an alternate full equivalent, and the neuter common-noun control.
+This local probe is not a substitute for the exact-head suite. Commit 9b36b4a
+is superseded; only the corrected exact-head hosted results may be counted.
+

@@ -520,7 +520,7 @@ def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, 
 
 
 _GREEK_ARTICLE_NAME_PATTERN = re.compile(
-    r"(?<![\\w])(?i:ο|η|οι|τον|την|του|της|τους|τις|στον|στην|στο|στη|στους|στις)\\s+"
+    r"(?<![\w])(?i:ο|η|οι|τον|την|του|της|τους|τις|στον|στην|στο|στη|στους|στις)\s+"
     r"([Α-ΩΆΈΉΊΌΎΏΪΫ][Α-ΩΆΈΉΊΌΎΏΪΫα-ωάέήίόύώϊϋΐΰ]+)"
 )
 _GREEK_NAME_TRANSLITERATION = str.maketrans({
@@ -682,7 +682,7 @@ def _check_translation_greek_name_roles(
             continue
         target_text = _normalized_duration_text(translated["text"])
         for form in forms:
-            if re.search(rf"\\bthe\\s+{re.escape(form)}\\b", target_text):
+            if re.search(rf"\bthe\s+{re.escape(form)}\b", target_text):
                 raise EnhancementError(
                     "The translation rendered a Greek personal-name article as English 'the'. "
                     "It was not saved as a completed translation; the original transcript remains available."
