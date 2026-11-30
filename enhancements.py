@@ -671,11 +671,16 @@ def _check_translation_greek_name_roles(
 ) -> None:
     """Reject two narrow Greek-to-English name errors observed in real model output.
 
-    This is not general entity recognition. It only handles capitalized Greek
+    Article-to-"the" checks remain segment-local. Shared-prefix shortening is
+    checked across the complete translated transcript because ASR segment
+    boundaries do not necessarily align with sentences or name references.
+    This is not general entity recognition; it only handles capitalized Greek
     names immediately following a definite article in the source.
     """
     if source != "el" or target != "en" or len(segments) != len(results):
         return
+    transcript_forms: list[str] = []
+    transcript_words: set[str] = set()
     for original, translated in zip(segments, results):
         forms = _greek_article_name_forms(original["text"])
         if not forms:
@@ -687,24 +692,25 @@ def _check_translation_greek_name_roles(
                     "The translation rendered a Greek personal-name article as English 'the'. "
                     "It was not saved as a completed translation; the original transcript remains available."
                 )
+        transcript_forms.extend(forms)
+        transcript_words.update(re.findall(r"[a-z]+", target_text))
 
-        target_words = set(re.findall(r"[a-z]+", target_text))
-        for index, left in enumerate(forms):
-            for right in forms[index + 1:]:
-                common = os.path.commonprefix((left, right))
-                if len(common) < 3:
-                    continue
-                shared_prefixes = {
-                    common[:length] for length in range(3, len(common) + 1)
-                    if length < len(left) and length < len(right)
-                }
-                if ((left in target_words or right in target_words)
-                        and shared_prefixes.intersection(target_words)):
-                    raise EnhancementError(
-                        "The translation shortened distinct Greek personal names to a shared prefix. "
-                        "It was not saved as a completed translation; the original transcript remains available."
-                    )
-
+    forms = list(dict.fromkeys(transcript_forms))
+    for index, left in enumerate(forms):
+        for right in forms[index + 1:]:
+            common = os.path.commonprefix((left, right))
+            if len(common) < 3:
+                continue
+            shared_prefixes = {
+                common[:length] for length in range(3, len(common) + 1)
+                if length < len(left) and length < len(right)
+            }
+            if ((left in transcript_words or right in transcript_words)
+                    and shared_prefixes.intersection(transcript_words)):
+                raise EnhancementError(
+                    "The translation shortened distinct Greek personal names to a shared prefix. "
+                    "It was not saved as a completed translation; the original transcript remains available."
+                )
 
 _ENGLISH_DURATION = re.compile(
     r"\b(?:take|takes|took|last|lasts|lasted|need|needs|needed|require|requires|required)\s+"

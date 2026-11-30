@@ -110,3 +110,32 @@ matcher probes now pass, including the exact “The Nikos” and “Ele / Elena�
 outputs, complete Eleni / Elena, a full alternative equivalent, and a
 neuter common-noun negative control. The corrected production source still
 requires exact-head hosted verification and a fresh model artifact review.
+
+## Transcript-wide segment-boundary follow-up — 30 November 2026
+
+A focused code review found that the original shared-prefix check collected
+Greek names and translated words only inside each aligned segment. ASR segment
+boundaries can split the two names into different segments, so a shortened
+prefix in one translated segment could escape the guard even when the complete
+transcript contains the other full name.
+
+The production check now keeps the article-to-English-"the" test local to each
+aligned segment, but collects article-linked Greek name forms and translated
+English words across the whole transcript for the shared-prefix comparison.
+This preserves the existing conservative conditions: at least two distinct
+article-linked source names must share a prefix, the output must contain that
+prefix as a complete word, and at least one full source-derived form must also
+appear. A single-name abbreviation remains outside this narrow guard.
+
+A local extracted-function harness reproduced the old miss with Ελένη and
+Έλενα in separate source segments and Ele / Elena in separate target
+segments. The revised aggregation rejects that case, while complete Eleni
+and Elena in separate segments remain accepted. Two production pytest
+regressions were added for those exact cases. The full exact-head hosted suite
+must still pass before this checkpoint is treated as verified.
+
+This does not solve general name recognition, unmarked or inflected names,
+alternate spellings beyond the conservative transliteration, or long-form
+semantic translation. No model, prompt, provider policy, frozen corpus,
+resource cap, or release threshold changed; no v1.0 gate is closed.
+

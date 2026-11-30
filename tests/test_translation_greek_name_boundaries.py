@@ -101,3 +101,28 @@ def test_single_name_prefix_is_outside_the_narrow_guard():
     source = [{"start": 0, "end": 3, "text": "Ο Νίκος έστειλε το κείμενο."}]
     target = [{"start": 0, "end": 3, "text": "Nik sent the text."}]
     assert ai._translation_result(source, target, "el", "en") == target
+
+def test_shared_prefix_shortening_is_rejected_across_source_segments():
+    source = [
+        {"start": 0, "end": 2, "text": "Η Ελένη έστειλε το κείμενο."},
+        {"start": 2, "end": 4, "text": "Η Έλενα έλεγξε τους υπότιτλους."},
+    ]
+    target = [
+        {"start": 0, "end": 2, "text": "Ele sent the text."},
+        {"start": 2, "end": 4, "text": "Elena checked the subtitles."},
+    ]
+    with pytest.raises(ai.EnhancementError, match="shortened distinct Greek personal names"):
+        ai._translation_result(source, target, "el", "en")
+
+
+def test_complete_distinct_names_across_source_segments_are_accepted():
+    source = [
+        {"start": 0, "end": 2, "text": "Η Ελένη έστειλε το κείμενο."},
+        {"start": 2, "end": 4, "text": "Η Έλενα έλεγξε τους υπότιτλους."},
+    ]
+    target = [
+        {"start": 0, "end": 2, "text": "Eleni sent the text."},
+        {"start": 2, "end": 4, "text": "Elena checked the subtitles."},
+    ]
+    assert ai._translation_result(source, target, "el", "en") == target
+

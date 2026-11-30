@@ -721,3 +721,30 @@ Eleni/Elena, an alternate full equivalent, and the neuter common-noun control.
 This local probe is not a substitute for the exact-head suite. Commit 9b36b4a
 is superseded; only the corrected exact-head hosted results may be counted.
 
+## Transcript-wide Greek-name guard follow-up — 30 November 2026
+
+The latest exact-head language artifact is from parent 53ac500
+([workflow 46341495098](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/46341495098),
+artifact 15343010659). The twelve-case Qwen 3 4B evaluation completed with
+6 automatic passes, 3 review flags and 3 errors. The two long-form cases,
+transcript terminology, Bitcoin amounts, and name/role outputs still contain
+material errors; the artifact is explicitly semantic_quality: unreviewed.
+The small bilingual smoke's successful status is integration evidence only,
+not semantic approval.
+
+During review of the new Greek personal-name guard, a segment-boundary gap was
+identified: shared-prefix detection was scoped to one aligned ASR segment.
+Names and their translated mentions may fall in different segments. The
+production check now aggregates only the conservative article-linked Greek
+name forms and English target words across the transcript for the shared-prefix
+test, while keeping the article-to-English-"the" test aligned per segment. Two
+new regressions cover shortened Ele across separate segments and acceptance
+of complete Eleni / Elena across separate segments.
+
+An isolated local function harness reproduced the old miss and verified the
+new rejection plus complete-name compatibility. The exact-head cross-platform
+suite is required to verify the committed production tests. This narrow guard
+does not certify translation meaning, unmarked names, general transliteration,
+or long-form completeness. No model, provider access, resource cap, corpus,
+or acceptance threshold changed. The English/Greek language gate remains open.
+
