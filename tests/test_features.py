@@ -308,11 +308,12 @@ def test_translation_segments_preserve_timing_and_order(monkeypatch):
 def test_summarize_long_transcript_does_not_ignore_later_sections(monkeypatch):
     calls=[]
     def model(payload):
-        system=payload["messages"][0]["content"]
         user=payload["messages"][1]["content"]
+        properties=payload.get("response_schema", {}).get("properties", {})
         calls.append(user)
-        if "chapter_title" in system:return {"notes":"Notes " + user[-60:],"chapter_title":"Section"}
-        if "Condense" in system:return {"notes":"condensed"}
+        if "notes" in properties and "chapter_title" in properties:
+            return {"notes":"Notes " + user[-60:],"chapter_title":"Section"}
+        if "notes" in properties:return {"notes":"condensed"}
         return {"summary":"All of the notes are summarized","key_points":["One"]}
     monkeypatch.setattr(enhancements,"_ollama",model)
     segments=[{"start":i*10,"end":i*10+5,"text":"Passage "+str(i)+" "+("x"*1000)} for i in range(15)]

@@ -34,3 +34,18 @@ The intent is to stop the model from spending 100–180 seconds generating long 
 - No source fixture, expected answer, acceptance threshold or model setting was changed.
 
 Exact-head hosted unit/API, browser, installation, upload and real-model verification are required. The actual Qwen 3 4B run must confirm that the pinned Ollama runtime enforces `maxLength`; a synthetic schema test cannot prove that. The frozen summary outputs still require independent factual and Greek-language review. No v1.0 gate is closed by this candidate.
+
+
+## Exact-head test-harness correction — 30 November 2026
+
+The bounded-output candidate at `3965cc8` was published from the verified `c4f68cb` parent after the previous hosted jobs had completed. Its source-archive build, fresh archive installation, fresh Linux launch and browser QA completed successfully. The cross-platform unit/API matrix failed consistently on three tests; the dependent real-audio and Ollama jobs were skipped. The exact failures are retained in [push run 46370369305](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/46370369305), [push matrix 46370369320](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/46370369320) and [PR matrix 46370376073](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/46370376073).
+
+The logs identify stale test doubles and expectations, not a production exception:
+
+- `test_long_summary_keeps_every_note_during_reduction` and `test_summarize_long_transcript_does_not_ignore_later_sections` classified map/reduce phases by searching for `chapter_title` or `Condense` in prompt prose. The new production request correctly carries phase identity in its structured `response_schema`; the mock therefore returned a final-summary shape to a map request. The mocks now inspect `response_schema.properties`, matching the real request contract. The long-note fixture now emits eight notes of exactly 420 characters, forcing more than one bounded reduction group while remaining within the new per-note contract. All eight source markers must survive.
+- `test_actual_direct_and_final_requests_bound_key_points_in_schema` assumed every request used 2,048 output tokens and every intermediate request used the legacy `format: "json"`. The actual candidate intentionally uses 384 tokens plus a bounded JSON schema for map/reduce, while direct/final generation retains 2,048. The test now verifies each stage's actual schema and budget, including the 420-character note limit.
+- The overlong-note rejection test now covers the first invalid length (421 characters) as well as a substantially oversized response; no clipping or silent acceptance is introduced.
+
+The exact candidate archive was downloaded from the successful GitHub artifact workflow and extracted locally. On Python 3.13.5, the three affected tests first reproduced the hosted failures (`3 failed, 1 passed`). After the correction, the complete focused summary/feature/robustness set passed: **82 tests passed**; an additional summary evaluator/prompt/placeholder/memory set passed **33 tests**. The full repository suite was not run locally because this container does not have `yt_dlp`; no network dependency installation was attempted.
+
+This correction changes test fixtures and expectations only. The bounded production schema, 384-token intermediate budget, 2,048-token direct/final budget, model, input limits, timeout, corpus and release gates are unchanged. Exact-head cross-platform tests and a fresh real Ollama run are required before the bounded-generation experiment can be accepted. No summary, translation or v1.0 gate is closed by this test correction.

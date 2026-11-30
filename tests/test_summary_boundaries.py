@@ -9,7 +9,8 @@ import enhancements
 
 
 def _summary_stage(payload):
-    properties = payload.get("response_schema", {}).get("properties", {})
+    schema = payload.get("response_schema", payload.get("format", {}))
+    properties = schema.get("properties", {}) if isinstance(schema, dict) else {}
     if "notes" in properties:
         return "map" if "chapter_title" in properties else "reduce"
     if "key_points" in properties:
@@ -212,9 +213,10 @@ def test_actual_direct_and_final_requests_bound_key_points_in_schema(monkeypatch
             assert payload["keep_alive"] == 0
             return {"done": True, "done_reason": "unload", "message": {"content": ""}}
         assert timeout == 240
-        assert payload["options"]["num_predict"] == 2048
-        system = payload["messages"][0]["content"]
-        if _summary_stage(payload) == "map":
+        stage = _summary_stage(payload)
+        expected_budget = 384 if stage in {"map", "reduce"} else 2048
+        assert payload["options"]["num_predict"] == expected_budget
+        if stage == "map":
             result = {"notes": "The stated task remains pending.", "chapter_title": "Pending task"}
         else:
             result = {"summary": "The task remains pending.", "key_points": ["It is not completed."]}
@@ -237,7 +239,13 @@ def test_actual_direct_and_final_requests_bound_key_points_in_schema(monkeypatch
     expected_fields = {"summary", "key_points"} | ({"chapter_title"} if not long_source else set())
     assert set(schema["required"]) == set(schema["properties"]) == expected_fields
     assert "at most 8 concise key points" in final["messages"][0]["content"]
-    assert all(payload["format"] == "json" for payload in inference[:-1])
+    assert all(_summary_stage(payload) in {"map", "reduce"} for payload in inference[:-1])
+    assert all(payload["format"]["type"] == "object" for payload in inference[:-1])
+    assert all(payload["options"]["num_predict"] == 384 for payload in inference[:-1])
+    assert final["options"]["num_predict"] == 2048
+    for payload in inference[:-1]:
+        note_schema = payload["format"]["properties"]["notes"]
+        assert note_schema["maxLength"] == enhancements.MAX_SUMMARY_NOTE_CHARS
     assert result["key_points"] == ["It is not completed."]
 
 
