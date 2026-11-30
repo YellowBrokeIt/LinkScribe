@@ -164,3 +164,38 @@ Two direct regressions replay the exact retained source/output and the same coll
 Local verification on the exact candidate source plus the published 7dc284b test corrections: 243 translation boundary/model/name/numeric/duration/video tests and 82 summary/feature/robustness tests passed, with 33 additional summary evaluator/prompt/placeholder/memory tests passed. The full repository suite is reserved for hosted verification because the local container lacks yt_dlp.
 
 The new guard has not yet been published or run in the hosted matrix/model job. It can only reject this narrow observed collision; it does not prove that the names, roles or the rest of a translation are semantically correct. No English/Greek quality or v1.0 gate is closed.
+
+
+## Cross-segment name swap and pronoun handling — candidate follow-up
+
+A focused replay against the published `bb4bee3` guard found two opposite
+behaviors. When the two names were swapped between aligned segments
+(`Ελένη → Elena`, `Έλενα → Eleni`), the transcript-wide presence check
+accepted the result because both complete names appeared somewhere. Conversely,
+when the first name was legitimately replaced by a pronoun
+(`Ελένη → She`, `Έλενα → Elena`), the same presence check rejected it because
+one full name was absent.
+
+The candidate keeps the existing article-to-`the` and shared-prefix checks,
+but evaluates distinct-name mappings against each aligned source/result
+segment. If a segment contains only one of two known peer names, it rejects
+the other person's full form in that segment when the source person's own
+known form is absent. If the segment contains both names, it still rejects a
+one-form collapse. A segment that uses a pronoun or otherwise omits a name is
+not rejected solely for absence.
+
+A local source-derived helper harness reproduced both behaviors in the
+published implementation. The candidate harness then checked seven cases:
+same-segment collapse, cross-segment collapse, swapped names, pronoun
+replacement, complete Eleni/Elena, the reviewed Helen/Elena alternative, and
+shared-prefix shortening; all seven matched their expected outcomes. Two
+repository regressions were added for the swap and pronoun cases.
+
+This is a narrow identity-consistency guard, not general named-entity
+recognition or semantic translation approval. The candidate is on
+`feature/linkscribe-name-role-swap-guard`, branched from `bb4bee3`.
+Cross-platform and browser workflows are required before it is integrated into
+PR #2. The independent real-model run for `bb4bee3` is not cancelled or
+replaced; its retained output remains useful because this change does not alter
+the model prompt or decoding. The English/Greek quality and v1.0 gates remain
+open.
