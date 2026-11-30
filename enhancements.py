@@ -768,7 +768,7 @@ def _check_translation_greek_name_roles(
         target_text = _normalized_duration_text(translated["text"])
         target_words = set(re.findall(r"[a-z]+", target_text))
         for form in forms:
-            if re.search(rf"\\bthe\\s+{re.escape(form)}\\b", target_text):
+            if re.search(rf"\bthe\s+{re.escape(form)}\b", target_text):
                 raise EnhancementError(
                     "The translation rendered a Greek personal-name article as English 'the'. "
                     "It was not saved as a completed translation; the original transcript remains available."
