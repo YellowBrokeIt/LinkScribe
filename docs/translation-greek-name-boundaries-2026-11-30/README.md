@@ -199,3 +199,20 @@ PR #2. The independent real-model run for `bb4bee3` is not cancelled or
 replaced; its retained output remains useful because this change does not alter
 the model prompt or decoding. The English/Greek quality and v1.0 gates remain
 open.
+
+
+## Source-regex inspection correction — 30 November 2026
+
+Before hosted verification, exact-source inspection caught an implementation
+mistake in the first swap-guard candidate: the article-to-English-`the`
+regular expression had been written with doubled raw-string backslashes.
+That would have disabled the existing `The Nikos` rejection. It was corrected
+in commit `76e756e` to use actual regex word/space boundaries. The existing
+`test_english_article_before_greek_personal_name_is_rejected` regression is
+the direct acceptance check for this path.
+
+The local helper replay was rerun after the correction: the `The Nikos`
+case rejects, the neuter common-noun control accepts, and the seven swap,
+collapse, pronoun, complete-name, alias and shared-prefix cases retain their
+expected outcomes. This remains local targeted evidence only; the candidate's
+cross-platform/browser workflows are still required.
