@@ -762,3 +762,12 @@ does not certify translation meaning, unmarked names, general transliteration,
 or long-form completeness. No model, provider access, resource cap, corpus,
 or acceptance threshold changed. The English/Greek language gate remains open.
 
+
+
+## Frozen summary-corpus QA coverage — 30 November 2026
+
+At parent `e879914`, the exact-head independent run [46354731328](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/46354731328) completed 12 translation cases with 5 automatic passes, 4 review flags and 3 errors. Structural, fresh-install and real upload jobs passed; semantic translation quality remains unreviewed and failed the execution gate.
+
+Review found that the real-model workflow did not invoke the existing frozen six-case English/Greek summary corpus, despite its summary smoke. The workflow now runs `tests/evaluate_summary_quality.py` in the same already-loaded Ollama job and retains `summary-evaluation.json` with the other JSON artifacts. This adds coverage for four short and two long (20-segment) summary cases, including actual prompts, outputs, source coverage, persistence, chapters and exports.
+
+This is execution evidence only. The evaluator leaves summary meaning and fluency unreviewed; the six actual outputs require independent review. The default model, prompts, resource limits, frozen corpus and release thresholds are unchanged. No summary or v1.0 gate is approved by adding this run.

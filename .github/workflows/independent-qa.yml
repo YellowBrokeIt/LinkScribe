@@ -178,6 +178,8 @@ jobs:
             > "$RUNNER_TEMP/linkscr-language-qa/integration.json" || qa_status=$?
           PYTHONPATH=. python tests/evaluate_translation_quality.py \
             --output "$RUNNER_TEMP/linkscr-language-qa/translation-evaluation.json" || qa_status=$?
+          PYTHONPATH=. python tests/evaluate_summary_quality.py \
+            --output "$RUNNER_TEMP/linkscr-language-qa/summary-evaluation.json" || qa_status=$?
           exit "$qa_status"
       - name: Preserve exact language-evaluation evidence
         if: always()
