@@ -163,7 +163,7 @@ Two direct regressions replay the exact retained source/output and the same coll
 
 Local verification on the exact candidate source plus the published 7dc284b test corrections: 243 translation boundary/model/name/numeric/duration/video tests and 82 summary/feature/robustness tests passed, with 33 additional summary evaluator/prompt/placeholder/memory tests passed. The full repository suite is reserved for hosted verification because the local container lacks yt_dlp.
 
-The new guard has not yet been published or run in the hosted matrix/model job. It can only reject this narrow observed collision; it does not prove that the names, roles or the rest of a translation are semantically correct. No English/Greek quality or v1.0 gate is closed.
+The guard was published in `bb4bee3`. Exact-head structural verification completed: Ubuntu 1,139 tests + 54 subtests; Windows and macOS 1,133 + 54 each (six Linux-only process controls skipped); independent Python 3.11/3.13 each 1,139 + 54; browser QA 36/36; real audio upload and candidate archive installation passed. The independent Qwen 3 4B language/summary evaluation was still running at the last PR update and its retained output must be reviewed. Structural checks do not prove semantic translation quality. It can only reject this narrow observed collision; it does not prove that the names, roles or the rest of a translation are semantically correct. No English/Greek quality or v1.0 gate is closed.
 
 
 ## Cross-segment name swap and pronoun handling — candidate follow-up
