@@ -103,7 +103,7 @@ def test_intermediate_prompt_names_concrete_schema_fields_not_final_key_points(m
     assert len(maps) >= 2
     for call in maps:
         prompt = call["messages"][0]["content"]
-        assert "concrete facts" in prompt and "chapter_title" in prompt
+        assert "ουσιώδη γεγονότα" in prompt and "chapter_title" in prompt
         assert "key points" not in prompt
-        assert "in Greek" in prompt and "permission limits" in prompt
+        assert "στα ελληνικά" in prompt and "όροι αδειών" in prompt
         assert call["num_predict"] == enhancements.MAX_SUMMARY_INTERMEDIATE_PREDICT

@@ -55,9 +55,14 @@ def test_compact_intermediate_prompt_keeps_hard_contract(monkeypatch, language, 
     enhancements.summarize_segments(_source(4, "x" * 2100), language)
     for payload in calls[:-1]:
         prompt = payload["messages"][0]["content"]
-        assert f"Aim for {target} characters" in prompt
-        assert "Read the whole input before writing" in prompt
-        assert "later confirmed decisions" in prompt
+        if language.startswith("el"):
+            assert f"{target} χαρακτήρες" in prompt
+            assert "Διάβασε πρώτα όλο το κείμενο" in prompt
+            assert "νεότερες επιβεβαιωμένες αποφάσεις" in prompt
+        else:
+            assert f"Aim for {target} characters" in prompt
+            assert "Read the whole input before writing" in prompt
+            assert "later confirmed decisions" in prompt
         assert payload["response_schema"]["properties"]["notes"]["maxLength"] == 420
         assert payload["num_predict"] == 384
     assert "Aim for" not in calls[-1]["messages"][0]["content"]

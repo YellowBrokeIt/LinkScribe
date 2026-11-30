@@ -90,7 +90,7 @@ def test_greek_notes_are_reduced_within_byte_budget_without_dropping_later_notes
             note = f"MARKER_{len(maps)} " + "α" * 400
             maps.append(user)
             return {"notes": note, "chapter_title": "Μέρος"}
-        if "Condense" in system:
+        if _summary_stage(payload) == "reduce":
             reductions.append(user)
             return {"notes": " ".join(re.findall(r"MARKER_\d+", user))}
         return {"summary": user, "key_points": ["Όλα τα μέρη."]}
@@ -103,7 +103,8 @@ def test_greek_notes_are_reduced_within_byte_budget_without_dropping_later_notes
     assert all(f"MARKER_{index}" in result["summary"] for index in range(4))
     assert all(len(call["messages"][1]["content"].encode("utf-8")) <= enhancements.MAX_SUMMARY_INPUT_BYTES
                for call in all_calls)
-    assert all("in Greek" in call["messages"][0]["content"] for call in all_calls)
+    assert all("στα ελληνικά" in call["messages"][0]["content"] for call in all_calls[:-1])
+    assert "in Greek" in all_calls[-1]["messages"][0]["content"]
     assert [chapter["start"] for chapter in result["chapters"]] == [0, 10, 20, 30]
 
 
@@ -290,7 +291,8 @@ def test_speaker_context_survives_every_bounded_fragment(monkeypatch):
     monkeypatch.setattr(enhancements, "_ollama", reply)
     result = enhancements.summarize_segments(source, "el")
     assert [call["messages"][1]["content"] for call in calls[:-1]] == rendered
-    assert all("do not infer real identities" in call["messages"][0]["content"] for call in calls)
+    assert all("χωρίς εικασίες για ταυτότητες" in call["messages"][0]["content"] for call in calls[:-1])
+    assert "do not infer real identities" in calls[-1]["messages"][0]["content"]
     assert [chapter["start"] for chapter in result["chapters"]] == sorted(set(chunk[0]["start"] for chunk in chunks))
     assert source == before
 

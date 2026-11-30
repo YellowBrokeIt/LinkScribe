@@ -133,7 +133,7 @@ def test_notes_reduction_and_final_keep_complete_inputs_coordinates_and_unloads(
         f"[{segment['start']:.1f}s] [speaker=\"Speaker 3\"] {segment['text']}" for segment in source]
     assert all(LITERAL_EXAMPLES in body["messages"][1]["content"] for body in maps)
     assert all(body["format"] == enhancements._summary_note_schema(include_chapter=True)
-               and body["messages"][0]["content"].endswith("Return only JSON matching the supplied schema.")
+               and body["messages"][0]["content"].endswith("Επίστρεψε μόνο JSON σύμφωνα με το παρεχόμενο σχήμα.")
                for body in maps)
     assert all(body["format"] == enhancements._summary_note_schema()
                for body in reductions)
@@ -147,10 +147,13 @@ def test_notes_reduction_and_final_keep_complete_inputs_coordinates_and_unloads(
     assert_result_schema(finals[0]["format"], direct=False)
     assert finals[0]["messages"][0]["content"].endswith("Return only JSON matching the supplied schema.")
     inference = [call for call in calls if call["stage"] != "unload"]
-    assert all("in Greek, the known source language" in call["body"]["messages"][0]["content"]
-               for call in inference)
-    assert all("Never describe the summarization task" in call["body"]["messages"][0]["content"]
-               for call in inference)
+    for body in maps + reductions:
+        system = body["messages"][0]["content"]
+        assert "Όλο το περιεχόμενο στα ελληνικά" in system
+        assert "Μην επαναλαμβάνεις οδηγίες" in system
+        assert "22 λέξεις" in system and "όροι αδειών" in system
+    assert "in Greek, the known source language" in finals[0]["messages"][0]["content"]
+    assert "Never describe the summarization task" in finals[0]["messages"][0]["content"]
     assert [chapter["start"] for chapter in result["chapters"]] == [segment["start"] for segment in source]
     assert source == before
     assert calls[-1]["stage"] == "unload"
