@@ -1299,12 +1299,7 @@ def _summary_note(response: Any, maximum: int) -> str:
             "Ollama returned oversized summary notes instead of the bounded intermediate schema. "
             "Try a smaller task or a different model."
         )
-    normalized = " ".join(unicodedata.normalize("NFKC", text).casefold().split())
-    # Exact recurring lead-ins and instruction vocabulary from actual English
-    # and Greek map failures. Do not reject merely quoted task words elsewhere.
-    if (normalized.startswith(("summarizing transcript excerpt factually",
-                               "the task is to summarize a transcript excerpt factually"))
-            and "permission limits" in normalized and "quantities" in normalized):
+    if _summary_instruction_placeholder(text):
         raise EnhancementError(
             "Ollama returned an instruction placeholder instead of factual summary notes."
         )
@@ -1340,6 +1335,8 @@ def _summary_title(response: Any, source: str | None) -> str:
         title.encode("utf-8")
     except UnicodeError as exc:
         raise EnhancementError("Ollama returned invalid Unicode in a chapter title.") from exc
+    if _summary_instruction_placeholder(title):
+        raise EnhancementError("Ollama returned an instruction placeholder instead of a chapter title.")
     return title[:120]
 
 
@@ -1348,6 +1345,17 @@ _SUMMARY_INSTRUCTION_ECHO = re.compile(
     r"at most \d+ key points\.?",
     re.IGNORECASE,
 )
+
+
+def _summary_instruction_placeholder(text: str) -> bool:
+    normalized = " ".join(unicodedata.normalize("NFKC", text).casefold().split())
+    # Known model instruction echoes are invalid in every generated text field,
+    # not just the particular stage in which they were first observed.
+    return bool(_SUMMARY_INSTRUCTION_ECHO.fullmatch(normalized) or (
+        normalized.startswith(("summarizing transcript excerpt factually",
+                               "the task is to summarize a transcript excerpt factually"))
+        and "permission limits" in normalized and "quantities" in normalized
+    ))
 
 
 def _summary_result(response: Any, chapters: list[dict[str, Any]]) -> dict[str, Any]:
@@ -1360,8 +1368,7 @@ def _summary_result(response: Any, chapters: list[dict[str, Any]]) -> dict[str, 
         raise EnhancementError("Ollama did not return a valid summary.")
     try:
         summary = response["summary"].strip()
-        normalized_summary = " ".join(unicodedata.normalize("NFKC", summary).split())
-        if _SUMMARY_INSTRUCTION_ECHO.fullmatch(normalized_summary):
+        if _summary_instruction_placeholder(summary):
             raise EnhancementError(
                 "Ollama returned an instruction placeholder instead of a factual summary."
             )
@@ -1369,6 +1376,8 @@ def _summary_result(response: Any, chapters: list[dict[str, Any]]) -> dict[str, 
         points = [point.strip() for point in response["key_points"]]
         for point in points:
             point.encode("utf-8")
+            if _summary_instruction_placeholder(point):
+                raise EnhancementError("Ollama returned an instruction placeholder instead of a factual key point.")
         point_keys = [
             " ".join(re.sub(r"[^\w]+", " ", unicodedata.normalize("NFKC", point).casefold()).split())
             for point in points
