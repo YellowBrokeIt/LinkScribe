@@ -187,7 +187,7 @@ def test_nonshrinking_reducer_stops_without_unbounded_retry(monkeypatch):
     def respond(payload):
         if _summary_stage(payload) == "map":
             phases.append("map")
-            return {"notes": "🙂" * 420, "chapter_title": "Ενότητα"}
+            return {"notes": "A" + "🙂" * 419, "chapter_title": "Ενότητα"}
         assert _summary_stage(payload) == "reduce"
         phases.append("reduce")
         return {"notes": payload["messages"][1]["content"]}

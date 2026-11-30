@@ -1094,14 +1094,22 @@ def summarize_segments(segments: list[dict[str, Any]],
     if any(part.get("speaker") for chunk in chunks for part in chunk):
         note_grounding += ("Speaker labels are annotations; preserve attribution when relevant, "
                            "do not infer real identities or assign uncertain speech. ")
+    # Aim below the hard schema limit; Greek text can use more tokens per
+    # character. Leave headroom for JSON and chapter titles without increasing
+    # the existing generation or request limits.
+    note_target = 220 if source == "el" else 300
+    compact_notes = (f"Aim for {note_target} characters of notes, using short complete factual sentences. "
+                     "Do not fill the available space for its own sake. "
+                     "Read the whole input before writing. Retain later confirmed decisions, "
+                     "corrections and their conditions before less important background. ")
     notes: list[str] = []
     chapters: list[dict[str, Any]] = []
     chapter_starts: set[float] = set()
     for group in chunks:
         response = _summary_call(
             "Extract concrete facts from this excerpt into notes and give a short topical chapter_title. "
-            + note_grounding +
-            f"Write at most {MAX_SUMMARY_NOTE_CHARS} characters of notes in chronological order. "
+            + note_grounding + compact_notes +
+            "Keep the selected facts in chronological order. "
             "Return only JSON matching the supplied schema.",
             _summary_excerpt(group),
             response_schema=_summary_note_schema(include_chapter=True),
@@ -1126,8 +1134,7 @@ def summarize_segments(segments: list[dict[str, Any]],
             response = _summary_call(
                 "Condense these chronological notes, retaining final decisions and "
                 "their conditions when later notes correct earlier proposals. " + note_grounding +
-                f"Write at most {MAX_SUMMARY_NOTE_CHARS} characters of concrete factual notes. "
-                "Return only JSON matching the supplied schema.",
+                compact_notes + "Return only JSON matching the supplied schema.",
                 "\n\n".join(group),
                 response_schema=_summary_note_schema(),
                 num_predict=MAX_SUMMARY_INTERMEDIATE_PREDICT,
@@ -1247,6 +1254,24 @@ def _summary_source_chunks(segments: list[dict[str, Any]]) -> list[list[dict[str
             size += part_size
     if current:
         chunks.append(current)
+    # A dense closing excerpt can spend its entire map-note budget describing
+    # early background and lose the closing decisions. Give the ending its own
+    # bounded request, at a real source boundary. Only long transcripts qualify,
+    # and at most one extra map is added; short or already isolated endings stay
+    # unchanged. This improves the opportunity for coverage, not a guarantee of it.
+    if len(chunks) > 1:
+        final = chunks[-1]
+        final_size = len(_summary_excerpt(final).encode("utf-8"))
+        if final_size > MAX_SUMMARY_INPUT_BYTES // 2:
+            boundaries = [index for index in range(1, len(final))
+                          if final[index - 1]["source_index"] != final[index]["source_index"]]
+            if boundaries:
+                split = min(boundaries, key=lambda index: abs(
+                    len(_summary_excerpt(final[:index]).encode("utf-8")) * 2 - final_size))
+                # Avoid creating an empty-text-only source request.
+                if (any(part["text"].strip() for part in final[:split])
+                        and any(part["text"].strip() for part in final[split:])):
+                    chunks[-1:] = [final[:split], final[split:]]
     return chunks
 
 
