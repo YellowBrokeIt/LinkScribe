@@ -61,7 +61,12 @@ def test_first_map_length_retries_once_and_uses_compact_schema_thereafter(monkey
     summary = run_summary(monkeypatch, "el-GR", segments, respond, events)
     inference = [e for e in events if e["kind"] == "inference"]
     assert [e["phase"] for e in inference] == ["map", "map", "map", "synthesis"]
-    assert inference[0]["request"]["messages"] == inference[1]["request"]["messages"]
+    assert inference[0]["request"]["messages"][1] == inference[1]["request"]["messages"][1]
+    compact = inference[1]["request"]["messages"][0]["content"]
+    assert compact != inference[0]["request"]["messages"][0]["content"]
+    assert "Μην αντιγράφεις την εισαγωγή" in compact and "με δικά σου λόγια" in compact
+    assert len(compact) < len(inference[0]["request"]["messages"][0]["content"])
+    assert inference[2]["request"]["messages"][0]["content"] == compact
     assert all(e["request"]["options"]["num_predict"] == 384 for e in inference[:-1])
     assert [c["start"] for c in summary["chapters"]] == [0.0, 10.0]
     assert segments == before
@@ -73,7 +78,7 @@ def test_first_map_length_retries_once_and_uses_compact_schema_thereafter(monkey
     case = {"segments": segments, "source_language": "el"}
     chunks = enhancements._summary_source_chunks(segments, source_language="el")
     assert evaluator.source_requests_preserve_source(case, chunks, events)
-    for mutation in ("changed_source", "changed_model", "changed_budget", "duplicate_failure", "noncompact_later", "oversized_note"):
+    for mutation in ("changed_source", "changed_model", "changed_budget", "duplicate_failure", "noncompact_later", "oversized_note", "changed_retry_prompt", "changed_later_prompt", "missing_later_messages"):
         bad = deepcopy(events)
         calls = [e for e in bad if e["kind"] == "inference"]
         if mutation == "changed_source":
@@ -86,6 +91,12 @@ def test_first_map_length_retries_once_and_uses_compact_schema_thereafter(monkey
             calls[1]["response_json"] = length_failure()
         elif mutation == "noncompact_later":
             calls[2]["request"]["format"] = deepcopy(calls[0]["request"]["format"])
+        elif mutation == "changed_retry_prompt":
+            calls[1]["request"]["messages"][0]["content"] = calls[0]["request"]["messages"][0]["content"]
+        elif mutation == "changed_later_prompt":
+            calls[2]["request"]["messages"][0]["content"] += "X"
+        elif mutation == "missing_later_messages":
+            calls[2]["request"]["messages"] = []
         else:
             calls[1]["response_json"] = result(notes="α" * 221, chapter_title="Ενότητα")
         assert not evaluator.source_requests_preserve_source(case, chunks, bad), mutation
