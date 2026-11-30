@@ -1299,6 +1299,7 @@ def _summary_note(response: Any, maximum: int) -> str:
             "Ollama returned oversized summary notes instead of the bounded intermediate schema. "
             "Try a smaller task or a different model."
         )
+    _require_summary_content(text)
     if _summary_instruction_placeholder(text):
         raise EnhancementError(
             "Ollama returned an instruction placeholder instead of factual summary notes."
@@ -1335,6 +1336,7 @@ def _summary_title(response: Any, source: str | None) -> str:
         title.encode("utf-8")
     except UnicodeError as exc:
         raise EnhancementError("Ollama returned invalid Unicode in a chapter title.") from exc
+    _require_summary_content(title[:120])
     if _summary_instruction_placeholder(title):
         raise EnhancementError("Ollama returned an instruction placeholder instead of a chapter title.")
     return title[:120]
@@ -1345,6 +1347,11 @@ _SUMMARY_INSTRUCTION_ECHO = re.compile(
     r"at most \d+ key points\.?",
     re.IGNORECASE,
 )
+
+
+def _require_summary_content(text: str) -> None:
+    if not any(char.isalnum() for char in text):
+        raise EnhancementError("Ollama returned summary text with no letters or numbers.")
 
 
 def _summary_instruction_placeholder(text: str) -> bool:
@@ -1368,6 +1375,7 @@ def _summary_result(response: Any, chapters: list[dict[str, Any]]) -> dict[str, 
         raise EnhancementError("Ollama did not return a valid summary.")
     try:
         summary = response["summary"].strip()
+        _require_summary_content(summary)
         if _summary_instruction_placeholder(summary):
             raise EnhancementError(
                 "Ollama returned an instruction placeholder instead of a factual summary."
@@ -1376,6 +1384,7 @@ def _summary_result(response: Any, chapters: list[dict[str, Any]]) -> dict[str, 
         points = [point.strip() for point in response["key_points"]]
         for point in points:
             point.encode("utf-8")
+            _require_summary_content(point)
             if _summary_instruction_placeholder(point):
                 raise EnhancementError("Ollama returned an instruction placeholder instead of a factual key point.")
         point_keys = [
