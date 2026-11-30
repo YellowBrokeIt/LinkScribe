@@ -9,6 +9,49 @@ Development continues on `feature/linkscribe-v03-reliability` and draft PR #2.
 The stable branch remains unchanged while the release gates below are open.
 The application version remains **0.3.0**.
 
+
+## Video-recording / transcription regression — 30 November 2026
+
+The exact-head run on `1b368d1` ([workflow 46339141992](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/46339141992))
+completed all twelve Qwen 3 4B translation cases but failed the language gate:
+**6 automatic passes, 3 review flags and 3 errors**. The elapsed-duration,
+Bitcoin amount and long Greek-to-English numeric cases were correctly rejected.
+An automatic pass is not semantic approval: the long English-to-Greek archive
+output mistranslated multiple ordinary words and relations, and the short
+English-to-Greek smoke output translated "recorded 3 short videos" as
+`απομαγνητοφώνησε 3 σύντομα βίντεο`, confusing video capture with speech
+transcription. The Greek-to-English name case also shortened distinct `Ελένη`
+to `Ele`. The complete translation artifact is workflow artifact
+`15341502195` (ZIP SHA-256
+`242611e0051ec6f978bb2e9da8e1e67e6695ff78f9fd64554ebe379314eac4db`).
+Its extracted evaluation SHA-256 is
+`e4f7630c47819cda71b976784746d5502110ffff4a0199110bee855527e748e4`.
+
+The same run's bilingual smoke completed both directions, saved both summaries,
+and verified translation/summary exports and ZIP members. Its report says
+`result: PASS`, but explicitly records `semantic_quality: unreviewed`; this
+small owned-text smoke is not a language-quality pass. The extracted integration
+report SHA-256 is
+`06432aa7ce9bdc2595d44cd52e034e36cf8a0e301f8957dd348cdf9f1d7a9d37`.
+The actual smoke output is retained and independently inspected.
+
+The new candidate adds conditional bilingual video-recording terminology and
+a narrow bidirectional guard. When the source explicitly describes recording
+or filming a video, the model is told not to translate that action as speech
+transcription. If the returned segment nevertheless substitutes a transcription
+verb, LinkScribe rejects that translation and preserves the original transcript.
+A source that explicitly describes both video recording and speech transcription
+is not rejected. Six focused tests cover the observed error, both directions,
+conditional guidance, a negative context, and legitimate explicit transcription.
+
+This guard is not a general grammar/name/meaning validator. It does not repair
+the `Ele` name error or the long-form translation defects. Exact-head hosted
+structural tests, installation/browser/upload checks and a new real-model
+evaluation are required. No model, decoding setting, provider policy, transcript,
+schema, resource cap, validation corpus or release threshold changed. No v1.0
+gate is closed by this candidate.
+
+
 ## Summary prompt and diagnostic follow-up — 30 November 2026
 
 The exact-head default-model run [46328930052](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/46328930052)

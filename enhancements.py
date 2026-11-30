@@ -514,15 +514,16 @@ def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, 
     _check_translation_scripts(segments, results)
     _check_translation_numbers(segments, results, source, target)
     _check_translation_duration_roles(segments, results, source, target)
+    _check_translation_video_recording_roles(segments, results, source, target)
     return results
 
 
 def _translation_context_guidance(segments: list[dict[str, Any]], source: str | None,
                                   target: str) -> str:
-    """Add a small bilingual terminology note only for clear speech-transcript context.
+    """Add narrow bilingual terminology notes only when the source context warrants them.
 
-    This is prompt context, not a translation validator or quality guarantee.
-    Academic transcripts and unrelated recordings do not receive the glossary.
+    These are prompt hints, not a translation validator or quality guarantee.
+    Academic transcripts and unrelated recordings do not receive the audio glossary.
     """
     if {source, target} != {"en", "el"}:
         return ""
@@ -531,16 +532,29 @@ def _translation_context_guidance(segments: list[dict[str, Any]], source: str | 
                 if not unicodedata.combining(char))
         for segment in segments
     ]
+    guidance: list[str] = []
     if source == "en" and target == "el":
+        has_video_recording = any(
+            re.search(r"\\b(?:record|records|recorded|recording|film|films|filmed)\\b", text)
+            and re.search(r"\\b(?:video|videos|clip|clips)\\b", text)
+            for text in normalized
+        )
+        if has_video_recording:
+            guidance.append(
+                "Video-recording terminology: when a person records or films a video or clip, "
+                "render that action as βιντεοσκόπησε or κατέγραψε βίντεο. Do not render video "
+                "recording as audio transcription or απομαγνητοφώνηση. Reserve transcription "
+                "terms for turning speech or audio into text. "
+            )
         has_transcript_term = any(re.search(
-            r"\b(?:transcript|transcripts|transcription|transcriptions|transcribe|transcribed)\b",
+            r"\\b(?:transcript|transcripts|transcription|transcriptions|transcribe|transcribed)\\b",
             text) for text in normalized)
         has_audio_context = any(re.search(
-            r"\b(?:recording|recordings|recorded|audio|speech|spoken|voice|voices|speaker|speakers|"
-            r"microphone|microphones|subtitle|subtitles|caption|captions)\b", text)
+            r"\\b(?:recording|recordings|recorded|audio|speech|spoken|voice|voices|speaker|speakers|"
+            r"microphone|microphones|subtitle|subtitles|caption|captions)\\b", text)
             for text in normalized)
         if has_transcript_term and has_audio_context:
-            return (
+            guidance.append(
                 "Audio-transcription terminology for this context: a transcript is the written "
                 "record of speech (in Greek, use a natural equivalent such as "
                 "'απομαγνητοφωνημένο κείμενο'); transcription is the process of turning speech "
@@ -549,6 +563,17 @@ def _translation_context_guidance(segments: list[dict[str, Any]], source: str | 
                 "and translation distinct. "
             )
     elif source == "el" and target == "en":
+        has_video_recording = any(
+            any(term in text for term in ("βιντεοσκοπ", "καταγραφ", "γυρισ"))
+            and re.search(r"\\b(?:βιντεο|κλιπ)\\w*\\b", text)
+            for text in normalized
+        )
+        if has_video_recording:
+            guidance.append(
+                "Video-recording terminology: Greek βιντεοσκόπησε or κατέγραψε βίντεο means "
+                "recorded or filmed a video. Do not translate that action as transcribing. "
+                "Reserve transcription terms for turning speech or audio into text. "
+            )
         has_explicit_transcription = any("απομαγνητοφων" in text for text in normalized)
         has_ambiguous_transcription = any("μεταγραφ" in text for text in normalized)
         has_audio_context = any(
@@ -556,7 +581,7 @@ def _translation_context_guidance(segments: list[dict[str, Any]], source: str | 
             for text in normalized
         )
         if has_explicit_transcription or (has_ambiguous_transcription and has_audio_context):
-            return (
+            guidance.append(
                 "Audio-transcription terminology for this context: Greek "
                 "'απομαγνητοφωνημένο κείμενο' is the written transcript; "
                 "'απομαγνητοφώνηση' is the process of turning speech into text; "
@@ -564,8 +589,48 @@ def _translation_context_guidance(segments: list[dict[str, Any]], source: str | 
                 "'transcript', 'transcription', and 'translation'. Do not confuse the transcript "
                 "with the original recording. "
             )
-    return ""
+    return "".join(guidance)
 
+
+def _check_translation_video_recording_roles(
+    segments: list[dict[str, Any]], results: list[dict[str, Any]],
+    source: str | None, target: str
+) -> None:
+    """Reject the observed substitution of transcription for recording a video."""
+    if source not in {"en", "el"} or target not in {"en", "el"} or source == target:
+        return
+    for original, translated in zip(segments, results):
+        source_text = _normalized_duration_text(original["text"])
+        target_text = _normalized_duration_text(translated["text"])
+        if source == "en":
+            has_video_recording = bool(
+                re.search(r"\\b(?:record|records|recorded|recording|film|films|filmed)\\b", source_text)
+                and re.search(r"\\b(?:video|videos|clip|clips)\\b", source_text)
+            )
+            source_also_describes_transcription = bool(re.search(
+                r"\\b(?:transcribe|transcribes|transcribed|transcribing|transcription)\\b",
+                source_text))
+        else:
+            has_video_recording = bool(
+                any(term in source_text for term in ("βιντεοσκοπ", "καταγραφ", "γυρισ"))
+                and re.search(r"\\b(?:βιντεο|κλιπ)\\w*\\b", source_text)
+            )
+            source_also_describes_transcription = bool(re.search(
+                r"\\bαπομαγνητοφων(?:ηση|ησ\\w*|ει\\w*|ουν\\w*|ω\\w*|ηθ\\w*)\\b",
+                source_text))
+        if not has_video_recording or source_also_describes_transcription:
+            continue
+        if target == "el":
+            changed_to_transcription = bool(re.search(
+                r"\\bαπομαγνητοφων(?:ησ\\w*|ει\\w*|ουν\\w*|ω\\w*|ηθ\\w*)\\b",
+                target_text))
+        else:
+            changed_to_transcription = bool(re.search(r"\\btranscrib\\w*\\b", target_text))
+        if changed_to_transcription:
+            raise EnhancementError(
+                "The translation changed a video-recording action into transcription. "
+                "It was not saved as a completed translation; the original transcript remains available."
+            )
 
 _ENGLISH_DURATION = re.compile(
     r"\b(?:take|takes|took|last|lasts|lasted|need|needs|needed|require|requires|required)\s+"
