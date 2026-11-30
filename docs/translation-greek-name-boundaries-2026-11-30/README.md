@@ -216,3 +216,14 @@ case rejects, the neuter common-noun control accepts, and the seven swap,
 collapse, pronoun, complete-name, alias and shared-prefix cases retain their
 expected outcomes. This remains local targeted evidence only; the candidate's
 cross-platform/browser workflows are still required.
+
+
+### Regression diagnostic alignment
+
+The existing cross-segment collision test previously expected the old
+transcript-wide `collapsed distinct Greek personal names` message. The
+segment-aware implementation now reports the more precise
+`changed the identity of a distinct Greek personal name` diagnostic for a
+single-name segment translated as its peer. The test was renamed and its
+expected diagnostic updated; the same-segment collapse test still expects the
+original collapse diagnostic. No production acceptance condition was removed.
