@@ -59,6 +59,40 @@ def test_fragments_are_lossless_and_bounded(text, max_input_bytes):
                <= max_input_bytes for part in parts)
 
 
+@pytest.mark.parametrize("source,prefix", [
+    ("Dr. Smith paid 12.50 euros. The next sentence is longer than the limit.",
+     "Dr. Smith paid 12.50 euros. "),
+    ("First paragraph has two sentences. Second sentence.\n\nThird paragraph continues here.",
+     "First paragraph has two sentences. Second sentence.\n\n"),
+    ("The speaker said, 'Do not delete the transcript.' The team kept it.",
+     "The speaker said, 'Do not delete the transcript.' "),
+])
+def test_fragments_prefer_complete_sentence_paragraph_and_quote_boundaries(source, prefix):
+    limit = len(ai._translation_json([prefix]).encode("utf-8"))
+    parts = list(ai._translation_fragments(source, limit))
+    assert parts[0] == prefix
+    assert "".join(parts) == source
+
+
+def test_json_translation_reassembly_preserves_exact_source_whitespace(monkeypatch):
+    calls = capture_echo(monkeypatch)
+    source_text = "First sentence.  Second sentence.\n\nQuoted: 'Keep this.'\tFinal line."
+    result = ai.translate_segments([segment(source_text)], "el")
+    assert result[0]["text"] == source_text
+    assert all(item["text"] == item["text"].strip()
+               for batch in calls for item in batch)
+
+
+def test_plain_translation_reassembly_preserves_exact_source_whitespace(monkeypatch):
+    monkeypatch.setenv("LINKSCRIBE_TRANSLATION_MODEL", "translategemma:4b")
+    source_text = "Dr. Smith said, 'Keep the transcript.'\n\nThe next sentence is ready.\tFinal line."
+    monkeypatch.setattr(ai, "_translate_plain_fragment",
+                        lambda text, _source, _target, _profile: text.upper())
+    result = ai.translate_segments([segment(source_text)], "el", source_language="en")
+    assert result[0]["text"] == source_text.upper()
+    assert "\n\n" in result[0]["text"] and "\t" in result[0]["text"]
+
+
 @pytest.mark.parametrize("unit", ["a", "α", "🧪", '"', "\\", "\x01"])
 @pytest.mark.parametrize("extra_byte", [0, 1])
 def test_generic_wire_requests_respect_inclusive_1000_source_json_bytes(
@@ -126,7 +160,7 @@ def test_dedicated_adapters_keep_the_original_1600_byte_fragment_budget(
     result = ai.translate_segments(source, "el", "en")
     assert sent == parts and "".join(sent) == text
     assert source == before
-    assert result == [{**before[0], "text": "synthetic translation synthetic translation"}]
+    assert result == [{**before[0], "text": "synthetic translationsynthetic translation"}]
 
 
 @pytest.mark.parametrize("target", ["el", "en"])
@@ -142,14 +176,14 @@ def test_long_segments_keep_all_content_and_original_metadata(monkeypatch, targe
     before = copy.deepcopy(source)
     translated = ai.translate_segments(source, target)
     assert len(calls) > 1
-    assert "".join(item["text"] for batch in calls for item in batch) == text
+    assert all(item["text"] == item["text"].strip()
+               for batch in calls for item in batch)
     assert len(translated) == 1
     assert source == before
     assert translated[0] is not source[0]
     assert {key: value for key, value in translated[0].items() if key != "text"} == {
         key: value for key, value in source[0].items() if key != "text"}
-    assert translated[0]["text"] == " ".join(
-        item["text"].strip() for batch in calls for item in batch)
+    assert translated[0]["text"] == text
 
 
 def test_batch_item_limit_and_order(monkeypatch):

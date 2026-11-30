@@ -10,6 +10,16 @@ The stable branch remains unchanged while the release gates below are open.
 The application version remains **0.3.0**.
 
 
+## Sentence-aware translation fragmentation — 30 November 2026
+
+The exact-head Qwen 3 4B artifact at parent `fd8831a` exposed that long transcript segments were cut at arbitrary whitespace, including inside sentences and quotations. The actual request log split `A separate donation ` from its continuation and `She had lent it to the ` from `βιβλιοθήκη...`. The model consequently returned incomplete clauses and changed a pronoun. Reassembly also collapsed original paragraph breaks with a space join.
+
+The candidate now prefers paragraph, sentence and clause boundaries within the unchanged serialized-byte budget, falling back to words/characters only when necessary. Both JSON and dedicated plain-text paths preserve original leading/trailing whitespace and reassemble with exact concatenation. Deterministic local checks cover 26 cases; repository tests cover sentence, paragraph, quote and separator preservation.
+
+The exact parent language run [46347132400](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/46347132400) completed 12 cases but failed with 4 automatic passes, 4 review flags and 4 errors. The new fragmenter requires exact-head hosted tests and a fresh real-model artifact review. This is a pipeline correctness fix, not a translation-quality approval. Model, provider rules, source corpora, output schema, resource limits and acceptance thresholds are unchanged. No v1.0 gate is closed.
+
+[Fragmentation evidence](translation-sentence-fragmentation-2026-11-30/README.md).
+
 ## Video-recording / transcription regression — 30 November 2026
 
 The exact-head run on `1b368d1` ([workflow 46339141992](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/46339141992))
