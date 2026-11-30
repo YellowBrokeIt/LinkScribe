@@ -814,3 +814,26 @@ Manual review of the retained pre-boundary Qwen 3 4B summary artifact (run 46362
 ## Greek personal-name collision guard — prepared, hosted verification pending
 
 The retained dev-el-en-people-and-roles output in artifact 15352777531 shows Qwen 3 4B translating both distinct Greek names Ελένη and Έλενα as Elena, including assigning both people the same roles. The previous prefix guard correctly handled Ele / Elena but did not reject this full-name collision. A narrow guard now compares two distinct article-linked source forms against explicit full target forms and a reviewed Helen alternative for Ελένη; the existing shared-prefix guard runs first. Direct regressions replay the exact artifact and cross-segment form, and an API test verifies that a rejected translation remains a visible warning while the original Greek transcript persists and no bad translation is exported. Local translation tests (243), summary/feature/robustness tests (82), and summary evaluator/prompt/placeholder/memory tests (33) passed. This production change is prepared locally, not yet published or hosted-verified. It does not certify general entity recognition, roles or semantic translation. The English/Greek quality gate remains open. See [Greek name boundary evidence](translation-greek-name-boundaries-2026-11-30/README.md).
+
+
+## Greek personal-name swaps and pronoun-safe handling — candidate follow-up
+
+A source-derived replay of the published `bb4bee3` guard found that two distinct
+names could be swapped across aligned translation segments while both full
+forms remained present in the transcript, so the global presence check accepted
+the wrong identities. The same check could reject a legitimate pronoun
+replacement because one name was absent. The candidate now checks each aligned
+source/result segment: a single-name source segment cannot be rendered as its
+known peer name without its own form, while absence alone is allowed; segments
+containing both names still reject a one-form collapse.
+
+The exact helper replay reproduced the old swap acceptance and pronoun false
+rejection. Seven local candidate cases passed their expected outcomes, and two
+repository regressions were added. These are narrow structural checks, not
+general semantic approval. Candidate branch:
+`feature/linkscribe-name-role-swap-guard`, based on `bb4bee3`. Cross-platform
+and browser hosted verification are pending before integration into PR #2.
+The existing independent Qwen 3 4B run on `bb4bee3` remains a separate
+unmodified run; its result must still be reviewed. No model, prompt, decoding,
+provider rule, corpus, resource cap or acceptance threshold changed. No
+translation or v1.0 gate is closed.
