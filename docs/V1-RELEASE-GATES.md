@@ -848,3 +848,14 @@ corrected to actual regex boundaries in `76e756e`. The existing
 rejects that case, accepts the neuter common-noun control, and retains the
 expected outcomes for the seven swap/collision/pronoun/name cases. Hosted
 cross-platform and browser verification remain pending; no gate is closed.
+
+
+### Regression diagnostic alignment
+
+The existing cross-segment collision test previously expected the old
+transcript-wide `collapsed distinct Greek personal names` message. The
+segment-aware implementation now reports the more precise
+`changed the identity of a distinct Greek personal name` diagnostic for a
+single-name segment translated as its peer. The test was renamed and its
+expected diagnostic updated; the same-segment collapse test still expects the
+original collapse diagnostic. No production acceptance condition was removed.
