@@ -42,6 +42,26 @@ all original review criteria remain unchanged. See
 [translation context evidence](translation-context-glossary-2026-11-30/README.md).
 No release gate is closed by this prompt change.
 
+## Duration-role translation follow-up — 30 November 2026
+
+The exact-head run [46323141939](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/46323141939)
+completed the 12-case \`qwen3:4b\` evaluation with 7 automatic passes, 3 review
+flags and 2 errors. Review of the retained artifact found an automatic-pass
+semantic inversion: \`Transcription took 12 minutes\` became
+\`Η απομαγνητοφώνηση ξεκίνησε σε 12 λεπτά\`. The numeric guard preserved the
+number but cannot infer its role. The same run's smoke integration failed
+closed when the known summary instruction echo was rejected. The exact artifact,
+hashes and remaining failures are recorded in
+[duration-role evidence](translation-duration-role-2026-11-30/README.md).
+
+The new candidate adds conditional elapsed-duration guidance and a narrow
+bidirectional guard against converting an explicit elapsed duration into a
+future start delay. Six focused tests cover both language directions, correct
+duration wording, an independent future start time, and a source that contains
+both relations. These structural checks do not approve model meaning. Exact-head
+hosted tests and a new actual default-model evaluation remain required. No model,
+provider policy, numeric guard or release criterion is changed.
+
 ## Latest exact-head QA review: 29 November 2026
 
 At parent commit [`369d8a2`](https://github.com/YellowBrokeIt/LinkScribe/commit/369d8a2947123f1c0fb8dcebfb8d2824e5a05741), the standard unit/API matrix, fresh Linux launcher, actual Tiny upload pipeline, browser QA and candidate-artifact workflow completed successfully. The independent language QA did **not** pass: [run 46313691720](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/46313691720) completed the real Ollama evaluation but exited with 5 automatic passes, 4 review flags and 3 errors. The three errors were the Bitcoin-amount case and both long-form translation cases; the numeric guard correctly rejected a model conversion of `5,000 sats` to `5,00.000 sats`. The long-form outputs also contain mistranslated or incomplete content.

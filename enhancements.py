@@ -513,6 +513,7 @@ def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, 
         )
     _check_translation_scripts(segments, results)
     _check_translation_numbers(segments, results, source, target)
+    _check_translation_duration_roles(segments, results, source, target)
     return results
 
 
@@ -566,6 +567,108 @@ def _translation_context_guidance(segments: list[dict[str, Any]], source: str | 
     return ""
 
 
+_ENGLISH_DURATION = re.compile(
+    r"\b(?:take|takes|took|last|lasts|lasted|need|needs|needed|require|requires|required)\s+"
+    r"(\d+(?:[.,]\d+)?)\s+(seconds?|minutes?|hours?|days?|weeks?|months?|years?)\b"
+)
+_ENGLISH_START_DELAY = re.compile(
+    r"\b(?:start|starts|started|begin|begins|began)\s+(?:in|after)\s+"
+    r"(\d+(?:[.,]\d+)?)\s+(seconds?|minutes?|hours?|days?|weeks?|months?|years?)\b"
+)
+_GREEK_DURATION = re.compile(
+    r"\b(?:διηρκεσε|διηρκεσαν|διαρκεσε|διαρκεσαν|κρατησε|κρατησαν|"
+    r"χρειαστηκε|χρειαστηκαν|πηρε|πηραν)\s+(\d+(?:[.,]\d+)?)\s+"
+    r"(δευτερολεπτ\w*|λεπτ\w*|ωρ\w*|ημερ\w*|εβδομαδ\w*|μην\w*|χρον\w*|ετ\w*)\b"
+)
+_GREEK_START_DELAY = re.compile(
+    r"\b(?:θα\s+)?(?:ξεκινα\w*|ξεκινη\w*|αρχιζ\w*|αρχισ\w*)\s+(?:σε|μετα\s+απο)\s+"
+    r"(\d+(?:[.,]\d+)?)\s+"
+    r"(δευτερολεπτ\w*|λεπτ\w*|ωρ\w*|ημερ\w*|εβδομαδ\w*|μην\w*|χρον\w*|ετ\w*)\b"
+)
+
+
+def _normalized_duration_text(value: str) -> str:
+    """Normalize accents and decimal digits for a narrow time-relation check."""
+    normalized = unicodedata.normalize("NFKD", value).casefold()
+    return "".join(
+        str(unicodedata.digit(char)) if char.isdecimal()
+        else "" if unicodedata.combining(char)
+        else char
+        for char in normalized
+    )
+
+
+def _duration_unit_key(language: str, unit: str) -> str | None:
+    if language == "en":
+        return unit.rstrip("s")
+    for prefix, key in (
+        ("δευτερολεπτ", "second"), ("λεπτ", "minute"), ("ωρ", "hour"),
+        ("ημερ", "day"), ("εβδομαδ", "week"), ("μην", "month"),
+        ("χρον", "year"), ("ετ", "year"),
+    ):
+        if unit.startswith(prefix):
+            return key
+    return None
+
+
+def _duration_pairs(text: str, language: str, *, start_delay: bool = False):
+    pattern = (
+        (_ENGLISH_START_DELAY if start_delay else _ENGLISH_DURATION)
+        if language == "en"
+        else (_GREEK_START_DELAY if start_delay else _GREEK_DURATION)
+    )
+    pairs = set()
+    for match in pattern.finditer(text):
+        value = _translation_number_value(match.group(1), language)
+        unit = _duration_unit_key(language, match.group(2))
+        if value is not None and unit is not None:
+            pairs.add((value, unit))
+    return pairs
+
+
+def _translation_duration_role_guidance(
+    segments: list[dict[str, Any]], source: str | None, target: str
+) -> str:
+    """Warn the model only when the source explicitly states elapsed duration."""
+    if source not in {"en", "el"} or target not in {"en", "el"} or source == target:
+        return ""
+    has_elapsed_duration = any(
+        _duration_pairs(_normalized_duration_text(segment["text"]), source)
+        for segment in segments
+    )
+    if not has_elapsed_duration:
+        return ""
+    return (
+        "Preserve elapsed durations as durations. If a process took or lasted a stated number "
+        "of seconds, minutes, hours, days, weeks, months or years, say how long it lasted; "
+        "do not change that elapsed duration into a future start delay such as 'starts in that "
+        "many minutes'. Preserve any separate future start time independently. "
+    )
+
+
+def _check_translation_duration_roles(
+    segments: list[dict[str, Any]], results: list[dict[str, Any]],
+    source: str | None, target: str
+) -> None:
+    """Reject the observed inversion of an elapsed duration into a start delay."""
+    if source not in {"en", "el"} or target not in {"en", "el"} or source == target:
+        return
+    for original, translated in zip(segments, results):
+        source_text = _normalized_duration_text(original["text"])
+        target_text = _normalized_duration_text(translated["text"])
+        elapsed = _duration_pairs(source_text, source)
+        source_delays = _duration_pairs(source_text, source, start_delay=True)
+        target_delays = _duration_pairs(target_text, target, start_delay=True)
+        # A source may legitimately contain both relations with the same value.
+        # In that case the source's explicit start-delay clause remains valid.
+        unexpected_delays = target_delays - source_delays
+        if elapsed.intersection(unexpected_delays):
+            raise EnhancementError(
+                "The translation changed an elapsed duration into a future start delay. "
+                "It was not saved as a completed translation; the original transcript remains available."
+            )
+
+
 @_ollama_phase("translation")
 def translate_segments(segments: list[dict[str, Any]], target: str,
                        source_language: str | None = None) -> list[dict[str, Any]]:
@@ -615,7 +718,10 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
         return _translation_result(segments, results, source, target)
     translations: list[list[str]] = [[] for _segment in segments]
     batch: list[tuple[int, str]] = []
-    context_guidance = _translation_context_guidance(segments, source, target)
+    context_guidance = (
+        _translation_context_guidance(segments, source, target)
+        + _translation_duration_role_guidance(segments, source, target)
+    )
 
     def finish_batch() -> None:
         if not batch:
