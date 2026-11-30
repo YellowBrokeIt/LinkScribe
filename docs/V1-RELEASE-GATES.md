@@ -671,3 +671,32 @@ This file records work in progress. It is not a release approval.
 
 
 The first video-recording guard candidate `3c895fa` was superseded after source inspection found double-escaped raw-regex boundaries before its tests were counted. The corrected follow-up uses actual regex boundaries and adds request-builder tests that would fail if the conditional video hint did not match. Only the corrected exact-head test results may be counted.
+
+
+## Greek-to-English personal-name boundaries — 30 November 2026
+
+The exact-head default-model run [46341495098](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/46341495098)
+completed the twelve frozen translation cases with **6 automatic passes, 3
+review flags and 3 errors**. Its owned Greek-to-English smoke translated
+“Ο Νίκος” as “The Nikos”. The frozen two-person case shortened Ελένη to “Ele”
+while rendering Έλενα as “Elena”. The lexical indicator flagged the missing
+Eleni form, but the application still saved the output as a completed
+translation. The actual Ollama artifact and hashes are retained in
+[Greek name-boundary evidence](translation-greek-name-boundaries-2026-11-30/README.md).
+
+The new candidate adds conditional guidance when a Greek definite article
+immediately precedes a capitalized Greek name. A narrow guard rejects the
+English “the” before that name's conservative transliteration, and rejects a
+shared-prefix shortening only when two distinct article-linked names share
+that prefix and one complete peer is present. Complete distinct transliterations
+and a different full English equivalent remain allowed. Eight synthetic tests
+cover the two observed outputs and explicit limitations. These checks are not
+general named-entity recognition or semantic translation approval. The
+corrected video-recording note did produce “κατέγραψε 3 σύντομα βίντεο” in
+the latest owned smoke, but the twelve-case language gate remains failed.
+
+Exact-head cross-platform tests, browser, source archive, upload integration
+and a fresh real-model evaluation are required. No model, provider restriction,
+frozen corpus, resource cap or acceptance threshold changed. No v1.0 gate is
+closed by this candidate.
+

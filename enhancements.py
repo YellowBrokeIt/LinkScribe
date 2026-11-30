@@ -515,7 +515,20 @@ def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, 
     _check_translation_numbers(segments, results, source, target)
     _check_translation_duration_roles(segments, results, source, target)
     _check_translation_video_recording_roles(segments, results, source, target)
+    _check_translation_greek_name_roles(segments, results, source, target)
     return results
+
+
+_GREEK_ARTICLE_NAME_PATTERN = re.compile(
+    r"(?<![\\w])(?i:ο|η|οι|τον|την|του|της|τους|τις|στον|στην|στο|στη|στους|στις)\\s+"
+    r"([Α-ΩΆΈΉΊΌΎΏΪΫ][Α-ΩΆΈΉΊΌΎΏΪΫα-ωάέήίόύώϊϋΐΰ]+)"
+)
+_GREEK_NAME_TRANSLITERATION = str.maketrans({
+    "α": "a", "β": "v", "γ": "g", "δ": "d", "ε": "e", "ζ": "z",
+    "η": "i", "θ": "th", "ι": "i", "κ": "k", "λ": "l", "μ": "m",
+    "ν": "n", "ξ": "x", "ο": "o", "π": "p", "ρ": "r", "σ": "s",
+    "τ": "t", "υ": "y", "φ": "f", "χ": "ch", "ψ": "ps", "ω": "o",
+})
 
 
 def _translation_context_guidance(segments: list[dict[str, Any]], source: str | None,
@@ -563,6 +576,13 @@ def _translation_context_guidance(segments: list[dict[str, Any]], source: str | 
                 "and translation distinct. "
             )
     elif source == "el" and target == "en":
+        if any(_GREEK_ARTICLE_NAME_PATTERN.search(segment["text"]) for segment in segments):
+            guidance.append(
+                "Greek personal-name article: Greek definite articles before a capitalized personal name "
+                "are grammatical and normally are not translated as English 'the'. Translate the name "
+                "itself naturally. Keep distinct personal names complete and consistent; do not shorten "
+                "one to a shared prefix of another. Preserve each person's role and relationship. "
+            )
         has_video_recording = any(
             any(term in text for term in ("βιντεοσκοπ", "καταγραφ", "γυρισ"))
             and re.search(r"\b(?:βιντεο|κλιπ)\w*\b", text)
@@ -631,6 +651,60 @@ def _check_translation_video_recording_roles(
                 "The translation changed a video-recording action into transcription. "
                 "It was not saved as a completed translation; the original transcript remains available."
             )
+
+
+def _greek_article_name_forms(text: str) -> list[str]:
+    """Return conservative Latin forms for capitalized names after Greek articles."""
+    forms = []
+    for match in _GREEK_ARTICLE_NAME_PATTERN.finditer(text):
+        normalized = unicodedata.normalize("NFKD", match.group(1)).casefold()
+        normalized = "".join(char for char in normalized if not unicodedata.combining(char))
+        latin = normalized.translate(_GREEK_NAME_TRANSLITERATION)
+        if len(latin) >= 3 and latin.isascii() and latin.isalpha():
+            forms.append(latin)
+    return list(dict.fromkeys(forms))
+
+
+def _check_translation_greek_name_roles(
+    segments: list[dict[str, Any]], results: list[dict[str, Any]],
+    source: str | None, target: str,
+) -> None:
+    """Reject two narrow Greek-to-English name errors observed in real model output.
+
+    This is not general entity recognition. It only handles capitalized Greek
+    names immediately following a definite article in the source.
+    """
+    if source != "el" or target != "en" or len(segments) != len(results):
+        return
+    for original, translated in zip(segments, results):
+        forms = _greek_article_name_forms(original["text"])
+        if not forms:
+            continue
+        target_text = _normalized_duration_text(translated["text"])
+        for form in forms:
+            if re.search(rf"\\bthe\\s+{re.escape(form)}\\b", target_text):
+                raise EnhancementError(
+                    "The translation rendered a Greek personal-name article as English 'the'. "
+                    "It was not saved as a completed translation; the original transcript remains available."
+                )
+
+        target_words = set(re.findall(r"[a-z]+", target_text))
+        for index, left in enumerate(forms):
+            for right in forms[index + 1:]:
+                common = os.path.commonprefix((left, right))
+                if len(common) < 3:
+                    continue
+                shared_prefixes = {
+                    common[:length] for length in range(3, len(common) + 1)
+                    if length < len(left) and length < len(right)
+                }
+                if ((left in target_words or right in target_words)
+                        and shared_prefixes.intersection(target_words)):
+                    raise EnhancementError(
+                        "The translation shortened distinct Greek personal names to a shared prefix. "
+                        "It was not saved as a completed translation; the original transcript remains available."
+                    )
+
 
 _ENGLISH_DURATION = re.compile(
     r"\b(?:take|takes|took|last|lasts|lasted|need|needs|needed|require|requires|required)\s+"

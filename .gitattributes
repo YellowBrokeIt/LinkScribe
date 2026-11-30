@@ -192,3 +192,8 @@ docs/krikri-marker-grammar-controller-2026-11-28/** -text
 docs/krikri-marker-grammar-controller-v2-2026-11-28/** -text
 docs/grammar-v2-retained-build-2026-11-28/** -text
 docs/f2ebd04-final-status-2026-11-28/** -text
+
+# Preserve the Greek-name guard regression and its exact evidence on all platforms.
+tests/test_translation_greek_name_boundaries.py text eol=lf
+docs/V1-RELEASE-GATES.md text eol=lf
+docs/translation-greek-name-boundaries-2026-11-30/** text eol=lf
