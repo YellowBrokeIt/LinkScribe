@@ -771,3 +771,10 @@ At parent `e879914`, the exact-head independent run [46354731328](https://github
 Review found that the real-model workflow did not invoke the existing frozen six-case English/Greek summary corpus, despite its summary smoke. The workflow now runs `tests/evaluate_summary_quality.py` in the same already-loaded Ollama job and retains `summary-evaluation.json` with the other JSON artifacts. This adds coverage for four short and two long (20-segment) summary cases, including actual prompts, outputs, source coverage, persistence, chapters and exports.
 
 This is execution evidence only. The evaluator leaves summary meaning and fluency unreviewed; the six actual outputs require independent review. The default model, prompts, resource limits, frozen corpus and release thresholds are unchanged. No summary or v1.0 gate is approved by adding this run.
+
+
+## Workflow-contract test failure and correction — 30 November 2026
+
+The first exact-head run [Independent QA 46356803819](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/46356803819) failed in the new workflow-contract test. Both Python 3.11 and 3.13 logs show the same IndexError: the test searched for a literal backslash-plus-n sequence, while the YAML contains an actual line break. The Ubuntu run had 1,129 other tests and 54 subtests pass before this single test failure. Because the independent QA model job depends on the unit/API matrix, the real upload and Ollama jobs were correctly skipped. Fresh Linux installation and browser QA completed successfully. The summary corpus was therefore not executed in this attempt.
+
+The test now splits on the stable real-ollama-integration: job key without encoding a newline in the delimiter. This corrects the test harness only; the workflow command, corpus, model, and acceptance criteria are unchanged. The next exact-head run must pass the matrix before its real Ollama job can execute the six summary cases.

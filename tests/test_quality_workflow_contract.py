@@ -5,7 +5,7 @@ from pathlib import Path
 def test_independent_qa_runs_full_summary_corpus_after_translation():
     workflow = Path(__file__).parents[1] / ".github" / "workflows" / "independent-qa.yml"
     content = workflow.read_text(encoding="utf-8")
-    job = content.split("  real-ollama-integration:\\n", 1)[1]
+    job = content.split("  real-ollama-integration:", 1)[1]
 
     translation_index = job.index("tests/evaluate_translation_quality.py")
     summary_index = job.index("tests/evaluate_summary_quality.py")

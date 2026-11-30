@@ -34,3 +34,10 @@ A no-network workflow-contract regression ensures the summary evaluator remains 
 This checkpoint adds summary-model execution coverage; it does not approve any generated summary. The evaluator records actual prompts, parsed responses, source coverage, persistence, chapters and exports, but explicitly leaves factual meaning and fluency unreviewed for independent inspection.
 
 No production summarizer code, model, decoding options, provider policy, transcript source, chunk budget, output schema, resource cap, corpus contents or acceptance threshold changed. The new exact-head hosted run and manual review of its six outputs are required. No v1.0 gate is closed by this workflow change.
+
+
+## Workflow-contract test failure and correction — 30 November 2026
+
+The first exact-head run [Independent QA 46356803819](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/46356803819) failed in the new workflow-contract test. Both Python 3.11 and 3.13 logs show the same IndexError: the test searched for a literal backslash-plus-n sequence, while the YAML contains an actual line break. The Ubuntu run had 1,129 other tests and 54 subtests pass before this single test failure. Because the independent QA model job depends on the unit/API matrix, the real upload and Ollama jobs were correctly skipped. Fresh Linux installation and browser QA completed successfully. The summary corpus was therefore not executed in this attempt.
+
+The test now splits on the stable real-ollama-integration: job key without encoding a newline in the delimiter. This corrects the test harness only; the workflow command, corpus, model, and acceptance criteria are unchanged. The next exact-head run must pass the matrix before its real Ollama job can execute the six summary cases.
