@@ -182,13 +182,32 @@ def source_coverage(case, chunks):
     return reconstructed == [item["text"] for item in case["segments"]]
 
 
+def expected_source_request(group):
+    """Render one observed source group, including its speaker annotations."""
+    rendered = []
+    for item in group:
+        prefix = f"[{item['start']:.1f}s] "
+        label = item.get("speaker", "")
+        if not isinstance(label, str):
+            raise ValueError("Summary source contains a non-text speaker label.")
+        if label.strip():
+            prefix += "[speaker=" + json.dumps(label, ensure_ascii=False) + "] "
+        rendered.append(prefix + item["text"])
+    return "\n".join(rendered)
+
+
+def source_requests_preserve_source(case, chunks, requests):
+    """Check both lossless indexed reconstruction and exact observed prompt text."""
+    source_calls = [item for item in requests if item["phase"] in {"map", "direct"}]
+    expected = [expected_source_request(group) for group in chunks]
+    actual = [item["request"]["messages"][-1]["content"] for item in source_calls]
+    return bool(chunks) and source_coverage(case, chunks) and actual == expected
+
+
 def inspect_case(case, record, requests, payloads, source_chunks):
     summary = record.get("summary") or {}
     starts = {item["start"] for item in case["segments"]}
     chapters = summary.get("chapters", [])
-    source_calls = [item for item in requests if item["phase"] in {"map", "direct"}]
-    expected = ["\n".join(f"[{item['start']:.1f}s] {item['text']}" for item in group) for group in source_chunks]
-    actual = [item["request"]["messages"][-1]["content"] for item in source_calls]
     chapter_starts = list(dict.fromkeys(group[0]["start"] for group in source_chunks))[:100]
     phases = [item["phase"] for item in requests if item["kind"] == "inference"]
     phase_sequence = (phases == ["direct"] if len(source_chunks) == 1 else
@@ -198,7 +217,7 @@ def inspect_case(case, record, requests, payloads, source_chunks):
                      for item in case["segments"]) + "\n"
     identities = export_identity(payloads)
     checks = {"source_segments_preserved": record["segments"] == case["segments"],
-              "all_source_characters_reached_source_requests": bool(source_chunks) and source_coverage(case, source_chunks) and actual == expected,
+              "all_source_characters_reached_source_requests": source_requests_preserve_source(case, source_chunks, requests),
               "summary_nonempty": isinstance(summary.get("summary"), str) and bool(summary["summary"].strip()),
               "key_points_nonempty": bool(summary.get("key_points")) and all(isinstance(item, str) and item.strip() for item in summary["key_points"]),
               "chapters_use_source_starts": bool(chapters) and all(item.get("start") in starts and isinstance(item.get("title"), str) and item["title"].strip() for item in chapters),
