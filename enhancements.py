@@ -535,8 +535,8 @@ def _translation_context_guidance(segments: list[dict[str, Any]], source: str | 
     guidance: list[str] = []
     if source == "en" and target == "el":
         has_video_recording = any(
-            re.search(r"\\b(?:record|records|recorded|recording|film|films|filmed)\\b", text)
-            and re.search(r"\\b(?:video|videos|clip|clips)\\b", text)
+            re.search(r"\b(?:record|records|recorded|recording|film|films|filmed)\b", text)
+            and re.search(r"\b(?:video|videos|clip|clips)\b", text)
             for text in normalized
         )
         if has_video_recording:
@@ -547,11 +547,11 @@ def _translation_context_guidance(segments: list[dict[str, Any]], source: str | 
                 "terms for turning speech or audio into text. "
             )
         has_transcript_term = any(re.search(
-            r"\\b(?:transcript|transcripts|transcription|transcriptions|transcribe|transcribed)\\b",
+            r"\b(?:transcript|transcripts|transcription|transcriptions|transcribe|transcribed)\b",
             text) for text in normalized)
         has_audio_context = any(re.search(
-            r"\\b(?:recording|recordings|recorded|audio|speech|spoken|voice|voices|speaker|speakers|"
-            r"microphone|microphones|subtitle|subtitles|caption|captions)\\b", text)
+            r"\b(?:recording|recordings|recorded|audio|speech|spoken|voice|voices|speaker|speakers|"
+            r"microphone|microphones|subtitle|subtitles|caption|captions)\b", text)
             for text in normalized)
         if has_transcript_term and has_audio_context:
             guidance.append(
@@ -565,7 +565,7 @@ def _translation_context_guidance(segments: list[dict[str, Any]], source: str | 
     elif source == "el" and target == "en":
         has_video_recording = any(
             any(term in text for term in ("βιντεοσκοπ", "καταγραφ", "γυρισ"))
-            and re.search(r"\\b(?:βιντεο|κλιπ)\\w*\\b", text)
+            and re.search(r"\b(?:βιντεο|κλιπ)\w*\b", text)
             for text in normalized
         )
         if has_video_recording:
@@ -604,28 +604,28 @@ def _check_translation_video_recording_roles(
         target_text = _normalized_duration_text(translated["text"])
         if source == "en":
             has_video_recording = bool(
-                re.search(r"\\b(?:record|records|recorded|recording|film|films|filmed)\\b", source_text)
-                and re.search(r"\\b(?:video|videos|clip|clips)\\b", source_text)
+                re.search(r"\b(?:record|records|recorded|recording|film|films|filmed)\b", source_text)
+                and re.search(r"\b(?:video|videos|clip|clips)\b", source_text)
             )
             source_also_describes_transcription = bool(re.search(
-                r"\\b(?:transcribe|transcribes|transcribed|transcribing|transcription)\\b",
+                r"\b(?:transcribe|transcribes|transcribed|transcribing|transcription)\b",
                 source_text))
         else:
             has_video_recording = bool(
                 any(term in source_text for term in ("βιντεοσκοπ", "καταγραφ", "γυρισ"))
-                and re.search(r"\\b(?:βιντεο|κλιπ)\\w*\\b", source_text)
+                and re.search(r"\b(?:βιντεο|κλιπ)\w*\b", source_text)
             )
             source_also_describes_transcription = bool(re.search(
-                r"\\bαπομαγνητοφων(?:ηση|ησ\\w*|ει\\w*|ουν\\w*|ω\\w*|ηθ\\w*)\\b",
+                r"\bαπομαγνητοφων(?:ηση|ησ\w*|ει\w*|ουν\w*|ω\w*|ηθ\w*)\b",
                 source_text))
         if not has_video_recording or source_also_describes_transcription:
             continue
         if target == "el":
             changed_to_transcription = bool(re.search(
-                r"\\bαπομαγνητοφων(?:ησ\\w*|ει\\w*|ουν\\w*|ω\\w*|ηθ\\w*)\\b",
+                r"\bαπομαγνητοφων(?:ησ\w*|ει\w*|ουν\w*|ω\w*|ηθ\w*)\b",
                 target_text))
         else:
-            changed_to_transcription = bool(re.search(r"\\btranscrib\\w*\\b", target_text))
+            changed_to_transcription = bool(re.search(r"\btranscrib\w*\b", target_text))
         if changed_to_transcription:
             raise EnhancementError(
                 "The translation changed a video-recording action into transcription. "

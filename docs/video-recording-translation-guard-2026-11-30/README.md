@@ -47,6 +47,10 @@ No reference translation, case-specific name, model change, decoding option,
 provider permission, request budget, output schema, numeric guard or release
 threshold is added or changed.
 
+## Candidate correction before counting tests
+
+Source inspection of the first checkpoint `3c895fa` found that the newly added raw-regex patterns had doubled word/word-character escapes. That would make the prompt-context matcher miss the observed video-recording phrase. This was caught before treating any focused test result as a pass. The follow-up below uses real Python regex boundaries; the first candidate is superseded and is not counted as verified.
+
 ## Local verification
 
 Six focused tests cover:

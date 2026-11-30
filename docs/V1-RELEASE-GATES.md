@@ -668,3 +668,6 @@ local results do not replace the exact earlier hosted results in the table.
 - [Verified starting commit](https://github.com/YellowBrokeIt/LinkScribe/commit/d841d044dd00e58ab2ced4cd8ec26cae40f42ea8)
 
 This file records work in progress. It is not a release approval.
+
+
+The first video-recording guard candidate `3c895fa` was superseded after source inspection found double-escaped raw-regex boundaries before its tests were counted. The corrected follow-up uses actual regex boundaries and adds request-builder tests that would fail if the conditional video hint did not match. Only the corrected exact-head test results may be counted.
