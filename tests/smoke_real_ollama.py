@@ -171,6 +171,7 @@ def main() -> None:
                             assert translated_segment["text"] != original["text"]
                             for key in ("start", "end", "speaker"):
                                 assert translated_segment[key] == original[key]
+                        result["translation"] = [segment["text"] for segment in translated]
                         combined = " ".join(segment["text"] for segment in translated)
                         if target == "el":
                             assert re.search("[Α-ω]", combined), combined
@@ -190,6 +191,7 @@ def main() -> None:
                         result["translation_exports"] = translation_exports
 
                         summary = record.get("summary")
+                        result["summary"] = summary
                         summary_warnings = [warning for warning in job.warnings
                                             if warning.startswith("Summary:")]
                         if isinstance(summary, dict):
@@ -224,10 +226,16 @@ def main() -> None:
                                 "warnings": summary_warnings,
                             })
 
-                        if job.warnings and not summary_warnings:
+                        if isinstance(summary, dict) and summary_warnings:
+                            failures.append({"source_language": language,
+                                             "stage": "summary_warning",
+                                             "warnings": summary_warnings})
+                        other_warnings = [warning for warning in job.warnings
+                                          if not warning.startswith("Summary:")]
+                        if other_warnings:
                             failures.append({"source_language": language,
                                              "stage": "optional_enhancement_warnings",
-                                             "warnings": list(job.warnings)})
+                                             "warnings": other_warnings})
 
                         archive_response = client.get(f"/api/library/{job.id}/download/zip")
                         assert archive_response.status_code == 200 and archive_response.content, "zip"

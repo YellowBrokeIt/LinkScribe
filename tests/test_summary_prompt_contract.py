@@ -1,4 +1,5 @@
 """Prompt filler removal preserves the actual summary protocol, not model quality."""
+import ast
 from copy import deepcopy
 import importlib.util
 import json
@@ -169,3 +170,9 @@ def test_invalid_content_is_rejected_and_final_cleanup_still_occurs(monkeypatch,
     assert any(call["stage"] == failing_stage for call in calls)
     assert calls[-1]["stage"] == "unload"
     assert source == before
+
+
+
+def test_real_ollama_smoke_script_is_syntax_valid():
+    source = Path(__file__).with_name("smoke_real_ollama.py").read_text(encoding="utf-8")
+    ast.parse(source, filename="tests/smoke_real_ollama.py")

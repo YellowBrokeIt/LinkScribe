@@ -87,3 +87,20 @@ uses an expected-head check; if the branch moves concurrently, the new commit
 must not replace it. Exact-head hosted unit/API, browser, installation, upload
 and actual Ollama outputs are required before any broader claim.
 
+
+## Exact-head structural result
+
+The parent candidate `e71f0ddf26d48f61ceaaa79c4370e356538b6cb2` completed
+[hosted workflow 46338085517](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/46338085517):
+Ubuntu passed 1,105 tests and 54 subtests; Windows and macOS each passed 1,099
+tests and 54 subtests, with six Linux-specific process-control tests skipped on
+each non-Linux platform. All three jobs succeeded. This confirms the summary
+prompt-contract, normalized duplicate-point and existing application tests on
+that exact parent.
+
+The follow-up additionally stores the persisted translation and summary objects
+in the real-model smoke report, records non-summary warnings even when a summary
+warning is also present, and adds a syntax test for the smoke script itself.
+These small harness corrections require their own exact-head hosted test. No
+actual Ollama generation was run on the new prompt in this workflow; model
+compliance and semantic quality remain unverified.

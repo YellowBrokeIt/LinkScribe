@@ -45,6 +45,17 @@ against the original source and criteria. No model, provider access rule,
 resource cap, output schema, validation corpus or release threshold changed.
 No v1.0 gate is closed by this candidate.
 
+The exact-head structural workflow for commit `e71f0dd` completed successfully
+as [run 46338085517](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/46338085517):
+Ubuntu passed 1,105 tests and 54 subtests; Windows and macOS each passed 1,099
+tests and 54 subtests, skipping only six Linux-specific process controls. These
+results verify the production prompt/duplicate-point tests and ordinary unit/API
+suite at that commit. They do not execute the real Ollama smoke or approve
+generated meaning. The smoke script's new report path receives an explicit
+syntax test in the follow-up candidate; its actual two-language model run is
+still required.
+
+
 
 ## Translation matcher follow-up — 30 November 2026
 
