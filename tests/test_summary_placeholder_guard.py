@@ -62,3 +62,48 @@ def test_distinct_key_points_are_preserved_without_reordering():
         [{"start": 0.5, "title": "Recording"}],
     )
     assert result["key_points"] == points
+
+
+@pytest.mark.parametrize("notes", [
+    "Summarizing transcript excerpt factually with strict adherence to stated facts. Preserving actors, quantities, negation, permission limits, distinguishing completed actions, plans, and unanswered questions. Ensuring each permission/prohibition is explicit. Avoiding added entities or causal relationships. Prioritizing decisions, constraints, actions over background. Key points are distinct, complete propositions. All ",
+    "The task is to summarize a transcript excerpt factually in Greek, following specific constraints. I need to extract key facts from the transcript, preserve actors, quantities, negation, permission limits, distinguish completed actions, plans, and unanswered questions, and write the summary in Greek. The summary must be a concrete fact from the transcript, distinct and complete propositions, not fragments or repeats. ",
+])
+def test_actual_map_instruction_echo_cannot_reach_final_synthesis(monkeypatch, notes):
+    calls = []
+    def respond(payload):
+        calls.append(payload)
+        return {"notes": notes, "chapter_title": "Meeting"}
+    monkeypatch.setattr(enhancements, "_ollama", respond)
+    source = [{"start": 0, "text": "First source excerpt. " * 150},
+              {"start": 10, "text": "Second source excerpt. " * 150}]
+    with pytest.raises(enhancements.EnhancementError, match="instruction placeholder"):
+        enhancements.summarize_segments(source, "en")
+    assert len(calls) == 1
+    assert "notes" in calls[0]["response_schema"]["properties"]
+
+
+def test_factual_note_may_quote_task_words():
+    note = 'Maria quoted "summarizing transcript excerpt factually" while explaining quantities and permission limits.'
+    assert enhancements._summary_note({"notes": note}, enhancements.MAX_SUMMARY_NOTE_BYTES) == note
+
+
+def test_intermediate_prompt_names_concrete_schema_fields_not_final_key_points(monkeypatch):
+    calls = []
+    def respond(payload):
+        calls.append(payload)
+        if "notes" in payload["response_schema"]["properties"]:
+            return {"notes": "Maria approved the booking.", "chapter_title": "Booking"}
+        return {"summary": "Maria approved the booking.", "key_points": ["Booking approved."]}
+    monkeypatch.setattr(enhancements, "_ollama", respond)
+    enhancements.summarize_segments([
+        {"start": 0, "text": "First source excerpt. " * 150},
+        {"start": 10, "text": "Second source excerpt. " * 150},
+    ], "el")
+    maps = [c for c in calls if "notes" in c["response_schema"]["properties"]]
+    assert len(maps) >= 2
+    for call in maps:
+        prompt = call["messages"][0]["content"]
+        assert "concrete facts" in prompt and "chapter_title" in prompt
+        assert "key points" not in prompt
+        assert "in Greek" in prompt and "permission limits" in prompt
+        assert call["num_predict"] == enhancements.MAX_SUMMARY_INTERMEDIATE_PREDICT
