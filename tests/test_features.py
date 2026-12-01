@@ -197,14 +197,17 @@ def test_collapsed_greek_names_warn_and_preserve_original_library_and_exports(cl
     job_id = response.json()["id"]
     job = client.get(f"/api/jobs/{job_id}").json()
     assert job["status"] == "done" and not job["extras"]["translation_language"]
-    assert any("collapsed distinct Greek personal names" in warning for warning in job["warnings"])
+    assert any("collapsed distinct Greek personal names" in warning
+               and "protected personal-name markers" in warning for warning in job["warnings"])
     record = client.get(f"/api/library/{job_id}").json()
     assert record["segments"] == source_segments and record["translations"] == {}
+    assert record["processing_metadata"]["warnings"] == job["warnings"]
     assert client.get(f"/api/jobs/{job_id}/download/translation_txt").status_code == 404
     assert "Ελένη" in client.get(f"/api/library/{job_id}/download/txt").text
     module.jobs.clear()
     reloaded = client.get(f"/api/library/{job_id}").json()
     assert reloaded["segments"] == source_segments and reloaded["translations"] == {}
+    assert reloaded["processing_metadata"]["warnings"] == job["warnings"]
     assert "Έλενα" in client.get(f"/api/library/{job_id}/download/txt").text
 
 

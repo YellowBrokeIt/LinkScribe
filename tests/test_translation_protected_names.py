@@ -67,8 +67,21 @@ def test_bad_markers_or_extra_names_fail_closed(monkeypatch, bad):
     calls = install(monkeypatch, [BROKEN, bad])
     source = segments(SOURCE)
     before = deepcopy(source)
-    with pytest.raises(ai.EnhancementError, match="protected personal-name markers"):
+    with pytest.raises(ai.EnhancementError, match="protected personal-name markers") as exc:
         ai.translate_segments(source, "en", "el")
+    assert "collapsed distinct Greek personal names" in str(exc.value)
+    assert source == before and len(calls) == 2
+
+
+@pytest.mark.parametrize("bad", [BROKEN, [], ["Incomplete response"]])
+def test_failed_name_recovery_retains_both_diagnostics(monkeypatch, bad):
+    calls = install(monkeypatch, [BROKEN, bad])
+    source = segments(SOURCE)
+    before = deepcopy(source)
+    with pytest.raises(ai.EnhancementError, match="collapsed distinct Greek personal names") as exc:
+        ai.translate_segments(source, "en", "el")
+    expected = "protected personal-name markers" if bad == BROKEN else "expected number of translations"
+    assert expected in str(exc.value)
     assert source == before and len(calls) == 2
 
 

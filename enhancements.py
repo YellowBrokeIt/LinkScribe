@@ -1424,11 +1424,21 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                  + "Return only JSON with a translations array in exactly the supplied order. Do not omit or add entries."},
                 retry_user,
             ]
-            translated = request(retry_messages)
-            if masked is not None:
-                translated = _restore_translation_reference_codes(translated, ledger)
-            if name_mask is not None:
-                translated = _restore_protected_greek_names(translated, name_ledger)
+            try:
+                translated = request(retry_messages)
+                if masked is not None:
+                    translated = _restore_translation_reference_codes(translated, ledger)
+                if name_mask is not None:
+                    translated = _restore_protected_greek_names(translated, name_ledger)
+            except EnhancementError as exc:
+                if name_mask is not None:
+                    # Keep the original identity defect visible in durable job/library
+                    # warnings, alongside the reason recovery failed.
+                    raise EnhancementError(
+                        "The initial translation collapsed distinct Greek personal names; "
+                        "recovery failed. " + str(exc)
+                    ) from exc
+                raise
             if _copied_translation_batch(cores, translated, source, target):
                 raise _unchanged_translation_error(target)
             if _near_copied_translation_batch(cores, translated, source, target):
