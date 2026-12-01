@@ -1020,3 +1020,8 @@ A real SQLite record with malformed optional highlights TEXT or deeply nested JS
 ## Batch archive optional-highlight read parity — 2 December 2026
 
 The prior individual-record highlight recovery missed the batch ZIP snapshot's separate SELECT * reader. Invalid UTF-8 optional highlight TEXT caused SQLite decoding failure and blocked the entire archive. Shared safe projection retains the existing WAL connection and strict mandatory/backup behavior. Exact-function local SQLite and actual ZIP replay: 3 failed/9 passed before, 12 passed after; both transcripts and their healthy enhancements export with a specific warning for omitted damaged highlights. Direct checkout still blocked by DNS; full HTTP/browser/hosted and language/provider/resource verification remain open. No release gate weakened. [Evidence](batch-highlight-read-parity-2026-12-02/README.md).
+
+
+## Optional processing provenance read isolation — 2 December 2026
+
+Real SQLite optional metadata damage could make intact transcript records unreadable or unsafe to serialize in ordinary and batch reads. Shared projection and a validated read-only recovery view preserve readable warnings and core content with explicit notice; raw backup, edit and write validation remain unchanged. Local exact-function SQLite replay: 11 failed/5 passed before, 16 passed after; UTF-8/UTF-16 and raw data/journal preservation verified. Direct checkout blocked by DNS; full HTTP/browser/hosted and prior semantic/provider/resource verification remain open. No release gate weakened. [Evidence](processing-metadata-read-damage-2026-12-02/README.md).

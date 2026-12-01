@@ -71,12 +71,56 @@ def _transaction():
         connection.close()
 
 
+def _read_processing_metadata(raw: Any) -> dict[str, Any]:
+    """Recover a JSON-safe read view without changing saved provenance."""
+    notice = "Saved processing metadata could not be fully read; the library record was not changed."
+    try:
+        metadata = json.loads(raw)
+        if not isinstance(metadata, dict):
+            raise ValueError("Invalid metadata object")
+    except (ValueError, TypeError, RecursionError):
+        return {"warnings": [notice]}
+
+    valid = []
+    damaged = False
+    warnings = metadata.get("warnings", [])
+    if not isinstance(warnings, list):
+        damaged = True
+    else:
+        for warning in warnings:
+            if not isinstance(warning, str):
+                damaged = True
+                continue
+            try:
+                warning.encode("utf-8")
+            except UnicodeError:
+                damaged = True
+            else:
+                valid.append(warning)
+    if damaged:
+        metadata["warnings"] = valid
+    try:
+        _processing_metadata_json(metadata)
+    except ValueError:
+        # Do not expose malformed or prohibited provenance. Preserve readable
+        # warnings if they are independently valid; the raw row is untouched.
+        metadata = {"warnings": valid}
+        try:
+            _processing_metadata_json(metadata)
+        except ValueError:
+            metadata = {"warnings": []}
+        damaged = True
+    if damaged and notice not in metadata["warnings"]:
+        metadata["warnings"].append(notice)
+    return metadata
+
+
 def _row(row: sqlite3.Row) -> dict[str, Any]:
     data = dict(row)
     data["segments"] = json.loads(data["segments"])
     data["translations"] = json.loads(data["translations"])
     data["summary"] = json.loads(data["summary"]) if data["summary"] else None
-    data["processing_metadata"] = json.loads(data.get("processing_metadata") or "{}")
+    data["processing_metadata"] = _read_processing_metadata(data.get("processing_metadata"))
     try:
         data["highlights"] = json.loads(data["highlights"]) if data.get("highlights") else None
         if data["highlights"] is not None:
@@ -187,12 +231,13 @@ def set_highlights(identifier: str, highlights: dict[str, Any]) -> bool:
 
 
 def _select_record(connection: sqlite3.Connection, identifier: str) -> sqlite3.Row | None:
-    # Fetch only optional highlights as bytes so malformed SQLite TEXT
-    # cannot prevent the original transcript from being decoded. Keep the
-    # other columns and the strict raw backup reader unchanged. Both ordinary
+    # Fetch optional highlights and provenance as bytes so malformed SQLite
+    # TEXT cannot prevent the original transcript from being decoded. Keep the
+    # core columns and strict raw backup reader unchanged. Both ordinary
     # reads and batch exports use the caller's existing connection/snapshot.
     return connection.execute("""SELECT id,source,title,language,method,segments,plain_text,
-        translations,summary,CAST(highlights AS BLOB) AS highlights,processing_metadata,
+        translations,summary,CAST(highlights AS BLOB) AS highlights,
+        CAST(processing_metadata AS BLOB) AS processing_metadata,
         created_at,updated_at FROM transcripts WHERE id=?""", (identifier,)).fetchone()
 
 
