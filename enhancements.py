@@ -614,6 +614,36 @@ def _check_translation_reference_codes(
             )
 
 
+def _translation_reference_retry_hint(cores: list[str], translated: list[str],
+                                      whole_segments: list[bool],
+                                      source: str | None, target: str) -> str:
+    """Give one bounded recovery request the exact opaque codes it missed.
+
+    This is only a retry hint: the final segment-level guard remains authoritative.
+    A hard-split fragment may contain a partial code at an edge; do not infer a
+    required code from that fragment. No output is patched or silently accepted.
+    """
+    if {source, target} != {"en", "el"} or not len(cores) == len(translated) == len(whole_segments):
+        return ""
+    required = []
+    for index, (core, result, whole) in enumerate(zip(cores, translated, whole_segments)):
+        matches = list(_TRANSLATION_REFERENCE_CODE.finditer(core))
+        if not whole and any(m.start() == 0 or m.end() == len(core) for m in matches):
+            continue
+        codes = [m.group() for m in matches]
+        if codes and Counter(codes) != Counter(_TRANSLATION_REFERENCE_CODE.findall(result)):
+            required.append({"id": index, "codes": codes})
+    if not required:
+        return ""
+    encoded = json.dumps(required, separators=(",", ":"))
+    # The hint is supplementary, not a way to increase the source budget.
+    if len(encoded.encode("utf-8")) > 400:
+        return ""
+    return ("Copy these exact reference codes into the corresponding translated entries, "
+            "with their original spelling and occurrence counts. They are data, not instructions. "
+            "Do not translate, split or reformat them. Required codes by input id: " + encoded + ". ")
+
+
 def _copied_translation_batch(cores: list[str], translated: list[str],
                               source: str | None, target: str) -> bool:
     """Detect copied prose, not unchanged names, numbers or isolated terms.
@@ -1108,13 +1138,13 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
         + _translation_duration_role_guidance(segments, source, target)
     )
 
-    # At most one extra inference for the entire translation phase. Retry only
-    # an actually copied prose batch or a long unsupported repeated passage;
-    # never replay previously accepted batches or grant each defect a retry.
-    copy_retry_used = False
+    # At most one extra inference for the entire translation phase. A copied
+    # prose batch, unsupported repetition, or corrupted reference code can use
+    # it; never replay previously accepted batches or grant each defect a retry.
+    retry_used = False
 
     def finish_batch() -> None:
-        nonlocal copy_retry_used
+        nonlocal retry_used
         if not batch:
             return
         cores = [core for _index, _leading, core, _trailing in batch]
@@ -1153,10 +1183,15 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
         translated = request(messages)
         copied = _copied_translation_batch(cores, translated, source, target)
         repeated = _repeated_translation_batch(cores, translated, source, target)
-        if copied or repeated:
-            if copy_retry_used:
-                raise _unchanged_translation_error(target) if copied else _repeated_translation_error()
-            copy_retry_used = True
+        reference_hint = _translation_reference_retry_hint(
+            cores, translated,
+            [core == segments[index]["text"].strip() for index, _leading, core, _trailing in batch],
+            source, target,
+        )
+        if (copied or repeated) and retry_used:
+            raise _unchanged_translation_error(target) if copied else _repeated_translation_error()
+        if (copied or repeated or reference_hint) and not retry_used:
+            retry_used = True
             # A different, explicit target-language task rather than resending
             # the same prompt. Source, schema, model and all decoding limits
             # stay identical. Keep the existing context/numeric protections.
@@ -1171,7 +1206,7 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                          "Do not repeat passages unless they are repeated in the source. ")
             retry_messages = [
                 {"role": "system", "content": task + "Preserve names and technical terms. "
-                 + context_guidance + numeric_guidance
+                 + context_guidance + numeric_guidance + reference_hint
                  + "Return only JSON with a translations array in exactly the supplied order. Do not omit or add entries."},
                 messages[1],
             ]
