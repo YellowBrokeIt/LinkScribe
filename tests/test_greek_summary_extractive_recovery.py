@@ -9,7 +9,7 @@ from test_greek_summary_length_recovery import run_summary, result, length_failu
 
 
 def exposed_case():
-    corpus = json.loads((Path(__file__).parent / "fixtures/summary_quality_cases.json").read_text())
+    corpus = json.loads((Path(__file__).parent / "fixtures/summary_quality_cases.json").read_text(encoding="utf-8"))
     return next(case for case in corpus["cases"] if case["id"] == "summary-long-el-photo-archive")
 
 

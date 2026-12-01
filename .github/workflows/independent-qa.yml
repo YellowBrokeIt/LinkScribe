@@ -111,10 +111,17 @@ jobs:
           PY
 
   real-ollama-integration:
-    name: Real local Ollama / English-Greek / summaries / exports
+    name: Real local Ollama / ${{ matrix.suite }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     needs: api-test-matrix
+    strategy:
+      # Both full corpora are required. A failed translation run must not
+      # cancel the summary run, and neither may consume the other's deadline.
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        suite: [translation, summary]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -137,6 +144,7 @@ jobs:
             --exclude='lib/ollama/cuda_v12' --exclude='lib/ollama/cuda_v13' --exclude='lib/ollama/vulkan'
       - name: Test the actual default model on owned bilingual text
         env:
+          LINKSCRIBE_QA_SUITE: ${{ matrix.suite }}
           OLLAMA_HOST: 127.0.0.1:11434
           OLLAMA_NO_CLOUD: '1'
           OLLAMA_NUM_PARALLEL: '1'
@@ -174,18 +182,25 @@ jobs:
           PY
           mkdir -p "$RUNNER_TEMP/linkscr-language-qa"
           qa_status=0
-          PYTHONPATH=. python tests/smoke_real_ollama.py \
-            > "$RUNNER_TEMP/linkscr-language-qa/integration.json" || qa_status=$?
-          PYTHONPATH=. python tests/evaluate_translation_quality.py \
-            --output "$RUNNER_TEMP/linkscr-language-qa/translation-evaluation.json" || qa_status=$?
-          PYTHONPATH=. python tests/evaluate_summary_quality.py \
-            --output "$RUNNER_TEMP/linkscr-language-qa/summary-evaluation.json" || qa_status=$?
+          case "$LINKSCRIBE_QA_SUITE" in
+            translation)
+              PYTHONPATH=. python tests/smoke_real_ollama.py \
+                > "$RUNNER_TEMP/linkscr-language-qa/integration.json" || qa_status=$?
+              PYTHONPATH=. python tests/evaluate_translation_quality.py \
+                --output "$RUNNER_TEMP/linkscr-language-qa/translation-evaluation.json" || qa_status=$?
+              ;;
+            summary)
+              PYTHONPATH=. python tests/evaluate_summary_quality.py \
+                --output "$RUNNER_TEMP/linkscr-language-qa/summary-evaluation.json" || qa_status=$?
+              ;;
+            *) echo "Unknown language QA suite" >&2; exit 2 ;;
+          esac
           exit "$qa_status"
       - name: Preserve exact language-evaluation evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: linkscribe-language-qa-${{ github.sha }}
+          name: linkscribe-language-qa-${{ github.sha }}-${{ matrix.suite }}
           path: ${{ runner.temp }}/linkscr-language-qa/*.json
           if-no-files-found: warn
           retention-days: 30
