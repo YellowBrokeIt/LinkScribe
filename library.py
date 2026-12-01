@@ -81,7 +81,7 @@ def _row(row: sqlite3.Row) -> dict[str, Any]:
         data["highlights"] = json.loads(data["highlights"]) if data.get("highlights") else None
         if data["highlights"] is not None:
             validate_highlights(data["highlights"], data["segments"])
-    except ValueError:
+    except (ValueError, RecursionError):
         data["highlights"] = None
         warning = "Saved source highlights were damaged or no longer matched the transcript. Create them again; the original transcript is retained."
         warnings = data["processing_metadata"].get("warnings", [])
@@ -188,7 +188,12 @@ def set_highlights(identifier: str, highlights: dict[str, Any]) -> bool:
 
 def get(identifier: str) -> dict[str, Any] | None:
     with _transaction() as connection:
-        row = connection.execute("SELECT * FROM transcripts WHERE id=?", (identifier,)).fetchone()
+        # Fetch only optional highlights as bytes so malformed SQLite TEXT
+        # cannot prevent the original transcript from being decoded. Keep the
+        # other columns and the strict raw backup reader unchanged.
+        row = connection.execute("""SELECT id,source,title,language,method,segments,plain_text,
+            translations,summary,CAST(highlights AS BLOB) AS highlights,processing_metadata,
+            created_at,updated_at FROM transcripts WHERE id=?""", (identifier,)).fetchone()
     return _row(row) if row else None
 
 

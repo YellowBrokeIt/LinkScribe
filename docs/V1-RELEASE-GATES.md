@@ -1012,3 +1012,7 @@ Exact-head fbbb921 platform/browser/candidate installation/actual upload passed;
 ## Saved batch warning isolation — 1 December 2026
 
 Exact parent 7a49f5f had no returned PR workflow runs; previous fbbb921 actual language failures remain open. A damaged processing_metadata value could break both saved batch history readers through their shared warning query. Candidate isolates malformed JSON/Unicode/shape per record, preserves valid warnings and raw data, and retains unexpected SQL failures. Local exact-function SQLite replay: 9 failed/4 passed before, 13 passed after; direct checkout unavailable due to DNS. Full HTTP/browser and hosted verification not run. No language or release gate closed. [Evidence](batch-warning-damage-2026-12-01/README.md).
+
+## Damaged optional highlights read isolation — 1 December 2026
+
+A real SQLite record with malformed optional highlights TEXT or deeply nested JSON could not be opened despite intact original transcript and other enhancements. Candidate decodes optional highlights separately and uses the existing explicit warning/recreate path, without rewriting raw data or relaxing source binding or strict backup validation. Exact relevant function replay with real SQLite and original validator: 2 failed/11 passed before, 13 passed after; direct checkout blocked by DNS. Full HTTP/browser and hosted tests remain outstanding, as do all previous semantic, provider and resource release blockers. [Evidence](highlight-read-damage-2026-12-01/README.md).
