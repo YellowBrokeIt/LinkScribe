@@ -275,20 +275,25 @@ def update_revision(identifier: str, title: str, segments: list[dict[str, Any]],
     # Caller validates IDs, segment count, timestamps, and text constraints.
     with _transaction() as connection:
         connection.execute("BEGIN IMMEDIATE")
-        existing = connection.execute("SELECT processing_metadata,updated_at FROM transcripts WHERE id=?", (identifier,)).fetchone()
+        existing = connection.execute("SELECT segments,processing_metadata,updated_at FROM transcripts WHERE id=?", (identifier,)).fetchone()
         if existing is None:
             return None
         if expected_updated_at is not None and existing["updated_at"] != expected_updated_at:
             raise EditConflict("The saved transcript changed. Reload it before saving again.")
-        metadata = json.loads(existing["processing_metadata"] or "{}")
-        metadata.pop("translation", None)
-        metadata.pop("summary", None)
-        metadata["user_edited"] = True
         now = _next_revision(existing["updated_at"])
-        cursor = connection.execute("""UPDATE transcripts SET title=?, segments=?, plain_text=?,
-            translations='{}', summary=NULL, highlights=NULL, processing_metadata=?, updated_at=? WHERE id=?""",
-            (title, json.dumps(segments,ensure_ascii=False), _plain(segments),
-             _processing_metadata_json(metadata), now, identifier))
+        if json.loads(existing["segments"]) == segments:
+            # Renaming or saving unchanged source must not discard derived work.
+            cursor = connection.execute("UPDATE transcripts SET title=?, updated_at=? WHERE id=?",
+                                        (title, now, identifier))
+        else:
+            metadata = json.loads(existing["processing_metadata"] or "{}")
+            metadata.pop("translation", None)
+            metadata.pop("summary", None)
+            metadata["user_edited"] = True
+            cursor = connection.execute("""UPDATE transcripts SET title=?, segments=?, plain_text=?,
+                translations='{}', summary=NULL, highlights=NULL, processing_metadata=?, updated_at=? WHERE id=?""",
+                (title, json.dumps(segments,ensure_ascii=False), _plain(segments),
+                 _processing_metadata_json(metadata), now, identifier))
         if connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='batch_queue_items'").fetchone():
             connection.execute("UPDATE batch_queue_items SET title=?,updated_at=? WHERE library_id=? OR job_id=?",
                                (title, now, identifier, identifier))

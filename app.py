@@ -1410,9 +1410,17 @@ def _apply_library_edit(item_id: str, data: Any):
             if not isinstance(text,str) or not text.strip() or len(text)>5000 or not isinstance(speaker,str) or len(speaker)>80:
                 raise HTTPException(400,"Invalid segment text or speaker label.")
             text.encode("utf-8"); speaker.encode("utf-8")
-            updated.append({**original,"text":text.strip().replace("\r"," ").replace("\n"," "),
-                            **({"speaker":speaker.strip()} if speaker.strip() else {})})
-            if not speaker.strip(): updated[-1].pop("speaker",None)
+            # Preserve unchanged fields byte-for-byte, including paragraph breaks
+            # and legacy empty speaker labels. Normalize only actual user edits.
+            item = dict(original)
+            if text != original["text"]:
+                item["text"] = text.strip().replace("\r", " ").replace("\n", " ")
+            if speaker != original.get("speaker", ""):
+                if speaker.strip():
+                    item["speaker"] = speaker.strip()
+                else:
+                    item.pop("speaker", None)
+            updated.append(item)
     except UnicodeEncodeError:
         raise HTTPException(400,"Edit contains invalid Unicode text.") from None
     try:
@@ -1428,7 +1436,10 @@ def _apply_library_edit(item_id: str, data: Any):
             saved = library.get(item_id)
             if saved is not None:
                 _complete_job(item_id, saved, stage="Edits saved")
-    return {"ok":True,"id":item_id,"updated_at":revision,"message":"Edits saved. Previous translations, summaries and source highlights were cleared because the transcript changed."}
+    source_changed = updated != old
+    message = ("Edits saved. Previous translations, summaries and source highlights were cleared because the transcript changed."
+               if source_changed else "Edits saved. Existing translations, summaries and source highlights were preserved.")
+    return {"ok":True,"id":item_id,"updated_at":revision,"source_changed":source_changed,"message":message}
 
 @app.post("/api/library/{item_id}/highlights")
 def create_library_highlights(item_id: str, request: Request):

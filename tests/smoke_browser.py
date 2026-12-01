@@ -562,6 +562,25 @@ def run(args) -> int:
                 assert page.evaluate("() => typeof window.uiFixtureExecuted") == "undefined"
                 assert page.locator('#editor-downloads a[href$="/download/translation_srt"]').count() == 1
                 assert page.locator('#editor-downloads a[href$="/download/summary_md"]').count() == 1
+                page.locator("#editor-highlights").click()
+                expect(page.locator("#editor-message")).to_contain_text("Source highlights saved")
+                original = context.request.get(BASE_URL + "/api/library/" + FIXTURE_ID).json()
+                page.locator("#edit-title").fill("Renamed owned fixture")
+                page.locator("#editor-save").click()
+                expect(page.locator("#editor-message")).to_contain_text("were preserved")
+                renamed = context.request.get(BASE_URL + "/api/library/" + FIXTURE_ID).json()
+                assert renamed == {**original, "title": "Renamed owned fixture", "updated_at": renamed["updated_at"]}
+                assert renamed["updated_at"] > original["updated_at"]
+                for extension in ("translation_srt", "summary_md", "highlights_md"):
+                    assert page.locator(f'#editor-downloads a[href$="/download/{extension}"]').count() == 1
+                first_index = renamed["highlights"]["excerpts"][0]["segment_indices"][0]
+                first_page = first_index // 30 * 30 + 1
+                if first_page == 1:
+                    page.locator("#editor-next").click()
+                page.locator("#editor-highlights-result button").first.click()
+                expect(page.locator("#editor-page-label")).to_have_text(f"Segments {first_page}–{min(first_page+29,35)} of 35")
+                if first_page != 1:
+                    page.locator("#editor-prev").click()
                 page.locator("#edit-title").fill("")
                 page.locator("#editor-save").click()
                 expect(page.locator("#editor-message")).to_have_text("A title is required.")
@@ -602,7 +621,7 @@ def run(args) -> int:
                             assert bounds and bounds["x"] >= 0 and bounds["x"] + bounds["width"] <= width, {"control": control, "bounds": bounds}
                 finally:
                     page.set_viewport_size({"width": 1440, "height": 1000})
-                return {"segments_preserved": 35, "edits_across_pages_saved": True,
+                return {"segments_preserved": 35, "title_only_preserved_enhancements": True, "edits_across_pages_saved": True,
                         "derived_enhancements_invalidated": True, "mobile_layouts": mobile_sizes}
             check("library_search_edit_pagination_exports", search_edit_export)
             page.set_viewport_size({"width": 1440, "height": 1000})

@@ -626,14 +626,14 @@
      if(!editing||editing.id!==id||session!==editorSession)return;
      renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{summary:!!saved.summary,translation:Object.keys(saved.translations||{}).length>0,highlights:!!saved.highlights});
      renderWarnings($("editor-warnings"),saved.processing_metadata?.warnings);
-     renderHighlights($("editor-highlights-result"),saved.highlights,()=>{});
+     renderHighlights($("editor-highlights-result"),saved.highlights,index=>{editorPage=Math.floor(index/perPage);showEditorPage();$("editor-rows").scrollIntoView({behavior:"smooth",block:"start"});});
      if(revision!==editorRevision){
        editing.updated_at=saved.updated_at;editing.summary=saved.summary;editing.translations=saved.translations;editing.highlights=saved.highlights;editing.processing_metadata=saved.processing_metadata;
        $("editor-message").textContent="Saved the earlier version. Your newer edits are still here; save again to store them.";
        return;
      }
      editing=saved;editorDirty=false;showEditorPage();
-     $("editor-message").textContent="Saved. Older translations, summaries and source highlights were cleared; exported files now reflect your edits.";
+     $("editor-message").textContent=receipt.source_changed ? "Saved. Older translations, summaries and source highlights were cleared; exported files now reflect your edits." : "Saved. Existing translations, summaries and source highlights were preserved.";
    }catch(e){if(editing?.id===id&&session===editorSession)$("editor-message").textContent="Save failed: "+e.message;}
    finally{editorSaving=false;$("editor-save").disabled=false;$("editor-highlights").disabled=editorDirty;}
  });
