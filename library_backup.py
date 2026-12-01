@@ -61,7 +61,7 @@ def _text(value: Any, limit: int) -> bool:
     return True
 
 
-def _load_json(payload: bytes) -> Any:
+def _load_json(payload: bytes | str) -> Any:
     def reject_constant(_value: str) -> Any:
         raise BackupError("Backup JSON contains a non-finite number.")
 
@@ -150,6 +150,21 @@ def _validate_timed_enhancements(segments: Any, translations: Any, summary: Any)
             raise BackupError("Backup summary chapter timestamp does not match a source segment start.")
 
 
+def _read_backup_row(row: Any) -> dict[str, Any]:
+    """Decode the stored row without the interactive library's lossy repair view."""
+    record = dict(row)
+    for key in ("segments", "translations", "summary", "processing_metadata", "highlights"):
+        raw = record[key]
+        if raw is None and key in {"summary", "highlights"}:
+            continue
+        if not isinstance(raw, (str, bytes)):
+            raise BackupError("Backup contains invalid stored JSON.")
+        record[key] = _load_json(raw)
+    if not isinstance(record["processing_metadata"], dict):
+        raise BackupError("Processing metadata must be an object.")
+    return record
+
+
 def write_backup(stream: BinaryIO) -> int:
     """Write a snapshot to an empty seekable stream owned by the caller."""
     digest = hashlib.sha256()
@@ -173,15 +188,19 @@ def write_backup(stream: BinaryIO) -> int:
                         raise BackupError("Library has too many records for a browser backup; use the local SQLite backup procedure.")
                     if count:
                         write(b",")
-                    record = library._row(row)
                     try:
-                        _validate_timed_enhancements(record["segments"], record["translations"], record["summary"])
+                        record = _read_backup_row(row)
+                        _validate_record(record)
+                        try:
+                            encoded = _encode(record)
+                        except (ValueError, UnicodeError, RecursionError, TypeError) as exc:
+                            raise BackupError("Backup contains invalid JSON values.") from exc
                     except BackupError as exc:
                         raise BackupInconsistent(
                             f"A saved transcript has inconsistent backup data: {exc} "
                             "No records were changed. Use the local SQLite backup procedure to preserve the library."
                         ) from exc
-                    write(_encode(record))
+                    write(encoded)
                     count += 1
                 write(b"]}")
             meta = {"format": FORMAT, "version": VERSION, "records": count,
@@ -202,7 +221,7 @@ def make_backup() -> tuple[bytes, int]:
         return stream.getvalue(), count
 
 
-def _validated_record(record: Any) -> tuple:
+def _validate_record(record: Any) -> str:
     if not isinstance(record, dict):
         raise BackupError("Backup record is not an object.")
     identifier = record.get("id")
@@ -233,13 +252,21 @@ def _validated_record(record: Any) -> tuple:
     updated_at = record.get("updated_at")
     if any(not _finite_number(v) or v < 0 for v in (created_at, updated_at)):
         raise BackupError("Backup contains an invalid timestamp.")
-    return (identifier, source, title, language, method,
+    return processing_metadata
+
+
+def _validated_record(record: Any) -> tuple:
+    processing_metadata = _validate_record(record)
+    segments = record["segments"]
+    summary = record.get("summary")
+    highlights = record.get("highlights")
+    return (record["id"], record["source"], record["title"], record["language"], record["method"],
             _json_text(segments), library._plain(segments),
-            _json_text(translations),
+            _json_text(record.get("translations", {})),
             _json_text(summary) if summary is not None else None,
             processing_metadata,
             _json_text(highlights) if highlights is not None else None,
-            float(created_at), float(updated_at))
+            float(record["created_at"]), float(record["updated_at"]))
 
 
 def restore_backup(archive_bytes: bytes) -> dict[str, int]:

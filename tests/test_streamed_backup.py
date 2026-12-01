@@ -88,7 +88,7 @@ def test_backup_and_restore_share_record_limit(saved, monkeypatch):
 def test_backup_snapshot_is_consistent_during_concurrent_edit(saved, monkeypatch):
     first, second = add(1), add(2)
     baseline = members(library_backup.make_backup()[0])
-    original_row = library._row
+    original_row = library_backup._read_backup_row
 
     def edit_during_read(row):
         if row["id"] == first:
@@ -102,7 +102,7 @@ def test_backup_snapshot_is_consistent_during_concurrent_edit(saved, monkeypatch
         return original_row(row)
 
     with monkeypatch.context() as patch:
-        patch.setattr(library, "_row", edit_during_read)
+        patch.setattr(library_backup, "_read_backup_row", edit_during_read)
         assert members(library_backup.make_backup()[0]) == baseline
     assert library.get(second)["title"] == "Concurrent edit"
     assert members(library_backup.make_backup()[0]) != baseline
@@ -140,3 +140,59 @@ def test_restore_validates_all_records_before_opening_database(saved, monkeypatc
     assert library.get(existing) == original
     assert library.get(fresh) is None
     assert library_backup.make_backup()[1] == 1
+
+
+@pytest.mark.parametrize('column, damaged', [
+    ('title', ''),
+    ('language', 'x' * 33),
+    ('created_at', -1),
+    ('segments', 'not json'),
+    ('segments', '[{"start":9,"start":0,"end":1,"text":"Ambiguous"}]'),
+    ('segments', '[{"start":0,"end":1,"text":"Text","extra":NaN}]'),
+    ('summary', ''),
+    ('processing_metadata', '{"api_key":"synthetic-only"}'),
+    ('processing_metadata', 'null'),
+    ('processing_metadata', '{"warnings":[],"warnings":["Ambiguous"]}'),
+    ('highlights', 'not json'),
+    ('highlights', '{"excerpts":[]}'),
+], ids=['empty-title', 'oversized-language', 'invalid-created-at', 'bad-source-json',
+        'duplicate-source-field', 'nonfinite-extra', 'empty-summary-json', 'forbidden-metadata',
+        'null-metadata', 'duplicate-metadata', 'bad-highlight-json', 'stale-highlight'])
+def test_export_refuses_unrestorable_or_lossy_stored_data(saved, column, damaged):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    import app
+
+    first, second = add(1), add(2)
+    with library._transaction() as connection:
+        connection.execute(f'UPDATE transcripts SET {column}=? WHERE id=?', (damaged, second))
+        before = [dict(row) for row in connection.execute('SELECT * FROM transcripts ORDER BY id')]
+    application = FastAPI()
+    application.get('/api/library/backup')(app.export_library_backup)
+    with TestClient(application, raise_server_exceptions=False) as client:
+        response = client.get('/api/library/backup')
+    assert response.status_code == 409, response.text[:300]
+    assert 'SQLite backup' in response.json()['detail']
+    assert 'synthetic-only' not in response.text
+    with library._transaction() as connection:
+        after = [dict(row) for row in connection.execute('SELECT * FROM transcripts ORDER BY id')]
+    assert after == before
+    assert library.get(first) is not None
+    # Recovery of valid records remains possible after the invalid row is removed
+    # from this isolated test database, not from a user's library.
+    assert library.delete(second)
+    assert library_backup.make_backup()[1] == 1
+
+
+def test_valid_highlights_are_not_dropped_during_backup(saved):
+    from source_highlights import select_highlights
+
+    identifier = add(1)
+    segments = library.get(identifier)['segments']
+    assert library.set_highlights(identifier, select_highlights(segments))
+    before = library.get(identifier)
+    exported, count = library_backup.make_backup()
+    assert count == 1
+    assert library.delete(identifier)
+    assert library_backup.restore_backup(exported)['imported'] == 1
+    assert library.get(identifier) == before
