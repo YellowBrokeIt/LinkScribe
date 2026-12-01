@@ -668,6 +668,48 @@ def _copied_translation_batch(cores: list[str], translated: list[str],
                        for char in run if char.isalpha()) for run in runs) >= 6
 
 
+def _near_copied_translation(original: str, translated: str,
+                             source: str | None, target: str) -> bool:
+    """Detect a long source-language copy with minor edits (not translation).
+
+    Compare complete letter runs, not bytes, so changing punctuation or a
+    number cannot conceal copied prose. This deliberately handles only
+    overwhelmingly source-script text with aligned word counts; names, short
+    phrases, and genuinely mixed-language translations are not classified.
+    No output is rewritten or assumed semantically accurate.
+    """
+    if {source, target} != {"en", "el"}:
+        return False
+    if " ".join(original.split()) == " ".join(translated.split()):
+        return False  # Existing exact-copy guard handles this separately.
+    before = list(_translation_letter_runs(original))
+    after = list(_translation_letter_runs(translated))
+    if len(before) < 20 or len(before) != len(after):
+        return False
+    script = "LATIN " if source == "en" else "GREEK "
+    for runs in (before, after):
+        letters = [char for run in runs for char in run if char.isalpha()]
+        if not letters or sum(unicodedata.name(char, "").startswith(script)
+                              for char in letters) * 100 < len(letters) * 98:
+            return False
+    if sum(len(run) >= 2 and run.islower() for run in before) < 6:
+        return False
+    return sum(a.casefold() == b.casefold() for a, b in zip(before, after)) * 100 >= len(before) * 95
+
+
+def _near_copied_translation_batch(cores: list[str], translated: list[str],
+                                   source: str | None, target: str) -> bool:
+    return any(_near_copied_translation(a, b, source, target)
+               for a, b in zip(cores, translated))
+
+
+def _near_copied_translation_error() -> EnhancementError:
+    return EnhancementError(
+        "The translation returned substantially unchanged source-language prose. "
+        "It was not saved as a completed translation; the original transcript remains available."
+    )
+
+
 def _translation_repeats_passage(original: str, translated: str) -> bool:
     """Detect a long, nearly adjacent exact loop not supported by the source.
 
@@ -735,6 +777,9 @@ def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, 
             and all(" ".join(before["text"].split()) == " ".join(after["text"].split())
                     for before, after in zip(segments, results))):
         raise _unchanged_translation_error(target)
+    if _near_copied_translation_batch([item["text"] for item in segments],
+                                      [item["text"] for item in results], source, target):
+        raise _near_copied_translation_error()
     if _repeated_translation_batch([item["text"] for item in segments],
                                    [item["text"] for item in results], source, target):
         raise _repeated_translation_error()
@@ -1139,7 +1184,7 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
     )
 
     # At most one extra inference for the entire translation phase. A copied
-    # prose batch, unsupported repetition, or corrupted reference code can use
+    # prose batch, near-copy, unsupported repetition, or corrupted reference code can use
     # it; never replay previously accepted batches or grant each defect a retry.
     retry_used = False
 
@@ -1182,15 +1227,20 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
 
         translated = request(messages)
         copied = _copied_translation_batch(cores, translated, source, target)
+        near_copied = _near_copied_translation_batch(cores, translated, source, target)
         repeated = _repeated_translation_batch(cores, translated, source, target)
         reference_hint = _translation_reference_retry_hint(
             cores, translated,
             [core == segments[index]["text"].strip() for index, _leading, core, _trailing in batch],
             source, target,
         )
-        if (copied or repeated) and retry_used:
-            raise _unchanged_translation_error(target) if copied else _repeated_translation_error()
-        if (copied or repeated or reference_hint) and not retry_used:
+        if (copied or near_copied or repeated) and retry_used:
+            if copied:
+                raise _unchanged_translation_error(target)
+            if near_copied:
+                raise _near_copied_translation_error()
+            raise _repeated_translation_error()
+        if (copied or near_copied or repeated or reference_hint) and not retry_used:
             retry_used = True
             # A different, explicit target-language task rather than resending
             # the same prompt. Source, schema, model and all decoding limits
@@ -1213,6 +1263,8 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
             translated = request(retry_messages)
             if _copied_translation_batch(cores, translated, source, target):
                 raise _unchanged_translation_error(target)
+            if _near_copied_translation_batch(cores, translated, source, target):
+                raise _near_copied_translation_error()
             if _repeated_translation_batch(cores, translated, source, target):
                 raise _repeated_translation_error()
         for (index, leading, _core, trailing), text in zip(batch, translated):
