@@ -787,6 +787,53 @@ def run(args) -> int:
                 return {"records_before": len(before), "records_after": len(after), "restored_records": 1}
             check("backup_export_delete_restore_validation", backup_delete_restore)
 
+            def restored_legacy_editor():
+                fresh("library")
+                identifier = "e" * 32
+                title = "Legacy restored QA\n" + "γ" * 481
+                segments = [{"start": 0, "end": 1, "text": "α" * 25000, "speaker": "β" * 120},
+                            {"start": 1, "end": 2, "text": " \n "},
+                            {"start": 2, "end": 3, "text": "Original text."}]
+                record = {"id": identifier, "source": "uploaded:legacy.wav", "title": title,
+                          "language": "el", "method": "local_audio_ai", "segments": segments,
+                          "created_at": 1700000000, "updated_at": 1700000001}
+                payload = json.dumps({"format": "linkscr-transcript-library", "version": 1,
+                                      "records": [record]}).encode()
+                manifest = {"format": "linkscr-transcript-library", "version": 1, "records": 1,
+                            "sha256": hashlib.sha256(payload).hexdigest()}
+                archive_path = output / "legacy-editor-backup.zip"
+                with zipfile.ZipFile(archive_path, "w", zipfile.ZIP_DEFLATED) as archive:
+                    archive.writestr("manifest.json", json.dumps(manifest))
+                    archive.writestr("transcripts.json", payload)
+                page.locator("#library-restore-file").set_input_files(archive_path)
+                page.locator("#library-restore-btn").click()
+                expect(page.locator("#library-feedback")).to_contain_text("Restore complete: 1 imported;")
+                endpoint = BASE_URL + "/api/library/" + identifier
+                before = context.request.get(endpoint).json()
+                page.locator("#library-search").fill("Legacy restored QA")
+                page.locator("#library-refresh").click()
+                row = page.locator("#library-items .library-item").filter(has_text="Legacy restored QA")
+                expect(row).to_have_count(1)
+                row.get_by_role("button", name="Open / edit", exact=True).click()
+                page.get_by_label("Text of segment 3", exact=True).fill("Corrected text.")
+                page.locator("#editor-save").click()
+                expect(page.locator("#editor-message")).to_contain_text("Saved.")
+                saved = context.request.get(endpoint).json()
+                assert saved["title"] == before["title"] == title
+                assert saved["segments"][:2] == before["segments"][:2] == segments[:2]
+                assert saved["segments"][2]["text"] == "Corrected text."
+                page.locator("#edit-title").fill("Renamed legacy QA")
+                page.locator("#editor-save").click()
+                expect(page.locator("#editor-message")).to_contain_text("were preserved")
+                renamed = context.request.get(endpoint).json()
+                assert renamed["title"] == "Renamed legacy QA" and renamed["segments"] == saved["segments"]
+                page.locator("#editor-delete").click()
+                expect(page.locator("#editor")).to_be_hidden()
+                assert context.request.get(endpoint).status == 404
+                return {"restored_limits_preserved": True, "unchanged_title_preserved": True,
+                        "actual_browser_edit_and_rename": True}
+            check("restored_legacy_editor", restored_legacy_editor)
+
             def diagnostics_ui():
                 fresh("library")
                 page.locator("#diagnostics-btn").click()

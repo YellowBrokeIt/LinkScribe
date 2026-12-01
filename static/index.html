@@ -355,7 +355,7 @@
    if(highlights.warnings?.length){const warnings=document.createElement("p");warnings.className="input-note";warnings.textContent=highlights.warnings.join(" ");target.appendChild(warnings);}
  }
  function markEditorDirty(){editorDirty=true;editorRevision++;$("editor-highlights").disabled=true;}
- $("edit-title").addEventListener("input",markEditorDirty);
+ $("edit-title").addEventListener("input",()=>{if(editing){editing.title=$("edit-title").value;markEditorDirty();}});
  async function showResults(job, scroll=true) {
    resultJob=job;
    const root=$("results");
@@ -585,7 +585,7 @@
      const saved=await api(`/api/library/${encodeURIComponent(id)}/highlights`,{method:"POST"});
      if(!editing||editing.id!==id||session!==editorSession)return;
      if(editorDirty||revision!==editorRevision){$("editor-message").textContent="Highlights created for the saved transcript. Your unsaved edits are still here.";return;}
-     editing=saved;
+     editing=saved;$("edit-title").value=editing.title;
      showEditorPage();
      renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{summary:!!saved.summary,translation:Object.keys(saved.translations||{}).length>0,highlights:!!saved.highlights});
      renderWarnings($("editor-warnings"),saved.processing_metadata?.warnings);
@@ -597,9 +597,9 @@
  });
  $("editor-save").addEventListener("click",async()=>{
    if(!editing||editorSaving)return;
-   const title=$("edit-title").value.trim();
-   if(!title){$("editor-message").textContent="A title is required.";return;}
-   if(editing.segments.some(s=>!s.text.trim())){$("editor-message").textContent="Every segment needs text.";return;}
+   // Preserve untouched imported fields, even if they exceed new-input limits.
+   // The server validates changed fields against the original stored source.
+   const title=editing.title;
    const id=editing.id,session=editorSession,revision=editorRevision;
    const body=JSON.stringify({title,expected_updated_at:editing.updated_at,segments:editing.segments.map(s=>({text:s.text,speaker:s.speaker||""}))});
    editorSaving=true;$("editor-save").disabled=true;$("editor-highlights").disabled=true;
@@ -632,7 +632,7 @@
        $("editor-message").textContent="Saved the earlier version. Your newer edits are still here; save again to store them.";
        return;
      }
-     editing=saved;editorDirty=false;showEditorPage();
+     editing=saved;editorDirty=false;$("edit-title").value=editing.title;showEditorPage();
      $("editor-message").textContent=receipt.source_changed ? "Saved. Older translations, summaries and source highlights were cleared; exported files now reflect your edits." : "Saved. Existing translations, summaries and source highlights were preserved.";
    }catch(e){if(editing?.id===id&&session===editorSession)$("editor-message").textContent="Save failed: "+e.message;}
    finally{editorSaving=false;$("editor-save").disabled=false;$("editor-highlights").disabled=editorDirty;}

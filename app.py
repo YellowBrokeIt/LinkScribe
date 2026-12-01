@@ -1396,7 +1396,7 @@ def _apply_library_edit(item_id: str, data: Any):
         raise HTTPException(409,"The saved transcript changed. Reload it before saving again.")
     title=data.get("title")
     changes=data.get("segments")
-    if not isinstance(title,str) or not title.strip() or len(title)>180:
+    if not isinstance(title,str) or (title != record["title"] and (not title.strip() or len(title)>180)):
         raise HTTPException(400,"Title must be 1–180 characters.")
     old=record["segments"]
     if not isinstance(changes,list) or len(changes)!=len(old):
@@ -1407,7 +1407,9 @@ def _apply_library_edit(item_id: str, data: Any):
         for original,change in zip(old,changes):
             if not isinstance(change,dict): raise HTTPException(400,"Invalid segment.")
             text=change.get("text"); speaker=change.get("speaker",original.get("speaker",""))
-            if not isinstance(text,str) or not text.strip() or len(text)>5000 or not isinstance(speaker,str) or len(speaker)>80:
+            if (not isinstance(text,str) or not isinstance(speaker,str) or
+                    (text != original["text"] and (not text.strip() or len(text)>5000)) or
+                    (speaker != original.get("speaker", "") and len(speaker)>80)):
                 raise HTTPException(400,"Invalid segment text or speaker label.")
             text.encode("utf-8"); speaker.encode("utf-8")
             # Preserve unchanged fields byte-for-byte, including paragraph breaks
@@ -1424,7 +1426,7 @@ def _apply_library_edit(item_id: str, data: Any):
     except UnicodeEncodeError:
         raise HTTPException(400,"Edit contains invalid Unicode text.") from None
     try:
-        revision=library.update_revision(item_id,title.strip(),updated,expected_updated_at=expected)
+        revision=library.update_revision(item_id,title if title == record["title"] else title.strip(),updated,expected_updated_at=expected)
     except library.EditConflict as exc:
         raise HTTPException(409,str(exc)) from None
     if revision is None:
