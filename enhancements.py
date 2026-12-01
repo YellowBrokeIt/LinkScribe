@@ -1243,6 +1243,36 @@ def _translation_duration_role_guidance(
     )
 
 
+def _duration_recovery_pairs(cores, translated, whole_segments, source, target):
+    """Return source elapsed pairs that were explicitly inverted, for whole entries only."""
+    if {source, target} != {"en", "el"}:
+        return {}
+    required = {}
+    for index, (core, result, whole) in enumerate(zip(cores, translated, whole_segments)):
+        if not whole:
+            continue
+        original = _normalized_duration_text(core)
+        output = _normalized_duration_text(result)
+        inverted = _duration_pairs(original, source) & (
+            _duration_pairs(output, target, start_delay=True)
+            - _duration_pairs(original, source, start_delay=True)
+        )
+        if inverted:
+            required[index] = inverted
+    return required
+
+
+def _check_duration_recovery(translated, required, target):
+    """A retry must explicitly restore each detected elapsed relation, not just its number."""
+    for index, pairs in required.items():
+        text = _normalized_duration_text(translated[index])
+        if not pairs.issubset(_duration_pairs(text, target)):
+            raise EnhancementError(
+                "The translation recovery did not restore the elapsed duration. "
+                "It was not saved as a completed translation; the original transcript remains available."
+            )
+
+
 def _check_translation_duration_roles(
     segments: list[dict[str, Any]], results: list[dict[str, Any]],
     source: str | None, target: str
@@ -1330,7 +1360,7 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
 
     # At most one extra inference for the entire translation phase. A copied
     # prose batch, near-copy, unsupported repetition, corrupted reference code,
-    # or narrow distinct-name collapse can use it; never replay prior batches.
+    # narrow distinct-name collapse or elapsed-duration inversion can use it; never replay prior batches.
     retry_used = False
 
     def finish_batch() -> None:
@@ -1376,6 +1406,7 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
         repeated = _repeated_translation_batch(cores, translated, source, target)
         whole_segments = [core == segments[index]["text"].strip()
                           for index, _leading, core, _trailing in batch]
+        duration_recovery = _duration_recovery_pairs(cores, translated, whole_segments, source, target)
         reference_hint = _translation_reference_retry_hint(
             cores, translated, whole_segments, source, target,
         )
@@ -1387,7 +1418,8 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
             if near_copied:
                 raise _near_copied_translation_error()
             raise _repeated_translation_error()
-        if (copied or near_copied or repeated or reference_hint or name_mask is not None) and not retry_used:
+        if (copied or near_copied or repeated or reference_hint or name_mask is not None
+                or duration_recovery) and not retry_used:
             retry_used = True
             # One recovery, with the original schema, model and decoding limits.
             # A known code failure may use reversible masking instead of asking
@@ -1401,6 +1433,12 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                 task += ("Μην επαναλαμβάνεις φράσεις που δεν επαναλαμβάνονται στο πρωτότυπο. "
                          if target == "el" else
                          "Do not repeat passages unless they are repeated in the source. ")
+            if duration_recovery:
+                task += ("Για τη διάρκεια χρησιμοποίησε ρήμα διάρκειας, π.χ. διήρκεσε ή χρειάστηκε, "
+                         "όχι ρήμα έναρξης. Διατήρησε τον χρόνο και την άρνηση κάθε ενέργειας. "
+                         if target == "el" else
+                         "Express elapsed time using a duration verb, e.g. took or lasted, not a start verb. "
+                         "Preserve the tense and negation of each action. ")
             masked = _protect_translation_reference_codes(cores, whole_segments) if reference_hint else None
             retry_user = messages[1]
             retry_numeric = numeric_guidance
@@ -1439,6 +1477,7 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                         "recovery failed. " + str(exc)
                     ) from exc
                 raise
+            _check_duration_recovery(translated, duration_recovery, target)
             if _copied_translation_batch(cores, translated, source, target):
                 raise _unchanged_translation_error(target)
             if _near_copied_translation_batch(cores, translated, source, target):
