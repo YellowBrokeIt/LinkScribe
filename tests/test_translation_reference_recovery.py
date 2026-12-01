@@ -44,26 +44,27 @@ def install(monkeypatch, replies):
     return calls
 
 
-def test_actual_corruption_retries_same_source_with_exact_code(monkeypatch):
-    calls = install(monkeypatch, [[BROKEN], [GOOD]])
+def test_actual_corruption_retries_with_reversible_mask(monkeypatch):
+    calls = install(monkeypatch, [[BROKEN], [GOOD.replace("B-19", "[[LSREF_A]]")]])
     source = segments([SOURCE])
     before = deepcopy(source)
     assert ai.translate_segments(source, "en", "el") == segments([GOOD])
     assert source == before and len(calls) == 2
-    assert calls[0]["messages"][1] == calls[1]["messages"][1]
+    assert calls[1]["messages"][1]["content"] == calls[0]["messages"][1]["content"].replace("B-19", "[[LSREF_A]]")
     assert calls[0]["response_schema"] == calls[1]["response_schema"]
-    assert 'Required codes by input id: [{"id":0,"codes":["B-19"]}]' in calls[1]["messages"][0]["content"]
+    assert "Copy each [[LSREF_...]] marker verbatim" in calls[1]["messages"][0]["content"]
+    assert "B-19" not in calls[1]["messages"][0]["content"]
 
 
-def test_persistent_code_corruption_still_fails_numeric_guard(monkeypatch):
+def test_persistent_code_corruption_fails_marker_guard(monkeypatch):
     calls = install(monkeypatch, [[BROKEN], [BROKEN]])
-    with pytest.raises(ai.EnhancementError, match="numeric value"):
+    with pytest.raises(ai.EnhancementError, match="protected reference markers"):
         ai.translate_segments(segments([SOURCE]), "en", "el")
     assert len(calls) == 2
 
 
 def test_recovered_code_does_not_bypass_other_numbers(monkeypatch):
-    calls = install(monkeypatch, [[BROKEN], [GOOD.replace("18:45", "18:54")]])
+    calls = install(monkeypatch, [[BROKEN], [GOOD.replace("B-19", "[[LSREF_A]]").replace("18:45", "18:54")]])
     with pytest.raises(ai.EnhancementError, match="numeric value"):
         ai.translate_segments(segments([SOURCE]), "en", "el")
     assert len(calls) == 2
@@ -72,11 +73,11 @@ def test_recovered_code_does_not_bypass_other_numbers(monkeypatch):
 def test_shared_retry_with_copy_and_no_replay(monkeypatch):
     monkeypatch.setattr(ai, "MAX_TRANSLATION_BATCH_ITEMS", 1)
     copied = "Η Άννα μίλησε με τους εθελοντές για την τελική έκδοση του καταλόγου."
-    calls = install(monkeypatch, [[BROKEN], [GOOD], [copied]])
+    calls = install(monkeypatch, [[BROKEN], [GOOD.replace("B-19", "[[LSREF_A]]")], [copied]])
     with pytest.raises(ai.EnhancementError, match="original text unchanged"):
         ai.translate_segments(segments([SOURCE, copied]), "en", "el")
     assert len(calls) == 3
-    assert calls[0]["messages"][1] == calls[1]["messages"][1]
+    assert calls[1]["messages"][1]["content"] == calls[0]["messages"][1]["content"].replace("B-19", "[[LSREF_A]]")
     assert calls[2]["messages"][1] != calls[1]["messages"][1]
 
 
@@ -95,11 +96,11 @@ def test_long_fragment_retries_only_last_request_and_preserves_separator(monkeyp
     fragments = [f.strip() for f in ai._translation_fragments(source[0]["text"], ai.MAX_JSON_TRANSLATION_INPUT_BYTES) if f.strip()]
     assert fragments[-1] == SOURCE
     prefix_replies = [["Anna read the text."] for _ in fragments[:-1]]
-    calls = install(monkeypatch, prefix_replies + [[BROKEN], [GOOD]])
+    calls = install(monkeypatch, prefix_replies + [[BROKEN], [GOOD.replace("B-19", "[[LSREF_A]]")]])
     result = ai.translate_segments(source, "en", "el")
     assert result[0]["text"].endswith("\n\n" + GOOD)
     assert len(calls) == len(fragments) + 1
-    assert calls[-1]["messages"][1] == calls[-2]["messages"][1]
+    assert calls[-1]["messages"][1]["content"] == calls[-2]["messages"][1]["content"].replace("B-19", "[[LSREF_A]]")
     assert len({c["messages"][1]["content"] for c in calls[:-1]}) == len(fragments)
 
 
@@ -121,3 +122,43 @@ def test_no_hint_for_valid_codes_unknown_language_or_partial_edge():
 def test_hint_size_is_bounded():
     assert not ai._translation_reference_retry_hint([" ".join(["AB-123456789012"] * 40)],
                                                    ["Κράτησε."], [True], "en", "el")
+
+
+def test_mask_ledger_preserves_repeated_codes_and_entry_boundaries():
+    masked, ledger = ai._protect_translation_reference_codes(
+        ["Keep X-3 twice X-3.", "Keep B-019."], [True, True])
+    assert masked == ["Keep [[LSREF_A]] twice [[LSREF_B]].", "Keep [[LSREF_C]]."]
+    assert ai._restore_translation_reference_codes(
+        ["Κράτησε [[LSREF_B]] και [[LSREF_A]].", "Κράτησε [[LSREF_C]]."], ledger
+    ) == ["Κράτησε X-3 και X-3.", "Κράτησε B-019."]
+
+
+@pytest.mark.parametrize("first,second", [
+    ("missing", "[[LSREF_C]]"),
+    ("[[LSREF_A]] [[LSREF_A]] [[LSREF_B]]", "[[LSREF_C]]"),
+    ("[[LSREF_A]] [[LSREF_C]]", "[[LSREF_B]]"),
+    ("[[LSREF_A]] [[lsref_b]]", "[[LSREF_C]]"),
+    ("[[LSREF_A]] [[LSREF_B]] [[LSREF_Z]]", "[[LSREF_C]]"),
+    ("[[LSREF_A]] [[LSREF_B]] X-3", "[[LSREF_C]]"),
+])
+def test_mask_ledger_rejects_lost_duplicated_moved_or_unknown_markers(first, second):
+    _, ledger = ai._protect_translation_reference_codes(["X-3 X-3", "B-019"], [True, True])
+    with pytest.raises(ai.EnhancementError, match="protected reference markers"):
+        ai._restore_translation_reference_codes([first, second], ledger)
+
+
+def test_masking_declines_source_collision_partial_edge_and_expanded_budget(monkeypatch):
+    assert ai._protect_translation_reference_codes(["LSREF_A and X-3"], [True]) is None
+    assert ai._protect_translation_reference_codes(["Keep X-3"], [False]) is None
+    assert ai._protect_translation_reference_codes(["X-3 " * 27], [True]) is None
+    monkeypatch.setattr(ai, "MAX_JSON_TRANSLATION_INPUT_BYTES", 40)
+    assert ai._protect_translation_reference_codes(["Keep X-3 and Y-4."], [True]) is None
+
+
+def test_masking_fallback_retains_original_hint_when_source_uses_reserved_text(monkeypatch):
+    source = "Keep B-19 and LSREF documentation."
+    good = "Κράτησε B-19 και την τεκμηρίωση LSREF."
+    calls = install(monkeypatch, [["Κράτησε B-1:9 και την τεκμηρίωση LSREF."], [good]])
+    assert ai.translate_segments(segments([source]), "el", "en") == segments([good])
+    assert calls[0]["messages"][1] == calls[1]["messages"][1]
+    assert "Required codes by input id:" in calls[1]["messages"][0]["content"]

@@ -81,7 +81,12 @@ def test_retained_malformed_amount_still_rejected(monkeypatch):
 
 
 def test_retained_malformed_reference_still_rejected(monkeypatch):
+    # The protected retry rejects this earlier; the final numeric guard remains.
     with pytest.raises(ai.EnhancementError, match="numeric value"):
+        ai._check_translation_numbers(
+            [{"text": "Η καταχώριση B-19 θα έμενε πρόχειρη."}],
+            [{"text": "The B-1:9 recording would remain provisional."}], "el", "en")
+    with pytest.raises(ai.EnhancementError, match="protected reference markers"):
         run(monkeypatch, ["Η καταχώριση B-19 θα έμενε πρόχειρη."],
             ["The B-1:9 recording would remain provisional."], source="el", target="en")
 
