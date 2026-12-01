@@ -186,14 +186,19 @@ def set_highlights(identifier: str, highlights: dict[str, Any]) -> bool:
     return True
 
 
+def _select_record(connection: sqlite3.Connection, identifier: str) -> sqlite3.Row | None:
+    # Fetch only optional highlights as bytes so malformed SQLite TEXT
+    # cannot prevent the original transcript from being decoded. Keep the
+    # other columns and the strict raw backup reader unchanged. Both ordinary
+    # reads and batch exports use the caller's existing connection/snapshot.
+    return connection.execute("""SELECT id,source,title,language,method,segments,plain_text,
+        translations,summary,CAST(highlights AS BLOB) AS highlights,processing_metadata,
+        created_at,updated_at FROM transcripts WHERE id=?""", (identifier,)).fetchone()
+
+
 def get(identifier: str) -> dict[str, Any] | None:
     with _transaction() as connection:
-        # Fetch only optional highlights as bytes so malformed SQLite TEXT
-        # cannot prevent the original transcript from being decoded. Keep the
-        # other columns and the strict raw backup reader unchanged.
-        row = connection.execute("""SELECT id,source,title,language,method,segments,plain_text,
-            translations,summary,CAST(highlights AS BLOB) AS highlights,processing_metadata,
-            created_at,updated_at FROM transcripts WHERE id=?""", (identifier,)).fetchone()
+        row = _select_record(connection, identifier)
     return _row(row) if row else None
 
 

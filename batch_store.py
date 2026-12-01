@@ -174,7 +174,7 @@ def archive_snapshot(batch_id: str):
         stored = _read_batch(conn, batch) if batch is not None else None
 
         def get_record(identifier: str) -> dict[str, Any] | None:
-            row = conn.execute("SELECT * FROM transcripts WHERE id=?", (identifier,)).fetchone()
+            row = library._select_record(conn, identifier)
             return library._row(row) if row is not None else None
 
         yield stored, get_record
