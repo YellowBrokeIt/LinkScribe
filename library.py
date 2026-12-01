@@ -200,6 +200,9 @@ def get_processing_warnings(identifiers: list[str]) -> dict[str, list[str]]:
     result = {}
     connection = _connect()
     try:
+        # Decode malformed SQLite TEXT per row rather than aborting fetchall.
+        connection.text_factory = lambda raw: raw.decode("utf-8", errors="surrogateescape")
+        notice = "Saved processing warnings could not be fully read; the library record was not changed."
         # Keep every chunk in the same WAL read snapshot. Closing the
         # connection ends the read transaction even if decoding fails.
         connection.execute("BEGIN")
@@ -211,11 +214,35 @@ def get_processing_warnings(identifiers: list[str]) -> dict[str, list[str]]:
                 "SELECT id,processing_metadata FROM transcripts WHERE id IN (" +
                 ",".join("?" for _ in selected) + ")", selected).fetchall()
             for row in rows:
-                metadata = json.loads(row["processing_metadata"] or "{}")
-                warnings = metadata.get("warnings", []) if isinstance(metadata, dict) else []
-                result[row["id"]] = list(dict.fromkeys(
-                    warning for warning in warnings if isinstance(warning, str) and warning.strip()
-                )) if isinstance(warnings, list) else []
+                try:
+                    raw = row["processing_metadata"] or "{}"
+                    if isinstance(raw, str):
+                        raw.encode("utf-8")
+                    elif not isinstance(raw, bytes):
+                        raise ValueError("Invalid metadata type")
+                    metadata = json.loads(raw)
+                    if not isinstance(metadata, dict):
+                        raise ValueError("Invalid metadata object")
+                    warnings = metadata.get("warnings", [])
+                    if not isinstance(warnings, list):
+                        raise ValueError("Invalid warnings list")
+                except (ValueError, RecursionError):
+                    result[row["id"]] = [notice]
+                    continue
+                valid = []
+                damaged = False
+                for warning in warnings:
+                    if not isinstance(warning, str) or not warning.strip():
+                        continue
+                    try:
+                        warning.encode("utf-8")
+                    except UnicodeError:
+                        damaged = True
+                    else:
+                        valid.append(warning)
+                if damaged:
+                    valid.append(notice)
+                result[row["id"]] = list(dict.fromkeys(valid))
     finally:
         connection.close()
     return result
