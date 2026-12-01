@@ -1343,6 +1343,9 @@ def export_library_backup():
     try:
         library_backup.write_backup(stream)
         return _ZipArchiveResponse(stream, "linkscr-library-backup.zip", nosniff=True)
+    except library_backup.BackupInconsistent as exc:
+        stream.close()
+        raise HTTPException(409, str(exc)) from None
     except library_backup.BackupError as exc:
         stream.close()
         raise HTTPException(413, str(exc)) from None

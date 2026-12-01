@@ -30,6 +30,10 @@ class BackupError(ValueError):
     """Validation error suitable for an HTTP 400 response."""
 
 
+class BackupInconsistent(BackupError):
+    """Stored data cannot be represented as a valid restorable browser backup."""
+
+
 class BackupTooLarge(BackupError):
     """Compressed archive exceeds the supported upload size."""
 
@@ -121,6 +125,31 @@ def _validate_summary(summary: Any) -> None:
             raise BackupError("Backup contains an invalid summary chapter.")
 
 
+def _validate_timed_enhancements(segments: Any, translations: Any, summary: Any) -> None:
+    """Enforce the timestamp contract of both legacy and current generators.
+
+    This is structural only: it cannot establish translation or summary meaning.
+    Legacy speaker labels are retained unchanged, including translated labels.
+    """
+    _validate_segments(segments)
+    if not isinstance(translations, dict):
+        raise BackupError("Backup contains invalid enhancements.")
+    for lang, items in translations.items():
+        if lang not in {"en", "el"}:
+            raise BackupError("Backup contains invalid translations.")
+        _validate_segments(items)
+        if len(items) != len(segments) or any(
+            (item["start"], item["end"]) != (source["start"], source["end"])
+            for source, item in zip(segments, items)
+        ):
+            raise BackupError("Backup translation timestamps or segment count do not match the source transcript.")
+    _validate_summary(summary)
+    if summary:
+        starts = {segment["start"] for segment in segments}
+        if any(chapter["start"] not in starts for chapter in summary["chapters"]):
+            raise BackupError("Backup summary chapter timestamp does not match a source segment start.")
+
+
 def write_backup(stream: BinaryIO) -> int:
     """Write a snapshot to an empty seekable stream owned by the caller."""
     digest = hashlib.sha256()
@@ -144,7 +173,15 @@ def write_backup(stream: BinaryIO) -> int:
                         raise BackupError("Library has too many records for a browser backup; use the local SQLite backup procedure.")
                     if count:
                         write(b",")
-                    write(_encode(library._row(row)))
+                    record = library._row(row)
+                    try:
+                        _validate_timed_enhancements(record["segments"], record["translations"], record["summary"])
+                    except BackupError as exc:
+                        raise BackupInconsistent(
+                            f"A saved transcript has inconsistent backup data: {exc} "
+                            "No records were changed. Use the local SQLite backup procedure to preserve the library."
+                        ) from exc
+                    write(_encode(record))
                     count += 1
                 write(b"]}")
             meta = {"format": FORMAT, "version": VERSION, "records": count,
@@ -179,16 +216,9 @@ def _validated_record(record: Any) -> tuple:
             not _text(language, 32) or not _text(method, 100)):
         raise BackupError("Backup record metadata is invalid.")
     segments = record.get("segments")
-    _validate_segments(segments)
     translations = record.get("translations", {})
     summary = record.get("summary")
-    if not isinstance(translations, dict):
-        raise BackupError("Backup contains invalid enhancements.")
-    for lang, items in translations.items():
-        if lang not in {"en", "el"}:
-            raise BackupError("Backup contains invalid translations.")
-        _validate_segments(items)
-    _validate_summary(summary)
+    _validate_timed_enhancements(segments, translations, summary)
     highlights = record.get("highlights")
     if highlights is not None:
         try:

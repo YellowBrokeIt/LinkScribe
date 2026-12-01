@@ -450,6 +450,10 @@ against the exact source text, indices and timestamps before any record is inser
 
 To restore, select the saved ZIP and choose **Restore backup**. LinkScribe checks its SHA-256 integrity hash and validates the records **before any insertion**, including translated segments, summaries, chapter times and finite numeric values. One invalid record rejects the whole import without partially adding transcripts. Existing IDs and edits are never overwritten; only missing transcripts are imported. ZIP entries are allowlisted and bounded to 50 MB compressed / 100 MB transcript data; generated backups obey the same limits. This protects against accidental or malformed imports, but is not a substitute for protecting your device and backups.
 
+Translation timestamps and segment counts must match the original transcript; chapter times must be actual source segment starts. Both legacy and current backups use this contract. A browser backup is refused if saved data violates it, rather than producing a misleading archive. The saved library is left untouched.
+
+If a browser backup is refused, preserve the original database before making any changes: stop LinkScribe completely (including pending jobs), then copy the entire `data/` directory to a separate private location, including any SQLite `-wal` or `-shm` sidecars. Keep the original in place. This is a raw local recovery copy, not a browser-importable ZIP; it may contain private data and unfinished job files.
+
 **Check setup** in the Library tab reports installed dependencies and optional AI readiness without showing the Hugging Face token. The API is `GET /api/diagnostics` and stays on the local-only server.
 
 ## Local storage and limits
