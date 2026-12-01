@@ -85,3 +85,42 @@ def test_detector_controls(original, translated, source, target, expected):
 def test_final_guard_also_rejects_near_copy_from_other_backend():
     with pytest.raises(ai.EnhancementError, match="substantially unchanged"):
         ai._translation_result(segments(SOURCE), segments(BROKEN), "en", "el")
+
+# The actual ad1df213 evaluation (artifact 15501020533) returned only the
+# first paragraph of BROKEN on its recovery attempt. Its letter runs are an
+# exact prefix of SOURCE, even though its first number changed from 17 to 1:17.
+TRUNCATED_COPY = BROKEN.split("\n\n", 1)[0]
+
+
+def test_actual_truncated_recovery_stops_before_translating_later_fragments(monkeypatch):
+    # The first fragment is the exact observed request. The suffix forces
+    # another request, which must not run after the unrecoverable first reply.
+    source = segments(SOURCE + "\n\n" + SOURCE)
+    before = deepcopy(source)
+    assert next(ai._translation_fragments(source[0]["text"], ai.MAX_JSON_TRANSLATION_INPUT_BYTES)).strip() == SOURCE
+    calls = install(monkeypatch, [[BROKEN], [TRUNCATED_COPY], [GREEK]])
+    with pytest.raises(ai.EnhancementError, match="substantially unchanged"):
+        ai.translate_segments(source, "el", "en")
+    assert len(calls) == 2
+    assert source == before
+
+
+@pytest.mark.parametrize("original,translated,source,target,expected", [
+    (SOURCE, TRUNCATED_COPY, "en", "el", True),
+    (SOURCE, SOURCE.split("\n\n", 1)[1], "en", "el", True),
+    (SOURCE, "The group agreed that a person's silence must never be treated as permission to publish.", "en", "el", False),
+    (SOURCE, GREEK.split("\n\n", 1)[0], "en", "el", False),
+    (SOURCE, TRUNCATED_COPY + " Η ομάδα συμφώνησε ότι η δημοσίευση εκκρεμεί.", "en", "el", False),
+    (GREEK, GREEK.split("\n\n", 1)[0], "el", "en", True),
+    (SOURCE, TRUNCATED_COPY, None, "el", False),
+    (SOURCE, TRUNCATED_COPY, "en", "en", False),
+])
+def test_truncated_copy_detector_controls(original, translated, source, target, expected):
+    assert ai._near_copied_translation(original, translated, source, target) is expected
+
+
+def test_initial_truncated_copy_can_use_existing_recovery(monkeypatch):
+    calls = install(monkeypatch, [[TRUNCATED_COPY], [GREEK]])
+    assert ai.translate_segments(segments(SOURCE), "el", "en") == segments(GREEK)
+    assert len(calls) == 2
+    assert calls[0]["messages"][1] == calls[1]["messages"][1]

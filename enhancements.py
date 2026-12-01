@@ -725,8 +725,9 @@ def _near_copied_translation(original: str, translated: str,
 
     Compare complete letter runs, not bytes, so changing punctuation or a
     number cannot conceal copied prose. This deliberately handles only
-    overwhelmingly source-script text with aligned word counts; names, short
-    phrases, and genuinely mixed-language translations are not classified.
+    overwhelmingly source-script text with aligned word counts, or an exact
+    truncated prefix/suffix of at least 20 letter runs. Names, short phrases,
+    and genuinely mixed-language translations are not classified.
     No output is rewritten or assumed semantically accurate.
     """
     if {source, target} != {"en", "el"}:
@@ -735,7 +736,7 @@ def _near_copied_translation(original: str, translated: str,
         return False  # Existing exact-copy guard handles this separately.
     before = list(_translation_letter_runs(original))
     after = list(_translation_letter_runs(translated))
-    if len(before) < 20 or len(before) != len(after):
+    if len(after) < 20 or len(after) > len(before):
         return False
     script = "LATIN " if source == "en" else "GREEK "
     for runs in (before, after):
@@ -745,6 +746,13 @@ def _near_copied_translation(original: str, translated: str,
             return False
     if sum(len(run) >= 2 and run.islower() for run in before) < 6:
         return False
+    if len(after) < len(before):
+        # A retry can return only the opening paragraph in the source language.
+        # Require exact prefix/suffix alignment for unequal lengths; avoid
+        # treating an arbitrary shorter translation as copied prose.
+        before_folded = [run.casefold() for run in before]
+        after_folded = [run.casefold() for run in after]
+        return after_folded in (before_folded[:len(after)], before_folded[-len(after):])
     return sum(a.casefold() == b.casefold() for a, b in zip(before, after)) * 100 >= len(before) * 95
 
 
