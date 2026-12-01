@@ -205,6 +205,9 @@ def expected_compact_map_choices(case, group):
         if text != case["segments"][part["source_index"]]["text"]:
             return []
         prefix = expected_source_request([{**part, "text": ""}])
+        # A quote-bearing group must use the full-input compact map.
+        if any(mark in text for mark in '«»“”„‟"‘'):
+            return []
         sentences = list(re.finditer(r"\S.*?[.!?;…](?=\s|$)", text, re.DOTALL))
         for i, sentence in enumerate(sentences):
             for n, result in ((1, single), (2, adjacent)):

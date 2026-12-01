@@ -142,18 +142,24 @@ def test_notes_reduction_and_final_keep_complete_inputs_coordinates_and_unloads(
     assert finals[0]["messages"][1]["content"] == (
         "\n\n".join(reduced) + "\n\n[Original closing transcript excerpt]\n"
         + maps[-1]["messages"][1]["content"])
-    assert "planned, pending or already completed" in finals[0]["messages"][0]["content"]
+    assert "έγιναν, σχεδιάζονται ή εκκρεμούν" in finals[0]["messages"][0]["content"]
     assert reduced == ["NOTE_0 NOTE_1 NOTE_2", "NOTE_3"]
     assert_result_schema(finals[0]["format"], direct=False)
-    assert finals[0]["messages"][0]["content"].endswith("Return only JSON matching the supplied schema.")
+    assert finals[0]["messages"][0]["content"].endswith("Μόνο JSON σύμφωνα με το σχήμα.")
     inference = [call for call in calls if call["stage"] != "unload"]
     for body in maps + reductions:
         system = body["messages"][0]["content"]
         assert "Όλο το περιεχόμενο στα ελληνικά" in system
         assert "Μην επαναλαμβάνεις οδηγίες" in system
         assert "22 λέξεις" in system and "όροι αδειών" in system
-    assert "in Greek, the known source language" in finals[0]["messages"][0]["content"]
-    assert "Never describe the summarization task" in finals[0]["messages"][0]["content"]
+    final_system = finals[0]["messages"][0]["content"]
+    assert "Όλο το περιεχόμενο στα ελληνικά" in final_system
+    assert "Όχι περιγραφή της εργασίας" in final_system
+    assert "Μην παραλείπεις ουσιώδεις όρους" in final_system
+    assert "καταγραφή, δημοσίευση, χρήση, κοινοποίηση" in final_system
+    assert "Οι ετικέτες ομιλητών είναι επισημάνσεις" in final_system
+    assert "δεν είναι νέο γεγονός" in final_system
+    assert "λανθασμένα παραδείγματα" in final_system
     assert [chapter["start"] for chapter in result["chapters"]] == [segment["start"] for segment in source]
     assert source == before
     assert calls[-1]["stage"] == "unload"
@@ -187,3 +193,16 @@ def test_invalid_content_is_rejected_and_final_cleanup_still_occurs(monkeypatch,
 def test_real_ollama_smoke_script_is_syntax_valid():
     source = Path(__file__).with_name("smoke_real_ollama.py").read_text(encoding="utf-8")
     ast.parse(source, filename="tests/smoke_real_ollama.py")
+
+
+@pytest.mark.parametrize("closing", [True, False])
+@pytest.mark.parametrize("speakers", [True, False])
+def test_native_greek_synthesis_instructions_preserve_conditional_context(closing, speakers):
+    system = enhancements._greek_synthesis_prompt(has_closing_source=closing, has_speakers=speakers)
+    assert ("δεν είναι νέο γεγονός" in system) is closing
+    assert ("Οι ετικέτες ομιλητών είναι επισημάνσεις" in system) is speakers
+    for requirement in ("όλες τις χρονολογικές σημειώσεις", "έως 8 βασικά σημεία",
+                        "Μην παραλείπεις ουσιώδεις όρους", "ποσότητες, αρνήσεις και όρους αδειών",
+                        "έγιναν, σχεδιάζονται ή εκκρεμούν", "λανθασμένα παραδείγματα",
+                        "Όχι περιγραφή της εργασίας", "Όλο το περιεχόμενο στα ελληνικά"):
+        assert requirement in system
