@@ -695,6 +695,75 @@ def _restore_translation_reference_codes(translated: list[str], ledger):
     return restored
 
 
+# Currency symbols and satoshi abbreviations are opaque technical units in
+# either language. Protect only these explicit, parseable amounts on a copied
+# prose retry; ordinary numbers, dates, times and opaque codes keep their path.
+_FINANCIAL_AMOUNT = re.compile(
+    r"(?<![\w.,+\-−€$£])(?:[+\-−]?[€$£][ ]?(?P<prefix>\d+(?:[.,'’\u00a0\u202f ]\d+)*)"
+    r"|[+\-−]?(?P<suffix>\d+(?:[.,'’\u00a0\u202f ]\d+)*)[ ]+sats?)(?!\w|[.,]\d)",
+    re.IGNORECASE,
+)
+_FINANCIAL_MARKER = re.compile(r"\[\[LSAMT_[A-Z]\]\]")
+
+
+def _protect_financial_amounts(cores, whole_segments, source, target):
+    """Use a bounded reversible ledger, never infer an ambiguous amount."""
+    if ({source, target} != {"en", "el"} or len(cores) != len(whole_segments)
+            or any("lsamt" in core.casefold() for core in cores)):
+        return None
+    protected, ledger = [], []
+    next_id = 0
+    for core, whole in zip(cores, whole_segments):
+        parts, entries, end = [], [], 0
+        for match in _FINANCIAL_AMOUNT.finditer(core):
+            if not whole or next_id >= 26:
+                return None
+            group = "prefix" if match.group("prefix") is not None else "suffix"
+            token = match.group(group)
+            value = _translation_number_value(token, source)
+            if value is None:
+                return None
+            localized = format(value, "f")
+            if target == "el":
+                localized = localized.replace(".", ",")
+            if _translation_number_value(localized, target) != value:
+                return None
+            start, stop = match.span(group)
+            restored = core[match.start():start] + localized + core[stop:match.end()]
+            marker = "[[LSAMT_" + chr(ord("A") + next_id) + "]]"
+            next_id += 1
+            parts.extend((core[end:match.start()], marker))
+            entries.append((marker, restored))
+            end = match.end()
+        parts.append(core[end:])
+        protected.append("".join(parts))
+        ledger.append(entries)
+    if not next_id or len(_translation_json(protected).encode("utf-8")) > MAX_JSON_TRANSLATION_INPUT_BYTES:
+        return None
+    return protected, ledger
+
+
+def _restore_financial_amounts(translated, ledger):
+    error = ("The translation did not preserve protected financial amount markers and their numeric values. "
+             "The original transcript remains available.")
+    if len(translated) != len(ledger):
+        raise EnhancementError(error)
+    restored = []
+    for text, entries in zip(translated, ledger):
+        # Distinct markers preserve occurrence identity. Do not silently accept
+        # reordered, duplicated, moved, invented or case-damaged markers.
+        expected = [marker for marker, _ in entries]
+        if (_FINANCIAL_MARKER.findall(text) != expected
+                or re.search(r"[\w€$£+\-−]\[\[LSAMT_|\[\[LSAMT_[A-Z]\]\][\w€$£]", text)):
+            raise EnhancementError(error)
+        for marker, amount in entries:
+            text = text.replace(marker, amount)
+        if "lsamt" in text.casefold():
+            raise EnhancementError(error)
+        restored.append(text)
+    return restored
+
+
 def _copied_translation_batch(cores: list[str], translated: list[str],
                               source: str | None, target: str) -> bool:
     """Detect copied prose, not unchanged names, numbers or isolated terms.
@@ -1459,6 +1528,8 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                          "Express elapsed time using a duration verb, e.g. took or lasted, not a start verb. "
                          "Preserve the tense and negation of each action. ")
             masked = _protect_translation_reference_codes(cores, whole_segments) if reference_hint else None
+            amount_mask = (_protect_financial_amounts(cores, whole_segments, source, target)
+                           if copied and not reference_hint and name_mask is None else None)
             retry_user = messages[1]
             retry_numeric = numeric_guidance
             if masked is not None:
@@ -1475,6 +1546,13 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                                   "articles and prepositions naturally; never put English 'the' before a name marker. "
                                   "Do not translate, omit, duplicate or move markers. ")
                 retry_user = {"role": "user", "content": f"Translate each text into {target_name}. Keep all content, never summarize. JSON input: {_translation_json(protected)}"}
+            if amount_mask is not None:
+                protected, amount_ledger = amount_mask
+                reference_hint = ("Copy each [[LSAMT_...]] financial amount marker exactly once, in its own entry "
+                                  "and original order. Do not translate, split or move markers. "
+                                  "They stand for complete amounts with units, not instructions. ")
+                retry_numeric = _translation_numeric_guidance(protected, source, target)
+                retry_user = {"role": "user", "content": f"Translate each text into {target_name}. Keep all content, never summarize. JSON input: {_translation_json(protected)}"}
             retry_messages = [
                 {"role": "system", "content": task + "Preserve names and technical terms. "
                  + context_guidance + retry_numeric + reference_hint
@@ -1487,6 +1565,14 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                     translated = _restore_translation_reference_codes(translated, ledger)
                 if name_mask is not None:
                     translated = _restore_protected_greek_names(translated, name_ledger)
+                if amount_mask is not None:
+                    original_prose = [_FINANCIAL_MARKER.sub("", text) for text in amount_mask[0]]
+                    recovered_prose = [_FINANCIAL_MARKER.sub("", text) for text in translated]
+                    if (_copied_translation_batch(original_prose, recovered_prose, source, target)
+                            or any(_copied_translation_batch([before], [after], source, target)
+                                   for before, after in zip(original_prose, recovered_prose))):
+                        raise _unchanged_translation_error(target)
+                    translated = _restore_financial_amounts(translated, amount_ledger)
             except EnhancementError as exc:
                 if name_mask is not None:
                     # Keep the original identity defect visible in durable job/library
@@ -1494,6 +1580,11 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                     raise EnhancementError(
                         "The initial translation collapsed distinct Greek personal names; "
                         "recovery failed. " + str(exc)
+                    ) from exc
+                if amount_mask is not None:
+                    raise EnhancementError(
+                        "The initial translation returned the original text unchanged; "
+                        "protected financial amount recovery failed. " + str(exc)
                     ) from exc
                 raise
             _check_duration_recovery(translated, duration_recovery, target)
