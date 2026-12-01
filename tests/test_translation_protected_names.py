@@ -50,7 +50,7 @@ def test_actual_collapse_recovers_with_exact_source_names(monkeypatch):
     masked = json.loads(calls[1]["messages"][1]["content"].split("JSON input: ", 1)[1])
     assert [entry["text"] for entry in masked] == [
         "Ο Νίκος έστειλε το κείμενο στην [[LSNAME_A]], όχι στην [[LSNAME_B]].",
-        "Η [[LSNAME_C]] είναι η μεταφράστρια. Ο Νίκος κάνει την ηχογράφηση και η [[LSNAME_D]] ελέγχει τους υπότιτλους."]
+        "[[LSNAME_C]] είναι η μεταφράστρια. Ο Νίκος κάνει την ηχογράφηση και η [[LSNAME_D]] ελέγχει τους υπότιτλους."]
     assert "never put English 'the' before a name marker" in calls[1]["messages"][0]["content"]
 
 
@@ -114,3 +114,19 @@ def test_single_shared_retry_is_not_available_after_copy_recovery(monkeypatch):
     with pytest.raises(ai.EnhancementError, match="collapsed distinct Greek personal names"):
         ai.translate_segments(segments([copied, SOURCE[0]]), "en", "el")
     assert len(calls) == 3
+
+
+@pytest.mark.parametrize("subject,expected", [
+    ("Η Ελένη είναι η μεταφράστρια.", "[[LSNAME_C]] είναι η μεταφράστρια."),
+    ("Η Ελένη ήταν η μεταφράστρια.", "[[LSNAME_C]] ήταν η μεταφράστρια."),
+    ("Η Ελένη μίλησε.", "Η [[LSNAME_C]] μίλησε."),
+    ("Στην Ελένη είναι το γράμμα.", "Στην [[LSNAME_C]] είναι το γράμμα."),
+    ("Σήμερα η Ελένη είναι εδώ.", "Σήμερα η [[LSNAME_C]] είναι εδώ."),
+    ("Η Ελένη είναιπαράδειγμα.", "Η [[LSNAME_C]] είναιπαράδειγμα."),
+])
+def test_protected_subject_preserves_case_and_prepositions(subject, expected):
+    masked, ledger = ai._protect_collapsed_greek_names(
+        [SOURCE[0], subject], [BROKEN[0], "Elena is here."], [True, True], "el", "en")
+    assert masked[0] == "Ο Νίκος έστειλε το κείμενο στην [[LSNAME_A]], όχι στην [[LSNAME_B]]."
+    assert masked[1] == expected
+    assert ledger[1] == [("[[LSNAME_C]]", "Eleni")]

@@ -1084,8 +1084,10 @@ def _protect_collapsed_greek_names(cores: list[str], translated: list[str],
     """Protect a narrow, observed same-entry distinct-name collapse on retry.
 
     Use only whole source segments and two article-marked, same-length Latin
-    forms differing in their final character. Retain the Greek articles and
-    prepositions for translation; never infer names from the model's output.
+    forms differing in their final character. Preserve prepositions and case
+    cues except a sentence-initial singular nominative article immediately
+    before a protected name and an explicit copula: the marker represents
+    that complete grammatical subject. Never infer names from model output.
     This is not a general Greek name or inflection resolver.
     """
     if (source != "el" or target != "en" or not all(whole_segments)
@@ -1109,7 +1111,16 @@ def _protect_collapsed_greek_names(cores: list[str], translated: list[str],
         for match in _GREEK_ARTICLE_NAME_PATTERN.finditer(core):
             forms = _greek_article_name_forms(match.group())
             if len(forms) == 1:
-                matches.append((match.start(1), match.end(1), forms[0]))
+                start = match.start(1)
+                # A Greek singular nominative article is not an English
+                # article. Keep it inside the protected subject only in an
+                # unambiguous entry-initial copular construction. In every
+                # other position retain the original case/preposition cues.
+                article = core[match.start():start].strip().casefold()
+                if (match.start() == 0 and article in {"ο", "η"}
+                        and re.match(r"\s+(?:είναι|ήταν)(?!\w)", core[match.end(1):], re.IGNORECASE)):
+                    start = match.start()
+                matches.append((start, match.end(1), forms[0]))
         matches_by_entry.append(matches)
         forms = set(form for _, _, form in matches)
         words = set(re.findall(r"[a-z]+", _normalized_duration_text(result)))
