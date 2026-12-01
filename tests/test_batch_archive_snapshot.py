@@ -91,3 +91,36 @@ def test_snapshot_releases_connection_on_export_failure(completed, monkeypatch):
         with pytest.raises(sqlite3.ProgrammingError) as exc:
             conn.execute('SELECT 1')
         assert 'closed' in str(exc.value).lower()
+
+
+@pytest.mark.parametrize('column', ['segments', 'translations', 'summary', 'processing_metadata'])
+@pytest.mark.parametrize('identifier', [FIRST, SECOND])
+def test_corrupt_json_in_one_saved_item_does_not_hide_other_batch_exports(completed, column, identifier):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    # Simulate damaged mandatory JSON on disk, not a provider/model failure.
+    with library._transaction() as conn:
+        conn.execute(f'UPDATE transcripts SET {column}=? WHERE id=?', ('{', identifier))
+        before = [tuple(row) for row in conn.execute('SELECT * FROM transcripts ORDER BY id')]
+    journal_before = batch_store.get(BATCH)
+    site = FastAPI()
+    site.get('/api/batches/{batch_id}/download')(app.batch_download)
+    with TestClient(site, raise_server_exceptions=False) as client:
+        response = client.get(f'/api/batches/{BATCH}/download')
+    assert response.status_code == 200, response.text
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        assert archive.testzip() is None
+        report = json.loads(archive.read('batch-report.json'))
+        assert report['completed'] == 2 and report['failed'] == 1
+        failed = report['items'][0 if identifier == FIRST else 1]
+        kept = report['items'][1 if identifier == FIRST else 0]
+        assert failed['status'] == 'error' and failed['library_id'] == identifier
+        assert 'could not be read' in failed['error'] and 'not changed' in failed['error']
+        assert kept['status'] == 'done' and kept['warnings'] == ['Αρχική προειδοποίηση']
+        prefix = '02_22222222' if identifier == FIRST else '01_11111111'
+        assert 'Αρχικό κείμενο' in archive.read(f'{prefix}/transcript.txt').decode('utf-8')
+        assert len([name for name in archive.namelist() if name.endswith('/transcript.txt')]) == 1
+    assert batch_store.get(BATCH) == journal_before
+    with library._transaction() as conn:
+        assert [tuple(row) for row in conn.execute('SELECT * FROM transcripts ORDER BY id')] == before
