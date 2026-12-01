@@ -815,6 +815,17 @@ def run(args) -> int:
                 row = page.locator("#library-items .library-item").filter(has_text="Legacy restored QA")
                 expect(row).to_have_count(1)
                 row.get_by_role("button", name="Open / edit", exact=True).click()
+                # Newly blank fields are still rejected, without blocking untouched legacy blanks.
+                page.locator("#edit-title").fill("")
+                page.locator("#editor-save").click()
+                expect(page.locator("#editor-message")).to_have_text("A title is required.")
+                assert context.request.get(endpoint).json() == before
+                page.locator("#editor-close").click()
+                row.get_by_role("button", name="Open / edit", exact=True).click()
+                page.get_by_label("Text of segment 3", exact=True).fill("")
+                page.locator("#editor-save").click()
+                expect(page.locator("#editor-message")).to_have_text("Every segment needs text.")
+                assert context.request.get(endpoint).json() == before
                 page.get_by_label("Text of segment 3", exact=True).fill("Corrected text.")
                 page.locator("#editor-save").click()
                 expect(page.locator("#editor-message")).to_contain_text("Saved.")

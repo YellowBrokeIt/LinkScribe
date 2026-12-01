@@ -251,7 +251,7 @@
       <div class="preview-title"><h2 class="result-title">Edit saved transcript</h2><button type="button" id="editor-close" class="copy">Close</button></div>
       <label class="input-title" for="edit-title">Title</label><input id="edit-title" class="edit-title" maxlength="180">
       <p class="input-note">AI transcripts are drafts. Check names, numbers, and unclear speech against the recording.</p>
-      <p class="input-note">Edit each timestamped segment and optional speaker label. The times remain fixed. Saving clears older translations, summaries and source highlights.</p>
+      <p class="input-note">Edit each timestamped segment and optional speaker label. The times remain fixed. Changing spoken text or speaker labels clears older translations, summaries and source highlights. Renaming alone preserves them.</p>
       <div class="downloads" id="editor-downloads"></div>
       <div class="warnings" id="editor-warnings" hidden></div>
       <button class="copy" id="editor-highlights" type="button">Create source highlights</button>
@@ -278,7 +278,7 @@
  const views = {link:$("view-link"),upload:$("view-upload"),batch:$("view-batch"),library:$("view-library")};
  const form=$("job-form");
  let tab="link", currentJob=null, currentBatch=null, resultJob=null, editing=null, editorPage=0, editorDirty=false;
- let editorSession=0, editorRevision=0, editorSaving=false;
+ let editorSession=0, editorRevision=0, editorSaving=false, editorSavedSource=null;
  const perPage=30;
  function chooseTab(name) {
    tab=name;
@@ -353,6 +353,14 @@
      const text=document.createElement("pre");text.textContent=excerpt.text;block.appendChild(text);target.appendChild(block);
    }
    if(highlights.warnings?.length){const warnings=document.createElement("p");warnings.className="input-note";warnings.textContent=highlights.warnings.join(" ");target.appendChild(warnings);}
+ }
+ function rememberEditorSource(saved){
+   editorSavedSource={title:saved.title,texts:saved.segments.map(s=>s.text)};
+ }
+ function editorValidationMessage(){
+   if(editing.title!==editorSavedSource.title&&!editing.title.trim())return "A title is required.";
+   if(editing.segments.some((s,i)=>s.text!==editorSavedSource.texts[i]&&!s.text.trim()))return "Every segment needs text.";
+   return "";
  }
  function markEditorDirty(){editorDirty=true;editorRevision++;$("editor-highlights").disabled=true;}
  $("edit-title").addEventListener("input",()=>{if(editing){editing.title=$("edit-title").value;markEditorDirty();}});
@@ -563,7 +571,7 @@
        $("editor-message").textContent="Newer edits were kept. Save or discard them before opening another transcript.";
        return;
      }
-     editing=saved;editorRevision=0;
+     editing=saved;rememberEditorSource(saved);editorRevision=0;
      editorPage=Math.floor(Math.max(0,Math.min(sourceIndex,editing.segments.length-1))/perPage);editorDirty=false;
      $("editor-highlights").disabled=editorSaving;$("editor-save").disabled=editorSaving;
      $("edit-title").value=editing.title;
@@ -585,7 +593,7 @@
      const saved=await api(`/api/library/${encodeURIComponent(id)}/highlights`,{method:"POST"});
      if(!editing||editing.id!==id||session!==editorSession)return;
      if(editorDirty||revision!==editorRevision){$("editor-message").textContent="Highlights created for the saved transcript. Your unsaved edits are still here.";return;}
-     editing=saved;$("edit-title").value=editing.title;
+     editing=saved;rememberEditorSource(saved);$("edit-title").value=editing.title;
      showEditorPage();
      renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{summary:!!saved.summary,translation:Object.keys(saved.translations||{}).length>0,highlights:!!saved.highlights});
      renderWarnings($("editor-warnings"),saved.processing_metadata?.warnings);
@@ -600,6 +608,8 @@
    // Preserve untouched imported fields, even if they exceed new-input limits.
    // The server validates changed fields against the original stored source.
    const title=editing.title;
+   const validation=editorValidationMessage();
+   if(validation){$("editor-message").textContent=validation;return;}
    const id=editing.id,session=editorSession,revision=editorRevision;
    const body=JSON.stringify({title,expected_updated_at:editing.updated_at,segments:editing.segments.map(s=>({text:s.text,speaker:s.speaker||""}))});
    editorSaving=true;$("editor-save").disabled=true;$("editor-highlights").disabled=true;
@@ -627,6 +637,7 @@
      renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{summary:!!saved.summary,translation:Object.keys(saved.translations||{}).length>0,highlights:!!saved.highlights});
      renderWarnings($("editor-warnings"),saved.processing_metadata?.warnings);
      renderHighlights($("editor-highlights-result"),saved.highlights,index=>{editorPage=Math.floor(index/perPage);showEditorPage();$("editor-rows").scrollIntoView({behavior:"smooth",block:"start"});});
+     rememberEditorSource(saved);
      if(revision!==editorRevision){
        editing.updated_at=saved.updated_at;editing.summary=saved.summary;editing.translations=saved.translations;editing.highlights=saved.highlights;editing.processing_metadata=saved.processing_metadata;
        $("editor-message").textContent="Saved the earlier version. Your newer edits are still here; save again to store them.";
