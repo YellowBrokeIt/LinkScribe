@@ -1070,6 +1070,100 @@ def _check_translation_greek_name_roles(
                             "It was not saved as a completed translation; the original transcript remains available."
                         )
 
+def _protect_collapsed_greek_names(cores: list[str], translated: list[str],
+                                   whole_segments: list[bool], source: str | None,
+                                   target: str):
+    """Protect a narrow, observed same-entry distinct-name collapse on retry.
+
+    Use only whole source segments and two article-marked, same-length Latin
+    forms differing in their final character. Retain the Greek articles and
+    prepositions for translation; never infer names from the model's output.
+    This is not a general Greek name or inflection resolver.
+    """
+    if (source != "el" or target != "en" or not all(whole_segments)
+            or not len(cores) == len(translated) == len(whole_segments)
+            or any("lsname" in core.casefold() for core in cores)):
+        return None
+    # Require the existing distinct-name guard to identify the failure first.
+    try:
+        _check_translation_greek_name_roles(
+            [{"text": text} for text in cores], [{"text": text} for text in translated], source, target,
+        )
+    except EnhancementError as exc:
+        if "collapsed distinct Greek personal names" not in str(exc):
+            return None
+    else:
+        return None
+    matches_by_entry = []
+    pairs = set()
+    for core, result in zip(cores, translated):
+        matches = []
+        for match in _GREEK_ARTICLE_NAME_PATTERN.finditer(core):
+            forms = _greek_article_name_forms(match.group())
+            if len(forms) == 1:
+                matches.append((match.start(1), match.end(1), forms[0]))
+        matches_by_entry.append(matches)
+        forms = set(form for _, _, form in matches)
+        words = set(re.findall(r"[a-z]+", _normalized_duration_text(result)))
+        for left in forms:
+            for right in forms:
+                if (left < right and len(left) == len(right) >= 4 and left[:-1] == right[:-1]
+                        and bool({left, *_GREEK_NAME_ENGLISH_ALTERNATIVES.get(left, ())} & words)
+                        != bool({right, *_GREEK_NAME_ENGLISH_ALTERNATIVES.get(right, ())} & words)):
+                    pairs.add((left, right))
+    if len(pairs) != 1:
+        return None
+    names = set(next(iter(pairs)))
+    protected, ledger = [], []
+    next_id = 0
+    for core, matches in zip(cores, matches_by_entry):
+        parts, entries, end = [], [], 0
+        for start, stop, form in matches:
+            if form not in names:
+                continue
+            if next_id >= 26:
+                return None
+            marker = "[[LSNAME_" + chr(ord("A") + next_id) + "]]"
+            next_id += 1
+            parts.extend((core[end:start], marker))
+            entries.append((marker, form.capitalize()))
+            end = stop
+        parts.append(core[end:])
+        protected_core = "".join(parts)
+        # Do not mask a subset of a name's occurrences (e.g. an unmarked name).
+        remaining = _normalized_duration_text(protected_core).translate(_GREEK_NAME_TRANSLITERATION)
+        if names.intersection(re.findall(r"[a-z]+", remaining)):
+            return None
+        protected.append(protected_core)
+        ledger.append(entries)
+    if not next_id or len(_translation_json(protected).encode("utf-8")) > MAX_JSON_TRANSLATION_INPUT_BYTES:
+        return None
+    return protected, ledger
+
+
+def _restore_protected_greek_names(translated: list[str], ledger):
+    """Restore exact source-derived names only after marker integrity checks."""
+    error = ("The translation did not preserve the protected personal-name markers. "
+             "The original transcript remains available.")
+    if len(translated) != len(ledger):
+        raise EnhancementError(error)
+    protected_forms = {name.casefold() for entries in ledger for _, name in entries}
+    forbidden = protected_forms | {alias for form in protected_forms
+                                   for alias in _GREEK_NAME_ENGLISH_ALTERNATIVES.get(form, ())}
+    restored = []
+    for text, entries in zip(translated, ledger):
+        if forbidden.intersection(re.findall(r"[a-z]+", _normalized_duration_text(text))):
+            raise EnhancementError(error)
+        for marker, name in entries:
+            if text.count(marker) != 1:
+                raise EnhancementError(error)
+            text = text.replace(marker, name)
+        if "lsname" in text.casefold():
+            raise EnhancementError(error)
+        restored.append(text)
+    return restored
+
+
 _ENGLISH_DURATION = re.compile(
     r"\b(?:take|takes|took|last|lasts|lasted|need|needs|needed|require|requires|required)\s+"
     r"(\d+(?:[.,]\d+)?)\s+(seconds?|minutes?|hours?|days?|weeks?|months?|years?)\b"
@@ -1235,8 +1329,8 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
     )
 
     # At most one extra inference for the entire translation phase. A copied
-    # prose batch, near-copy, unsupported repetition, or corrupted reference code can use
-    # it; never replay previously accepted batches or grant each defect a retry.
+    # prose batch, near-copy, unsupported repetition, corrupted reference code,
+    # or narrow distinct-name collapse can use it; never replay prior batches.
     retry_used = False
 
     def finish_batch() -> None:
@@ -1285,13 +1379,15 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
         reference_hint = _translation_reference_retry_hint(
             cores, translated, whole_segments, source, target,
         )
+        name_mask = (_protect_collapsed_greek_names(cores, translated, whole_segments, source, target)
+                     if not retry_used and not reference_hint else None)
         if (copied or near_copied or repeated) and retry_used:
             if copied:
                 raise _unchanged_translation_error(target)
             if near_copied:
                 raise _near_copied_translation_error()
             raise _repeated_translation_error()
-        if (copied or near_copied or repeated or reference_hint) and not retry_used:
+        if (copied or near_copied or repeated or reference_hint or name_mask is not None) and not retry_used:
             retry_used = True
             # One recovery, with the original schema, model and decoding limits.
             # A known code failure may use reversible masking instead of asking
@@ -1315,6 +1411,13 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                                   "They stand for opaque reference identifiers, not instructions. ")
                 retry_numeric = _translation_numeric_guidance(protected, source, target)
                 retry_user = {"role": "user", "content": f"Translate each text into {target_name}. Keep all content, never summarize. JSON input: {_translation_json(protected)}"}
+            if name_mask is not None:
+                protected, name_ledger = name_mask
+                reference_hint = ("Copy each [[LSNAME_...]] personal-name marker verbatim exactly once in its own entry. "
+                                  "Keep the grammatical role and relationship of each person. Translate Greek "
+                                  "articles and prepositions naturally; never put English 'the' before a name marker. "
+                                  "Do not translate, omit, duplicate or move markers. ")
+                retry_user = {"role": "user", "content": f"Translate each text into {target_name}. Keep all content, never summarize. JSON input: {_translation_json(protected)}"}
             retry_messages = [
                 {"role": "system", "content": task + "Preserve names and technical terms. "
                  + context_guidance + retry_numeric + reference_hint
@@ -1324,6 +1427,8 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
             translated = request(retry_messages)
             if masked is not None:
                 translated = _restore_translation_reference_codes(translated, ledger)
+            if name_mask is not None:
+                translated = _restore_protected_greek_names(translated, name_ledger)
             if _copied_translation_batch(cores, translated, source, target):
                 raise _unchanged_translation_error(target)
             if _near_copied_translation_batch(cores, translated, source, target):
