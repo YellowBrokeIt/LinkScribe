@@ -1066,12 +1066,23 @@ def _restore_pending_batches() -> None:
             cfg = stored["options"]
             if cfg is None:
                 raise ValueError(batch_store.UNREADABLE_OPTIONS)
+            if not JOB_ID_RE.fullmatch(batch_id):
+                raise ValueError("Invalid stored batch ID")
+            if not 1 <= len(stored["jobs"]) <= MAX_BATCH_SIZE:
+                raise ValueError("Unsupported stored batch size")
+            identifiers = [item["id"] for item in stored["jobs"]]
+            if any(not JOB_ID_RE.fullmatch(identifier) for identifier in identifiers):
+                raise ValueError("Invalid stored job ID")
             links = [parse_source(item["source"]) for item in stored["jobs"]]
             if any(item["source"] != source.url for item, source in zip(stored["jobs"], links)):
                 raise ValueError("Non-canonical stored batch URL")
+            if len({(source.provider, source.video_id) for source in links}) != len(links):
+                raise ValueError("Duplicate stored batch video")
             mode, language, model = cfg["mode"], cfg["language"], cfg["model"]
             speakers, target, summary = cfg["speakers"], cfg["target"], cfg["summary"]
             highlights = cfg.get("highlights", False)
+            if type(speakers) is not bool or type(summary) is not bool:
+                raise ValueError("Unsupported stored speaker or summary option")
             if type(highlights) is not bool:
                 raise ValueError("Unsupported stored source-highlights option")
             _validate_common(language, model, True)
@@ -1083,7 +1094,6 @@ def _restore_pending_batches() -> None:
             with lock:
                 if batch_id in batches:
                     continue
-                identifiers = [item["id"] for item in stored["jobs"]]
                 if any(identifier in jobs for identifier in identifiers):
                     raise ValueError("Recovered batch overlaps an existing job")
                 directory.mkdir(parents=True, exist_ok=True)
