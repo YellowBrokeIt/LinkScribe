@@ -253,10 +253,15 @@ def cluster_windows(embeddings, config):
 
 def make_turns(regions, windows, decisions):
     """Window-center boundaries are acoustic estimates, never word timestamps."""
+    if len(windows) != len(decisions):
+        raise DiarizationError("Speaker decisions do not cover the acoustic windows.")
     turns = []
     by_region = {}
     for window, decision in zip(windows, decisions):
-        by_region.setdefault(window["region"], []).append((window, decision))
+        region_index = window["region"]
+        if type(region_index) is not int or not 0 <= region_index < len(regions):
+            raise DiarizationError("Speaker window refers to an invalid speech region.")
+        by_region.setdefault(region_index, []).append((window, decision))
     for index, region in enumerate(regions):
         members = by_region.get(index, [])
         if not members:
@@ -278,6 +283,23 @@ def make_turns(regions, windows, decisions):
             else:
                 turns.append(turn)
     return turns
+
+
+def _model_fingerprints(cache_dir: Path) -> dict[str, str]:
+    """Hash the actual cached files without allocating a model-sized buffer."""
+    fingerprints = {}
+    try:
+        for path in cache_dir.glob("*"):
+            if not path.is_file() or path.suffix not in {".ckpt", ".yaml"}:
+                continue
+            digest = hashlib.sha256()
+            with path.open("rb") as source:
+                for block in iter(lambda: source.read(1024 * 1024), b""):
+                    digest.update(block)
+            fingerprints[path.name] = digest.hexdigest()
+    except OSError as exc:
+        raise DiarizationError("Cannot read cached speaker model files for verification.") from exc
+    return fingerprints
 
 
 def diarize_audio(audio_path: str | Path, *, config: DiarizationConfig | None = None,
@@ -321,8 +343,7 @@ def diarize_audio(audio_path: str | Path, *, config: DiarizationConfig | None = 
             versions[name] = importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError:
             versions[name] = None
-    fingerprints = {path.name: hashlib.sha256(path.read_bytes()).hexdigest()
-                    for path in cache_dir.glob("*") if path.is_file() and path.suffix in {".ckpt", ".yaml"}}
+    fingerprints = _model_fingerprints(cache_dir)
     return {"schema_version": 1, "backend": "speechbrain-ecapa-silero-cpu", "speaker_count": count,
             "turns": turns, "warnings": warnings, "overlapping_speech_supported": False,
             "score_interpretation": "Cosine similarity and margin are heuristics, not calibrated probabilities.",
