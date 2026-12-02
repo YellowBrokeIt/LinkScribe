@@ -196,11 +196,24 @@ jobs:
             *) echo "Unknown language QA suite" >&2; exit 2 ;;
           esac
           exit "$qa_status"
+      - name: Capture bounded local Ollama diagnostics
+        if: always()
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/linkscr-ollama.log"
+          if [[ -f "$log" ]]; then
+            mkdir -p "$RUNNER_TEMP/linkscr-language-qa"
+            # This runner uses only owned test fixtures and a loopback daemon.
+            # Keep the final 1 MiB even when the client received only HTTP 500.
+            tail -c 1048576 -- "$log" > "$RUNNER_TEMP/linkscr-language-qa/ollama-server.log"
+          fi
       - name: Preserve exact language-evaluation evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: linkscribe-language-qa-${{ github.sha }}-${{ matrix.suite }}
-          path: ${{ runner.temp }}/linkscr-language-qa/*.json
+          path: |
+            ${{ runner.temp }}/linkscr-language-qa/*.json
+            ${{ runner.temp }}/linkscr-language-qa/ollama-server.log
           if-no-files-found: warn
           retention-days: 30

@@ -1970,15 +1970,28 @@ def summarize_segments(segments: list[dict[str, Any]],
             raise EnhancementError("Ollama could not fit all transcript notes into a bounded summary request.")
         previous_size = len("\n\n".join(notes).encode("utf-8"))
         compressed = []
+        current_size = previous_size
         for group, preserve in _summary_reduction_groups(notes, retained_contexts):
-            if preserve:
+            if preserve or (retained_contexts and current_size <= MAX_SUMMARY_INPUT_BYTES):
                 compressed.extend(group)
                 continue
+            untouched = []
+            if retained_contexts:
+                # Once a whole original quotation group has been retained, the
+                # compact Greek reducer needs only enough ordinary notes to fit
+                # the synthesis budget. Keep later decisions verbatim when
+                # possible instead of asking the model to compress them again.
+                count = _compact_reduction_prefix(group, current_size - MAX_SUMMARY_INPUT_BYTES)
+                group, untouched = group[:count], group[count:]
+            reduction_input = "\n\n".join(group)
             response, _ = intermediate(
                 reduce_task + note_grounding + compact_notes + json_rule,
-                "\n\n".join(group),
+                reduction_input,
             )
-            compressed.append(_summary_note(response, MAX_SUMMARY_REDUCED_NOTE_BYTES))
+            note = _summary_note(response, MAX_SUMMARY_REDUCED_NOTE_BYTES)
+            compressed.append(note)
+            compressed.extend(untouched)
+            current_size += len(note.encode("utf-8")) - len(reduction_input.encode("utf-8"))
         reduction_rounds += 1
         if len("\n\n".join(compressed).encode("utf-8")) >= previous_size:
             raise EnhancementError("Ollama could not fit all transcript notes into a bounded summary request.")
@@ -2414,6 +2427,22 @@ def _summary_reduction_groups(notes: list[str], retained_contexts: set[str]):
         yield [note], True
     for group in _summary_note_groups(pending):
         yield group, False
+
+
+def _compact_reduction_prefix(group: list[str], excess: int) -> int:
+    """Choose a whole-note prefix using a Greek UTF-8 planning estimate.
+
+    Most Greek letters use two bytes. This is a soft sizing heuristic, not
+    an output bound: actual encoded lengths and the existing round/progress
+    checks still govern admission. Never split or discard an original note.
+    """
+    target = excess + 2 * MAX_COMPACT_SUMMARY_NOTE_CHARS
+    size = 0
+    for index, note in enumerate(group, 1):
+        size += (2 if index > 1 else 0) + len(note.encode("utf-8"))
+        if size >= target:
+            return index
+    return len(group)
 
 
 def _summary_title(response: Any, source: str | None) -> str:

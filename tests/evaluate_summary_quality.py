@@ -433,14 +433,25 @@ def synthesis_inputs_preserved(chunks, effective):
             if group:
                 groups.append(group)
             reduced = []
-            for group in groups:
-                if len(group) == 1 and group[0] in retained:
+            for index, group in enumerate(groups):
+                remaining = [note for later in groups[index:] for note in later]
+                projected_size = len("\n\n".join(reduced + remaining).encode("utf-8"))
+                if (len(group) == 1 and group[0] in retained) or (retained and projected_size <= budget):
                     reduced.extend(group)
                     continue
+                untouched = []
+                if retained:
+                    # Derive the permitted shortest whole-note prefix directly
+                    # from the observed notes, including UTF-8 separators.
+                    needed = projected_size - budget + 440
+                    count = next((i for i in range(1, len(group) + 1)
+                                  if len("\n\n".join(group[:i]).encode("utf-8")) >= needed), len(group))
+                    group, untouched = group[:count], group[count:]
                 event = effective[cursor]
                 if event.get("phase") != "reduce" or user(event) != "\n\n".join(group):
                     return False
                 reduced.append(observed_note(event))
+                reduced.extend(untouched)
                 cursor += 1
             if len("\n\n".join(reduced).encode("utf-8")) >= len(joined.encode("utf-8")):
                 return False
