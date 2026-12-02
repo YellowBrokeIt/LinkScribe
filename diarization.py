@@ -219,11 +219,17 @@ def cluster_windows(embeddings, config):
 
     embeddings = np.asarray(embeddings)
     if (embeddings.ndim != 2 or embeddings.shape[1] < 1 or
-            not np.isfinite(embeddings).all() or
-            (np.linalg.norm(embeddings, axis=1) <= 1e-12).any()):
+            embeddings.dtype.kind not in "fiu"):
         raise DiarizationError("The speaker model returned invalid embeddings.")
-    embeddings = embeddings / np.linalg.norm(embeddings, axis=1, keepdims=True)
     count = len(embeddings)
+    if count > config.max_windows:
+        raise DiarizationError("Too many speaker windows; try a shorter recording.")
+    with np.errstate(over="ignore", invalid="ignore"):
+        norms = np.linalg.norm(embeddings, axis=1, keepdims=True)
+    if (not np.isfinite(embeddings).all() or not np.isfinite(norms).all() or
+            (norms <= 1e-12).any()):
+        raise DiarizationError("The speaker model returned invalid embeddings.")
+    embeddings = embeddings / norms
     selected = np.unique(np.linspace(0, count - 1, min(count, config.max_cluster_windows), dtype=int))
     if len(selected) < config.minimum_cluster_windows:
         return [{"speaker": None, "similarity": None, "margin": None,
