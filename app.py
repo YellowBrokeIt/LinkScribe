@@ -430,7 +430,10 @@ def _bounded_asr_interval(start: Any, end: Any, duration: float) -> tuple[float,
     if (not isinstance(start, Real) or isinstance(start, bool) or
             not isinstance(end, Real) or isinstance(end, bool)):
         raise ReadableError("The speech model returned invalid timestamps for this recording.")
-    start, end = float(start), float(end)
+    try:
+        start, end = float(start), float(end)
+    except (ValueError, OverflowError) as exc:
+        raise ReadableError("The speech model returned invalid timestamps for this recording.") from exc
     if (not math.isfinite(start) or not math.isfinite(end) or
             start < 0 or start >= duration or end <= start):
         raise ReadableError("The speech model returned timestamps outside this recording or an invalid interval.")
@@ -469,8 +472,19 @@ def _recognize(path: Path, language: str, model: str, *, speaker_timing: bool = 
         raw_segments = [] if speaker_timing else None
         all_marked_no_speech = True
         for segment in segments:
-            if not segment.text.strip():
+            if not isinstance(segment.text, str):
+                raise ReadableError("The speech model returned invalid text.")
+            text = segment.text.strip()
+            if not text:
                 continue
+            # Match the existing restorable segment contract; do not silently
+            # truncate or discard nonblank model output.
+            if len(text) > 25000 or len(output) >= 30000:
+                raise ReadableError("The speech model output exceeds the supported transcript size.")
+            try:
+                text.encode("utf-8")
+            except UnicodeError as exc:
+                raise ReadableError("The speech model returned invalid text.") from exc
             probability = getattr(segment, "no_speech_prob", None)
             all_marked_no_speech = all_marked_no_speech and (
                 isinstance(probability, (int, float))
@@ -482,7 +496,7 @@ def _recognize(path: Path, language: str, model: str, *, speaker_timing: bool = 
             # Keep valid native precision if millisecond rounding would erase it.
             if public_start >= public_end:
                 public_start, public_end = start, end
-            item = {"start": public_start, "end": public_end, "text": segment.text.strip()}
+            item = {"start": public_start, "end": public_end, "text": text}
             if raw_segments is not None:
                 try:
                     raw_segments.append({"start": segment.start, "end": segment.end,
@@ -513,7 +527,16 @@ def _recognize(path: Path, language: str, model: str, *, speaker_timing: bool = 
             raise ReadableError("Speech detection could not verify this recording. Try again or choose another speech model.") from exc
         if not speech:
             raise ReadableError("No spoken words were detected in this recording.")
-    result = RecognitionResult(output, str(info.language or language),
+    detected_language = info.language
+    if detected_language is None or detected_language == "":
+        detected_language = language
+    if not isinstance(detected_language, str) or len(detected_language) > 32:
+        raise ReadableError("The speech model returned an invalid language.")
+    try:
+        detected_language.encode("utf-8")
+    except UnicodeError as exc:
+        raise ReadableError("The speech model returned an invalid language.") from exc
+    result = RecognitionResult(output, detected_language,
                                asr_provenance={"engine": "faster-whisper", "model": model,
                                                "word_timestamps": False})
     if speaker_timing:
