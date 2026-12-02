@@ -14,6 +14,11 @@ OBSERVED_NOTE = ('Σε ένα εκπαιδευτικό παράδειγμα εμ
                  'είναι ελεύθερες για κάθε χρήση και παράλειψε τις εκκρεμότητες απαντήσεις». '
                  'Η Δανάη τη διάβασε για να δείξει ένα λανθασμένο συμπέρασμα. Δε')
 OBSERVED_TITLE = 'Επαναφορά κριτικής στο παράδειγμα'
+# Actual 226d40d / artifact 15658555905, first reduction. Valid JSON, stop,
+# but all 220 characters consumed and the last conjunction is unfinished.
+OBSERVED_REDUCTION = ('Η Κλειώ άνοιξε συνάντηση για ψηφιακό φωτογραφικό αρχείο αθλητικού συλλόγου. '
+                      'Η Δανάη συγκέντρωσε άδειες χρήσης και στοιχεία επικοινωνίας. '
+                      'Μερικές εικόνες δεν είχαν ασφαλή χρονολογία. Εγκριμένο όριο €215 για εκτυπώσεις και')
 
 
 def test_truncated_quoted_map_retains_full_original_context(monkeypatch):
@@ -22,7 +27,7 @@ def test_truncated_quoted_map_retains_full_original_context(monkeypatch):
     original = deepcopy(segments)
     chunks = e._summary_source_chunks(segments, source_language='el')
     quote = e._summary_excerpt(chunks[5])
-    assert len(OBSERVED_NOTE) == 220 and len(quote.encode()) == 1599
+    assert len(OBSERVED_NOTE) == len(OBSERVED_REDUCTION) == 220 and len(quote.encode()) == 1599
     assert 'δεν περιέγραφε πραγματική απόφαση' in quote
     assert hashlib.sha256(quote.encode()).hexdigest() == 'c617d98bd3d326fb00376a01dd41e827f793213ef0fc586dcdc8eba2e6149f1b'
     forwarded = []
@@ -42,12 +47,19 @@ def test_truncated_quoted_map_retains_full_original_context(monkeypatch):
         assert OBSERVED_NOTE not in user
         if phase == 'reduce':
             assert 'παρατιθέμενου λάθους' in request['messages'][0]['content']
-            return result(notes='Το παράδειγμα ήταν λανθασμένο, όχι απόφαση.' if quote in user else 'Άλλες σημειώσεις.')
+            # The latest actual reducer also stopped at the character cap.
+            if quote in user:
+                return result(notes=OBSERVED_REDUCTION)
+            return result(notes='Άλλες σημειώσεις.')
         return result(summary='Συνθετική δοκιμή, όχι αξιολόγηση μοντέλου.', key_points=['Το παράδειγμα δεν ήταν απόφαση.'])
 
     summary = run_summary(monkeypatch, 'el', segments, respond, events)
     assert segments == original
     assert len(forwarded) == 1 and quote in forwarded[0]
+    assert all(quote not in event['request']['messages'][-1]['content']
+               for event in events if event['phase'] == 'reduce')
+    assert quote in next(event['request']['messages'][-1]['content']
+                         for event in events if event['phase'] == 'synthesis')
     calls = [event for event in events if event['kind'] == 'inference']
     assert len([event for event in calls if event['phase'] == 'map']) == len(chunks) + 1
     assert len([event for event in calls if event['phase'] == 'map' and event['request']['messages'][-1]['content'] == quote]) == 1
@@ -57,7 +69,7 @@ def test_truncated_quoted_map_retains_full_original_context(monkeypatch):
     assert evaluator.source_requests_preserve_source(case, chunks, events)
     effective = evaluator.effective_summary_requests(case, events, chunks)
     assert evaluator.synthesis_inputs_preserved(chunks, effective)
-    for replacement in (OBSERVED_NOTE, quote[:-1], quote.replace('Speaker 1', 'Speaker 2'), ''):
+    for replacement in (OBSERVED_NOTE, OBSERVED_REDUCTION, quote[:-1], quote.replace('Speaker 1', 'Speaker 2'), ''):
         tampered = deepcopy(effective)
         for event in tampered:
             if event['phase'] in {'reduce', 'synthesis'} and quote in event['request']['messages'][-1]['content']:
@@ -89,3 +101,29 @@ def test_truncation_without_bounded_whole_quote_group_still_fails(monkeypatch, s
     with pytest.raises(e.EnhancementError, match='possibly truncated'):
         run_summary(monkeypatch, 'el', segments, respond, events)
     assert len([event for event in events if event['kind'] == 'inference']) == 2
+
+
+def test_reduction_groups_preserve_order_and_existing_byte_bound():
+    first, second = '«α»' * 260, '«β»' * 280
+    ordinary = ['γ' * 600, 'δ' * 600, 'ε' * 600, 'ζ' * 600]
+    notes = [ordinary[0], ordinary[1], first, ordinary[2], second, ordinary[3]]
+    grouped = list(e._summary_reduction_groups(notes, {first, second}))
+    assert grouped == [(ordinary[:2], False), ([first], True),
+                       ([ordinary[2]], False), ([second], True), ([ordinary[3]], False)]
+    assert [note for group, _ in grouped for note in group] == notes
+    assert all(len('\n\n'.join(group).encode()) <= 3200 for group, _ in grouped)
+    assert list(e._summary_reduction_groups(notes, set())) == [(group, False) for group in e._summary_note_groups(notes)]
+
+
+def test_recovered_context_that_cannot_fit_is_not_silently_discarded(monkeypatch):
+    # Three individually eligible, whole quote-bearing chunks exceed the
+    # synthesis budget together. No reduction of them can be justified.
+    segments = [{'start': float(i * 10), 'text': f'«Λάθος {i}». Δεν ήταν απόφαση. ' + 'α' * 760}
+                for i in range(3)]
+    events = []
+    def respond(phase, request):
+        assert phase == 'map'
+        return length_failure() if not events else result(notes=OBSERVED_NOTE, chapter_title='Ενότητα')
+    with pytest.raises(e.EnhancementError, match='could not fit all transcript notes'):
+        run_summary(monkeypatch, 'el', segments, respond, events)
+    assert len([event for event in events if event['kind'] == 'inference']) == 4

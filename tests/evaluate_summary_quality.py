@@ -409,12 +409,23 @@ def synthesis_inputs_preserved(chunks, effective):
         if len(maps) != cursor or any(event.get("phase") != "map" for event in maps):
             return False
         notes = [observed_note(event, group) for event, group in zip(maps, chunks)]
+        # Independently identify only the original context recovered from
+        # truncated compact maps, not arbitrary notes containing quotation marks.
+        retained = {note for note, event in zip(notes, maps)
+                    if event["request"].get("format", {}).get("properties", {}).get("notes", {}).get("maxLength") == 220
+                    and compact_note_at_unfinished_limit(json.loads(event["response_json"]["message"]["content"])["notes"])}
         for _ in range(12):
             joined = "\n\n".join(notes)
             if len(joined.encode("utf-8")) <= budget:
                 break
             groups, group = [], []
             for note in notes:
+                if note in retained:
+                    if group:
+                        groups.append(group)
+                        group = []
+                    groups.append([note])
+                    continue
                 if group and len("\n\n".join(group + [note]).encode("utf-8")) > budget:
                     groups.append(group)
                     group = []
@@ -423,6 +434,9 @@ def synthesis_inputs_preserved(chunks, effective):
                 groups.append(group)
             reduced = []
             for group in groups:
+                if len(group) == 1 and group[0] in retained:
+                    reduced.extend(group)
+                    continue
                 event = effective[cursor]
                 if event.get("phase") != "reduce" or user(event) != "\n\n".join(group):
                     return False

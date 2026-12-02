@@ -1941,6 +1941,7 @@ def summarize_segments(segments: list[dict[str, Any]],
         return response, None
 
     notes: list[str] = []
+    retained_contexts: set[str] = set()
     chapters: list[dict[str, Any]] = []
     chapter_starts: set[float] = set()
     for group in chunks:
@@ -1951,6 +1952,8 @@ def summarize_segments(segments: list[dict[str, Any]],
             choices=_compact_map_choices(group, segments) if source == "el" else (),
             retain_quote_context=source == "el" and _complete_quote_context(group, segments),
         )
+        if retained_context is not None:
+            retained_contexts.add(retained_context)
         notes.append(retained_context if retained_context is not None else
                      _summary_note(response, MAX_SUMMARY_NOTE_BYTES))
         start = group[0]["start"]
@@ -1967,7 +1970,10 @@ def summarize_segments(segments: list[dict[str, Any]],
             raise EnhancementError("Ollama could not fit all transcript notes into a bounded summary request.")
         previous_size = len("\n\n".join(notes).encode("utf-8"))
         compressed = []
-        for group in _summary_note_groups(notes):
+        for group, preserve in _summary_reduction_groups(notes, retained_contexts):
+            if preserve:
+                compressed.extend(group)
+                continue
             response, _ = intermediate(
                 reduce_task + note_grounding + compact_notes + json_rule,
                 "\n\n".join(group),
@@ -2387,6 +2393,27 @@ def _summary_note_groups(notes: list[str]) -> list[list[str]]:
     if group:
         groups.append(group)
     return groups
+
+
+def _summary_reduction_groups(notes: list[str], retained_contexts: set[str]):
+    """Keep recovered quotation context intact and in chronological order.
+
+    Compress only the intervening generated notes. Recompressing a recovered
+    source group can recreate the truncated or misleading quote it replaced.
+    The unchanged overall byte and progress checks still reject a summary
+    that cannot fit all retained context and notes.
+    """
+    pending: list[str] = []
+    for note in notes:
+        if note not in retained_contexts:
+            pending.append(note)
+            continue
+        for group in _summary_note_groups(pending):
+            yield group, False
+        pending = []
+        yield [note], True
+    for group in _summary_note_groups(pending):
+        yield group, False
 
 
 def _summary_title(response: Any, source: str | None) -> str:
