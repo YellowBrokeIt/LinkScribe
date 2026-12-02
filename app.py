@@ -893,6 +893,8 @@ def _write_batch_archive(batch_id: str, stream: BinaryIO) -> None:
             manifest = {"batch_id": batch_id, "total": len(records),
                         "completed": sum(item["status"] in {"done", "error"} for item in records),
                         "failed": sum(item["status"] == "error" for item in records), "items": records}
+            if stored["options"] is None:
+                manifest["options_warning"] = batch_store.UNREADABLE_OPTIONS
             archive.writestr("batch-report.json", json.dumps(manifest, ensure_ascii=False, indent=2))
 
 def _batch_archive(batch_id: str) -> bytes:
@@ -1027,6 +1029,8 @@ def _restore_pending_batches() -> None:
         reserved: list[Job] = []
         try:
             cfg = stored["options"]
+            if cfg is None:
+                raise ValueError(batch_store.UNREADABLE_OPTIONS)
             links = [parse_source(item["source"]) for item in stored["jobs"]]
             if any(item["source"] != source.url for item, source in zip(stored["jobs"], links)):
                 raise ValueError("Non-canonical stored batch URL")
@@ -1272,7 +1276,8 @@ def batch_status(batch_id: str):
                              "warnings": list(child.warnings) if current and child.status == "done" else [],
                              "library_id": item["library_id"] if durable else child.library_id})
         status = batch.status if batch else saved["status"]
-        stage = batch.stage if batch else "Saved batch"
+        stage = batch.stage if batch else (
+            batch_store.UNREADABLE_OPTIONS if saved["options"] is None else "Saved batch")
     # Completed-job objects expire and do not survive a process restart. Their
     # saved transcript remains the durable source of processing warnings.
     warnings = library.get_processing_warnings([

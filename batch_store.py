@@ -15,6 +15,10 @@ from typing import Any, Iterator
 import library
 
 REMOVED_ERROR = "Transcript was removed from the library after processing."
+UNREADABLE_OPTIONS = "Saved batch settings could not be read; completed transcripts remain available."
+
+# Read options as bytes so invalid SQLite TEXT cannot abort the parent query.
+_BATCH_COLUMNS = "id, CAST(options AS BLOB) AS options, status, created_at, updated_at"
 
 
 @contextmanager
@@ -132,7 +136,15 @@ def _read_batch(conn: sqlite3.Connection, batch: sqlite3.Row) -> dict[str, Any]:
     children = conn.execute("""SELECT job_id id, position, source, title, status,
                      error, library_id FROM batch_queue_items
                      WHERE batch_id=? ORDER BY position""", (batch["id"],)).fetchall()
-    return {**dict(batch), "options": json.loads(batch["options"]),
+    try:
+        options = json.loads(batch["options"])
+        if not isinstance(options, dict):
+            options = None
+    except (ValueError, TypeError, RecursionError):
+        options = None
+    # Never substitute default settings for a damaged journal. Recovery must
+    # fail closed for this batch, while history and completed exports remain readable.
+    return {**dict(batch), "options": options,
             "jobs": [dict(row) for row in children]}
 
 
@@ -141,14 +153,14 @@ def get(batch_id: str) -> dict[str, Any] | None:
         # A SELECT alone does not begin a transaction with sqlite3's default
         # transaction control. Pin the parent and children to one WAL snapshot.
         conn.execute("BEGIN")
-        batch = conn.execute("SELECT * FROM batch_queue WHERE id=?", (batch_id,)).fetchone()
+        batch = conn.execute(f"SELECT {_BATCH_COLUMNS} FROM batch_queue WHERE id=?", (batch_id,)).fetchone()
         return _read_batch(conn, batch) if batch is not None else None
 
 
 def unfinished() -> list[dict[str, Any]]:
     with _db() as conn:
         conn.execute("BEGIN")
-        rows = conn.execute("""SELECT * FROM batch_queue WHERE status IN ('queued','working')
+        rows = conn.execute(f"""SELECT {_BATCH_COLUMNS} FROM batch_queue WHERE status IN ('queued','working')
                                  ORDER BY created_at""").fetchall()
         return [_read_batch(conn, row) for row in rows]
 
@@ -156,7 +168,7 @@ def unfinished() -> list[dict[str, Any]]:
 def recent(limit: int = 50) -> list[dict[str, Any]]:
     with _db() as conn:
         conn.execute("BEGIN")
-        rows = conn.execute("""SELECT * FROM batch_queue ORDER BY created_at DESC
+        rows = conn.execute(f"""SELECT {_BATCH_COLUMNS} FROM batch_queue ORDER BY created_at DESC
                                LIMIT ?""", (min(max(limit, 1), 100),)).fetchall()
         return [_read_batch(conn, row) for row in rows]
 
@@ -170,7 +182,7 @@ def archive_snapshot(batch_id: str):
     """
     with _db() as conn:
         conn.execute("BEGIN")
-        batch = conn.execute("SELECT * FROM batch_queue WHERE id=?", (batch_id,)).fetchone()
+        batch = conn.execute(f"SELECT {_BATCH_COLUMNS} FROM batch_queue WHERE id=?", (batch_id,)).fetchone()
         stored = _read_batch(conn, batch) if batch is not None else None
 
         def get_record(identifier: str) -> dict[str, Any] | None:
