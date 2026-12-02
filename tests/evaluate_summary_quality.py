@@ -227,6 +227,18 @@ def expected_compact_map_choices(case, group):
     return combined if fits(combined) else single
 
 
+def compact_note_at_unfinished_limit(note):
+    return (len(note) == 220 and not note.rstrip().rstrip('»”\"’)]').endswith(('.', '!', '?', ';', '…')))
+
+
+def expected_quote_context(group):
+    """Independently render a bounded original quotation plus its context."""
+    if not any(any(mark in part["text"] for mark in '«»“”„‟"‘') for part in group):
+        return None
+    rendered = expected_source_request(group)
+    return rendered if len(rendered.encode("utf-8")) <= 1680 else None
+
+
 def effective_summary_requests(case, requests, chunks=None):
     """Allow only the documented single Greek intermediate length recovery.
 
@@ -234,7 +246,9 @@ def effective_summary_requests(case, requests, chunks=None):
     and phase accounting only if its immediate inference successor is the same
     request with the exact compact schema and alternate system prompt. All
     later notes use the phase-specific compact contract, with an independently
-    reconstructed exact-source enum where eligible.
+    reconstructed exact-source enum where eligible. A truncated compact
+    quote-bearing map may instead contribute its exact bounded original
+    input, never the incomplete model text.
     """
     inference = [item for item in requests if item.get("kind") != "control"]
     effective = []
@@ -268,7 +282,9 @@ def effective_summary_requests(case, requests, chunks=None):
             )
         task = ("Σύμπτυξε το απόσπασμα στο notes και δώσε σύντομο θεματικό chapter_title. "
                 if phase == "map" else
-                "Σύμπτυξε τις σημειώσεις στο notes, δίνοντας προτεραιότητα στις νεότερες διορθώσεις. ")
+                "Σύμπτυξε τις σημειώσεις στο notes, δίνοντας προτεραιότητα στις νεότερες διορθώσεις. "
+                "Αν υπάρχει αρχικό απόσπασμα, κράτησε την εξήγηση ή διόρθωση ενός "
+                "παρατιθέμενου λάθους, όχι την ανακριβή δήλωση ως γεγονός. ")
         return task + (
             "Μην αντιγράφεις την εισαγωγή ή ολόκληρες προτάσεις. Γράψε τα ουσιώδη γεγονότα "
             "με δικά σου λόγια, σε μία ή δύο πλήρεις σύντομες προτάσεις, περίπου 150 χαρακτήρες. "
@@ -324,7 +340,18 @@ def effective_summary_requests(case, requests, chunks=None):
                         return None
                     if "enum" in spec and value not in spec["enum"]:
                         return None
-            except (KeyError, TypeError, ValueError):
+                    value.encode("utf-8")
+                if compact_note_at_unfinished_limit(fields["notes"]):
+                    if (phase != "map" or choices_for(phase) or chunks is None or map_index >= len(chunks)
+                            or not any(char.isalnum() for char in fields["notes"])):
+                        return None
+                    group = chunks[map_index]
+                    context = expected_quote_context(group)
+                    if (context is None or messages[1].get("content") != context
+                            or any(part["text"] != case["segments"][part["source_index"]]["text"]
+                                   for part in group)):
+                        return None
+            except (IndexError, KeyError, TypeError, ValueError):
                 return None
         effective.append(event)
         if phase == "map":
@@ -351,7 +378,7 @@ def synthesis_inputs_preserved(chunks, effective):
         return [event.get("phase") for event in effective] == ["direct"]
     budget = 3200
 
-    def observed_note(event):
+    def observed_note(event, group=None):
         response = event["response_json"]
         if (not event.get("response_evidence_available") or response.get("done") is not True
                 or response.get("done_reason") == "length"):
@@ -359,6 +386,18 @@ def synthesis_inputs_preserved(chunks, effective):
         note = json.loads(response["message"]["content"])["notes"]
         if not isinstance(note, str) or not note.strip() or len(note) > 420:
             raise ValueError("Invalid observed note.")
+        spec = event["request"].get("format", {}).get("properties", {}).get("notes", {})
+        if spec.get("maxLength") == 220 and compact_note_at_unfinished_limit(note):
+            # Independently derive the only permitted replacement. Check that
+            # none of these original segments was split between source groups.
+            if group is None or "enum" in spec:
+                raise ValueError("Truncated generated note.")
+            indices = [part["source_index"] for chunk in chunks for part in chunk]
+            context = expected_quote_context(group)
+            if (context is None or user(event) != context
+                    or any(indices.count(part["source_index"]) != 1 for part in group)):
+                raise ValueError("Incomplete quotation context.")
+            return context
         return note.strip()
 
     def user(event):
@@ -369,7 +408,7 @@ def synthesis_inputs_preserved(chunks, effective):
         maps = effective[:cursor]
         if len(maps) != cursor or any(event.get("phase") != "map" for event in maps):
             return False
-        notes = [observed_note(event) for event in maps]
+        notes = [observed_note(event, group) for event, group in zip(maps, chunks)]
         for _ in range(12):
             joined = "\n\n".join(notes)
             if len(joined.encode("utf-8")) <= budget:

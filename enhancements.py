@@ -1762,7 +1762,8 @@ def summarize_segments(segments: list[dict[str, Any]],
     compact_mode = False
 
     def intermediate(system: str, text: str, *, include_chapter: bool = False,
-                     choices: tuple[str, ...] = ()):
+                     choices: tuple[str, ...] = (),
+                     retain_quote_context: bool = False):
         nonlocal compact_mode
 
         def request():
@@ -1791,20 +1792,32 @@ def summarize_segments(segments: list[dict[str, Any]],
         if compact_mode:
             # Some runtimes ignore schema limits. Reject rather than truncate
             # a fact or accept the same overlong response through another path.
-            _validate_compact_summary_response(response, include_chapter=include_chapter)
-        return response
+            try:
+                _validate_compact_summary_response(response, include_chapter=include_chapter)
+            except _CompactSummaryNoteTruncated:
+                # Discard the incomplete generated note. Only a complete,
+                # bounded original quote-bearing group can replace it; do
+                # not select a quotation without its surrounding correction.
+                # No extra inference or wider generated-note limit is needed.
+                if (not include_chapter or choices or not retain_quote_context
+                        or len(text.encode("utf-8")) > MAX_SUMMARY_NOTE_BYTES):
+                    raise
+                return response, text
+        return response, None
 
     notes: list[str] = []
     chapters: list[dict[str, Any]] = []
     chapter_starts: set[float] = set()
     for group in chunks:
-        response = intermediate(
+        response, retained_context = intermediate(
             map_task + note_grounding + compact_notes + map_order + json_rule,
             _summary_excerpt(group),
             include_chapter=True,
             choices=_compact_map_choices(group, segments) if source == "el" else (),
+            retain_quote_context=source == "el" and _complete_quote_context(group, segments),
         )
-        notes.append(_summary_note(response, MAX_SUMMARY_NOTE_BYTES))
+        notes.append(retained_context if retained_context is not None else
+                     _summary_note(response, MAX_SUMMARY_NOTE_BYTES))
         start = group[0]["start"]
         # Multiple pieces of one source segment still have just one authentic
         # chapter start. Retain its first title rather than inventing timecodes.
@@ -1820,7 +1833,7 @@ def summarize_segments(segments: list[dict[str, Any]],
         previous_size = len("\n\n".join(notes).encode("utf-8"))
         compressed = []
         for group in _summary_note_groups(notes):
-            response = intermediate(
+            response, _ = intermediate(
                 reduce_task + note_grounding + compact_notes + json_rule,
                 "\n\n".join(group),
             )
@@ -2053,6 +2066,13 @@ def _summary_result_schema(*, include_chapter: bool = False) -> dict[str, Any]:
             "required": list(properties), "additionalProperties": False}
 
 
+def _complete_quote_context(group: list[dict[str, Any]],
+                            segments: list[dict[str, Any]]) -> bool:
+    """Only retain whole source segments, never a partial quoted fragment."""
+    return (any(re.search(r'[«»“”„‟"‘]', part["text"]) for part in group)
+            and all(part["text"] == segments[part["source_index"]]["text"] for part in group))
+
+
 def _compact_map_choices(group: list[dict[str, Any]],
                          segments: list[dict[str, Any]]) -> tuple[str, ...]:
     """Offer complete verbatim source sentences, never cut a sentence to fit.
@@ -2110,7 +2130,9 @@ def _greek_extractive_map_prompt() -> str:
 def _greek_compact_summary_prompt(*, include_chapter: bool) -> str:
     task = ("Σύμπτυξε το απόσπασμα στο notes και δώσε σύντομο θεματικό chapter_title. "
             if include_chapter else
-            "Σύμπτυξε τις σημειώσεις στο notes, δίνοντας προτεραιότητα στις νεότερες διορθώσεις. ")
+            "Σύμπτυξε τις σημειώσεις στο notes, δίνοντας προτεραιότητα στις νεότερες διορθώσεις. "
+            "Αν υπάρχει αρχικό απόσπασμα, κράτησε την εξήγηση ή διόρθωση ενός "
+            "παρατιθέμενου λάθους, όχι την ανακριβή δήλωση ως γεγονός. ")
     return task + (
         "Μην αντιγράφεις την εισαγωγή ή ολόκληρες προτάσεις. Γράψε τα ουσιώδη γεγονότα "
         "με δικά σου λόγια, σε μία ή δύο πλήρεις σύντομες προτάσεις, περίπου 150 χαρακτήρες. "
@@ -2133,6 +2155,10 @@ def _summary_note_schema(*, include_chapter: bool = False, compact: bool = False
             "required": list(properties), "additionalProperties": False}
 
 
+class _CompactSummaryNoteTruncated(EnhancementError):
+    """A completed JSON note hit its character cap without a sentence ending."""
+
+
 def _validate_compact_summary_response(response: Any, *, include_chapter: bool) -> None:
     if not isinstance(response, dict):
         raise EnhancementError("Ollama did not return valid compact summary notes.")
@@ -2147,7 +2173,14 @@ def _validate_compact_summary_response(response: Any, *, include_chapter: bool) 
     # The retained Greek run hit exactly 220 characters on five notes,
     # each ending mid-sentence or mid-word despite a successful JSON stop.
     if len(note) == MAX_COMPACT_SUMMARY_NOTE_CHARS and not note.rstrip().rstrip('»”\"’)]').endswith(('.', '!', '?', ';', '…')):
-        raise EnhancementError("Ollama returned possibly truncated compact summary notes at the character limit.")
+        # Do not let malformed Unicode or a content-free response enter the
+        # narrowly scoped source-context recovery path.
+        try:
+            note.encode("utf-8")
+        except UnicodeError as exc:
+            raise EnhancementError("Ollama returned invalid Unicode in summary notes.") from exc
+        _require_summary_content(note)
+        raise _CompactSummaryNoteTruncated("Ollama returned possibly truncated compact summary notes at the character limit.")
 
 
 def _summary_call(system: str, text: str,
