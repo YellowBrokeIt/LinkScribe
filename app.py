@@ -861,7 +861,8 @@ def _write_batch_archive(batch_id: str, stream: BinaryIO) -> None:
         with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_DEFLATED) as archive:
             for index, item in enumerate(stored["jobs"], start=1):
                 try:
-                    record = get_record(item["id"]) if item["status"] == "done" else None
+                    recoverable = (stored["status"] == "error" and item["status"] in {"queued", "working"})
+                    record = get_record(item["id"]) if item["status"] == "done" or recoverable else None
                 except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
                     # A damaged saved JSON value is local to this transcript.
                     # Do not discard the other exports or mutate the journal;
@@ -883,6 +884,10 @@ def _write_batch_archive(batch_id: str, stream: BinaryIO) -> None:
                     saved_warnings = [w for w in saved_warnings if isinstance(w, str)] if isinstance(saved_warnings, list) else []
                     export_warnings = available.get("export-notes.txt", b"").decode("utf-8").splitlines()
                     entry["warnings"] = list(dict.fromkeys(saved_warnings + export_warnings))
+                    if recoverable:
+                        entry["journal_status"] = item["status"]
+                        entry["status"] = "done"
+                        entry["warnings"].append("Transcript saved before batch acknowledgement; recovered for export only.")
                     for filename, content in available.items():
                         if filename.endswith((".txt", ".srt", ".vtt", ".json", ".md")):
                             archive.writestr(f"{prefix}/{filename}", content)
@@ -890,7 +895,8 @@ def _write_batch_archive(batch_id: str, stream: BinaryIO) -> None:
                     entry["status"] = "error"
                     entry["error"] = "Transcript was removed from the library after processing."
                 records.append(entry)
-            manifest = {"batch_id": batch_id, "total": len(records),
+            manifest = {"batch_id": batch_id, "batch_status": stored["status"], "total": len(records),
+                        "unfinished": sum(item["status"] not in {"done", "error"} for item in records),
                         "completed": sum(item["status"] in {"done", "error"} for item in records),
                         "failed": sum(item["status"] == "error" for item in records), "items": records}
             if stored["options"] is None:
@@ -1299,7 +1305,7 @@ def batch_status(batch_id: str):
 def batch_download(batch_id: str):
     if not JOB_ID_RE.fullmatch(batch_id): raise HTTPException(404, "Batch not found.")
     saved = batch_store.get(batch_id)
-    if not saved or saved["status"] != "done":
+    if not saved or saved["status"] not in {"done", "error"}:
         raise HTTPException(404, "Batch not ready.")
     # The archive can contain twenty long transcripts. Keep the compressed
     # output off the heap and stream fixed-size chunks from an owned temp file.

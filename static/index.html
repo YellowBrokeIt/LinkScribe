@@ -416,8 +416,8 @@
      list.appendChild(row);
    }
    $("batch-download").replaceChildren();
-   if(batch.status==="done"){
-     const a=document.createElement("a");a.href=`/api/batches/${encodeURIComponent(batch.id)}/download`;a.textContent="↓ Download completed transcripts (ZIP)";$("batch-download").appendChild(a);
+   if(batch.status==="done"||batch.status==="error"){
+     const a=document.createElement("a");a.href=`/api/batches/${encodeURIComponent(batch.id)}/download`;a.textContent=batch.status==="error"?"↓ Download available transcripts and report (ZIP)":"↓ Download completed transcripts (ZIP)";$("batch-download").appendChild(a);
    }
  }
  async function trackBatch(batchId){

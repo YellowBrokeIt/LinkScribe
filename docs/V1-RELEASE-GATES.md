@@ -1043,3 +1043,8 @@ Exact parent ae9e184 [LinkScribe tests 46786635674](https://github.com/YellowBro
 ## Damaged batch options — 2 December 2026
 
 Exact parent `624a793` [unit/API workflow 46795401189](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/46795401189) completed successfully on Ubuntu, Windows and macOS. A separate local SQLite reproduction found malformed saved batch options can abort all pending-batch discovery and history/archive reads before per-batch recovery runs. Candidate isolates malformed JSON, non-object settings and undecodable TEXT as an explicit null sentinel, never substituting default processing settings. Other batch snapshots and raw journal rows remain intact. Startup rejects the damaged settings; status and ZIP report surface a warning. Local exact batch-store module plus extracted library connection/transaction functions: 15 failed/3 passed before; 22 passed after including four unchanged snapshot tests. Full app startup, HTTP/ZIP warning and hosted candidate verification remain outstanding. No gate changed. [Evidence](batch-options-damage-2026-12-02/README.md).
+
+
+## Failed batch archive recovery — 2 December 2026
+
+Terminal error batches now expose available transcript exports and the batch report, including explicitly identified saved-before-acknowledgement records. Active batches remain unavailable for ZIP and raw journal/library state remains unchanged. The local HTTP/SQLite adapter harness passed four cases; full repository and browser verification remain pending. See [evidence](failed-batch-archive-2026-12-02/README.md). No release gate is closed.
