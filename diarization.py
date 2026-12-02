@@ -289,8 +289,24 @@ def make_turns(regions, windows, decisions):
                           "speaker": None, "similarity": None, "margin": None,
                           "reason": "speech_too_short"})
             continue
+        previous = None
+        for window, _decision in members:
+            start, end = window["start"], window["end"]
+            if (type(start) is not int or type(end) is not int or
+                    not region["start"] <= start < end <= region["end"] or
+                    (previous is None and start != region["start"]) or
+                    (previous is not None and not (
+                        previous["start"] < start <= previous["end"] < end))):
+                raise DiarizationError("Speaker windows do not provide ordered, contiguous acoustic evidence.")
+            previous = window
+        covered_end = previous["end"]
         centers = [(window["start"] + window["end"]) / 2 for window, _decision in members]
-        boundaries = [region["start"]] + [(a + b) / 2 for a, b in zip(centers, centers[1:])] + [region["end"]]
+        # A transition must lie inside both neighboring windows, even if their
+        # widths differ. A deliberately omitted near-duplicate tail has no
+        # independent acoustic observation and must not inherit the last label.
+        cuts = [max(right[0]["start"], min(left[0]["end"], (a + b) / 2))
+                for left, right, a, b in zip(members, members[1:], centers, centers[1:])]
+        boundaries = [region["start"], *cuts, covered_end]
         for position, (_window, decision) in enumerate(members):
             turn = {"start": round(boundaries[position] / SAMPLE_RATE, 4),
                     "end": round(boundaries[position + 1] / SAMPLE_RATE, 4), **decision}
@@ -302,6 +318,12 @@ def make_turns(regions, windows, decisions):
                         turns[-1][key] = min(turns[-1][key], turn[key])
             else:
                 turns.append(turn)
+        tail_start = round(covered_end / SAMPLE_RATE, 4)
+        tail_end = round(region["end"] / SAMPLE_RATE, 4)
+        if tail_end > tail_start:
+            turns.append({"start": tail_start, "end": tail_end,
+                          "speaker": None, "similarity": None, "margin": None,
+                          "reason": "uncovered_acoustic_tail"})
     return turns
 
 
