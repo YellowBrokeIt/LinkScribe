@@ -1128,3 +1128,7 @@ Exact parent `9c9731c` [platform workflow 46951442418](https://github.com/Yellow
 ## Clustering admission parity — 2 December 2026
 
 Exact parent `5e46a0b` [platform workflow 46962724479](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/46962724479) passed. Local reproduction found overflowing norms could reach cosine distances and invalid types bypassed a readable error; the cluster entry point also lacked a pre-norm capacity check. Candidate enforces existing window cap and finite real norms, preserving valid decisions. Exact-function local NumPy/SciPy replay: 7 failed/4 passed before; 11 passed after, plus 300 seeded differential comparisons. No new acoustic inference, full app or measured resource approval. No gate changed. [Evidence](speaker-cluster-admission-2026-12-02/README.md).
+
+## Current-head actual speaker regression dispatch — 2 December 2026
+
+After `dabfe9a`, the previously source-bound November plan no longer matches the legitimate production changes. A new [source-bound plan](speaker-current-head-2026-12-02/hosted-plan.json) retains the original fixture, models, runtime, exact controller and all acoustic/resource criteria; its 21 source bindings were checked against Git blobs and refreshed. The existing actual speaker workflow now uses that plan for one bounded run. Historical plan and results are unchanged. No result or gate closure is claimed until raw hosted evidence is inspected. [Dispatch record](speaker-current-head-2026-12-02/README.md).
