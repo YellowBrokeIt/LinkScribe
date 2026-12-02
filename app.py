@@ -862,9 +862,18 @@ def _write_batch_archive(batch_id: str, stream: BinaryIO) -> None:
             for index, item in enumerate(stored["jobs"], start=1):
                 try:
                     recoverable = (stored["status"] == "error" and item["status"] in {"queued", "working"})
-                    record = get_record(item["id"]) if item["status"] == "done" or recoverable else None
-                except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
-                    # A damaged saved JSON value is local to this transcript.
+                    try:
+                        record = get_record(item["id"]) if item["status"] == "done" or recoverable else None
+                    except sqlite3.OperationalError as exc:
+                        if (getattr(exc, "sqlite_errorcode", None) is not None
+                                or not str(exc).startswith("Could not decode to UTF-8 column ")):
+                            raise
+                        raise UnicodeError("Unreadable stored TEXT") from exc
+                    # Render before writing any member. A parseable but damaged
+                    # segment or enhancement can fail during serialization.
+                    available = _exports(record, include_zip=False) if record else {}
+                except (ValueError, TypeError, KeyError, AttributeError, RecursionError, OverflowError):
+                    # A damaged saved value is local to this transcript.
                     # Do not discard the other exports or mutate the journal;
                     # report the omission explicitly in this archive instead.
                     records.append({"number": index, "source": item["source"],
@@ -879,7 +888,6 @@ def _write_batch_archive(batch_id: str, stream: BinaryIO) -> None:
                          "library_id": item["id"] if record else None}
                 if record:
                     prefix = f"{index:02d}_{item['id'][:8]}"
-                    available = _exports(record, include_zip=False)
                     saved_warnings = record.get("processing_metadata", {}).get("warnings", [])
                     saved_warnings = [w for w in saved_warnings if isinstance(w, str)] if isinstance(saved_warnings, list) else []
                     export_warnings = available.get("export-notes.txt", b"").decode("utf-8").splitlines()

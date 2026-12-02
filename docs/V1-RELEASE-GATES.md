@@ -1057,3 +1057,8 @@ Exact parent `c15384a` cross-platform tests, browser, candidate installation and
 ## Restart journal admission parity — 2 December 2026
 
 Exact parent `1fb9f7e` [PR matrix 46817015308](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/46817015308) passed on Ubuntu, Windows and macOS. Local reproduction found recovery accepted nonboolean speaker/summary flags, empty/oversized/duplicate batches and malformed work-directory IDs; the last could remove an unrelated temporary input file during cleanup. Candidate applies existing admission bounds, canonical source identity and ID checks before filesystem operations; original options/children remain unchanged and healthy batches continue. Local exact-function SQLite/filesystem adapter replay: 10 failed/1 passed before; 11 passed after. Full repository integration, browser and outstanding language/provider/resource verification remain pending. No gate changed. [Evidence](batch-resume-validation-2026-12-02/README.md).
+
+
+## Batch archive decode and render isolation — 2 December 2026
+
+Exact parent `a35b75d` [PR matrix 46824304809](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/46824304809) passed on Ubuntu, Windows and macOS. Invalid mandatory SQLite TEXT or parseable malformed transcript/enhancement data could abort all batch exports. Candidate isolates known decode/render errors before writing any item members, preserves healthy ZIP contents and raw rows, and propagates unrelated database/disk failures. Local exact-function SQLite/ZIP adapter replay: 20 failed/2 passed before; 22 passed after. Full repository integration and outstanding language/provider/resource verification remain pending. No gate changed. [Evidence](batch-archive-render-damage-2026-12-02/README.md).
