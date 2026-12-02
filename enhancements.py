@@ -2603,8 +2603,12 @@ def _word_speaker_alignment(segments, turns):
     """Split only validated, actual ASR words; retain text on incomplete timing."""
     import math
 
+    # Reserve one whole-segment unit for every source segment not yet visited.
+    # The existing alignment/output cap applies before allocating word units.
+    if len(segments) > 30000:
+        raise EnhancementError("Too many segments or turns for bounded speaker alignment.")
     units, origins = [], []
-    timed_segments = fallback_segments = 0
+    timed_segments = fallback_segments = capacity_segments = 0
     for index, segment in enumerate(segments):
         words = segment.get("_words")
         valid = isinstance(words, list) and 0 < len(words) <= 10000
@@ -2623,13 +2627,17 @@ def _word_speaker_alignment(segments, turns):
                 valid = valid and "".join(word["word"] for word in words).strip() == segment["text"].strip()
             except (KeyError, TypeError, ValueError, AttributeError):
                 valid = False
+        if valid and len(units) + len(words) + len(segments) - index - 1 > 30000:
+            capacity_segments += 1
+            valid = False
+        elif not valid:
+            fallback_segments += words is not None
         if valid:
             timed_segments += 1
             for word in words:
                 units.append({"start": word["start"], "end": word["end"], "text": word["word"]})
                 origins.append((index, True))
         else:
-            fallback_segments += words is not None
             units.append({key: value for key, value in segment.items() if key != "_words"})
             origins.append((index, False))
     labeled, warnings = _speaker_alignment(units, turns)
@@ -2651,7 +2659,9 @@ def _word_speaker_alignment(segments, turns):
             item["text"] = item["text"].strip()
     if fallback_segments:
         warnings.append(f"Word timestamps were incomplete or inconsistent in {fallback_segments} segment(s); their text was retained without guessed word boundaries.")
-    if not timed_segments:
+    if capacity_segments:
+        warnings.append(f"Word-level speaker alignment reached its 30,000-unit limit in {capacity_segments} segment(s); their complete text was retained for whole-segment labeling.")
+    if not timed_segments and not capacity_segments:
         warnings.append("No validated word timestamps were available; mixed-speaker segments remain whole and may be unassigned.")
     return result, warnings, timed_segments
 
