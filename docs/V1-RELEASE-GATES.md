@@ -1034,3 +1034,8 @@ Invalid UTF-8 optional metadata caused title-only saves to fail; source changes 
 ## Bounded batch warning recovery — 2 December 2026
 
 Saved batch history bypassed existing processing-provenance size and nested-object validation. Candidate enforces existing warning and provenance bounds while preserving legacy filtering, valid independent warnings and raw SQLite rows. Exact-function SQLite replay: 7 failed/3 passed before; 23 passed after including 13 unchanged regressions. Direct checkout still blocked by DNS; full HTTP/browser/hosted verification and all outstanding release gates remain open. No acceptance gate weakened. [Evidence](batch-warning-bounds-2026-12-02/README.md).
+
+
+## Cross-platform batch export contract regression — 2 December 2026
+
+Exact parent ae9e184 [LinkScribe tests 46786635674](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/46786635674) failed on all three platforms: two obsolete assertions required discarding items with malformed optional provenance after the new explicit recovery behavior. Retained all six mandatory-JSON failure cases; eight replacement optional recovery controls require complete original and derived exports, explicit warnings, unchanged healthy records and byte-identical unaffected ZIP members, raw rows and journal. Local actual HTTP/SQLite/ZIP extracted-source replay: 2 failed/9 passed before, 17 passed after; warning and export suppression negative controls fail as expected. Direct checkout still blocked by DNS; full exact-head hosted/browser verification remains outstanding. No production code or gate weakened. [Evidence](batch-export-contract-regression-2026-12-02/README.md).

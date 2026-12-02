@@ -93,7 +93,7 @@ def test_snapshot_releases_connection_on_export_failure(completed, monkeypatch):
         assert 'closed' in str(exc.value).lower()
 
 
-@pytest.mark.parametrize('column', ['segments', 'translations', 'summary', 'processing_metadata'])
+@pytest.mark.parametrize('column', ['segments', 'translations', 'summary'])
 @pytest.mark.parametrize('identifier', [FIRST, SECOND])
 def test_corrupt_json_in_one_saved_item_does_not_hide_other_batch_exports(completed, column, identifier):
     from fastapi import FastAPI
@@ -121,6 +121,71 @@ def test_corrupt_json_in_one_saved_item_does_not_hide_other_batch_exports(comple
         prefix = '02_22222222' if identifier == FIRST else '01_11111111'
         assert 'Αρχικό κείμενο' in archive.read(f'{prefix}/transcript.txt').decode('utf-8')
         assert len([name for name in archive.namelist() if name.endswith('/transcript.txt')]) == 1
+    assert batch_store.get(BATCH) == journal_before
+    with library._transaction() as conn:
+        assert [tuple(row) for row in conn.execute('SELECT * FROM transcripts ORDER BY id')] == before
+
+
+@pytest.mark.parametrize('identifier', [FIRST, SECOND])
+@pytest.mark.parametrize('damage, retained', [
+    ('{', []),
+    (b'\xff', []),
+    ('[]', []),
+    (json.dumps({'warnings': ['Αρχική προειδοποίηση'], 'nested': {'token': 'invalid'}}),
+     ['Αρχική προειδοποίηση']),
+])
+def test_optional_metadata_damage_preserves_complete_batch_exports(completed, identifier, damage, retained):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    segments = [{'start': 0.0, 'end': 1.0, 'text': 'Αρχικό κείμενο', 'speaker': 'Speaker 1'}]
+    translated = [{**segments[0], 'text': 'Original text'}]
+    summary = {'summary': 'Original text.', 'key_points': ['Original text'],
+               'chapters': [{'start': 0.0, 'title': 'Introduction'}]}
+    with library._transaction() as conn:
+        conn.execute('UPDATE transcripts SET segments=?, translations=?, summary=?',
+                     (json.dumps(segments), json.dumps({'en': translated}), json.dumps(summary)))
+    site = FastAPI()
+    site.get('/api/batches/{batch_id}/download')(app.batch_download)
+
+    def download():
+        with TestClient(site, raise_server_exceptions=False) as client:
+            response = client.get(f'/api/batches/{BATCH}/download')
+        assert response.status_code == 200, response.text
+        with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+            assert archive.testzip() is None
+            return {name: archive.read(name) for name in archive.namelist()}
+
+    baseline = download()
+    with library._transaction() as conn:
+        conn.execute('UPDATE transcripts SET processing_metadata=? WHERE id=?', (damage, identifier))
+        before = [tuple(row) for row in conn.execute('SELECT * FROM transcripts ORDER BY id')]
+    journal_before = batch_store.get(BATCH)
+    actual = download()
+    assert actual.keys() == baseline.keys()
+    report = json.loads(actual['batch-report.json'])
+    original_report = json.loads(baseline['batch-report.json'])
+    assert report['completed'] == 2 and report['failed'] == 0
+    damaged_index = 0 if identifier == FIRST else 1
+    damaged = report['items'][damaged_index]
+    assert damaged['status'] == 'done' and damaged['library_id'] == identifier and not damaged['error']
+    notice = 'Saved processing metadata could not be fully read; the library record was not changed.'
+    assert damaged['warnings'] == retained + [notice]
+    assert report['items'][1 - damaged_index] == original_report['items'][1 - damaged_index]
+    prefix = '01_11111111' if identifier == FIRST else '02_22222222'
+    assert {f'{prefix}/{name}' for name in (
+        'transcript.txt', 'transcript.json', 'transcript.srt', 'transcript.vtt',
+        'translation_en.txt', 'translation_en.json', 'translation_en.srt', 'translation_en.vtt',
+        'summary.md', 'summary.json',
+    )} <= actual.keys()
+    metadata_file = f'{prefix}/transcript.json'
+    exported = json.loads(actual[metadata_file])
+    original = json.loads(baseline[metadata_file])
+    assert exported.pop('processing_metadata') == {'warnings': retained + [notice]}
+    original.pop('processing_metadata')
+    assert exported == original and exported['segments'] == segments
+    for name in baseline.keys() - {'batch-report.json', metadata_file}:
+        assert actual[name] == baseline[name], name
     assert batch_store.get(BATCH) == journal_before
     with library._transaction() as conn:
         assert [tuple(row) for row in conn.execute('SELECT * FROM transcripts ORDER BY id')] == before
