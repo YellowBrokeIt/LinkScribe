@@ -969,11 +969,40 @@ def _process_batch(batch_id: str, items: list[Source], mode: str, language: str,
         batch.stage = f"Processing {index + 1} of {len(items)}: {source.provider}"
         # If a crash occurred after the transcript was saved but before the
         # journal acknowledged it, skip costly retranscription on recovery.
-        with lock:
-            saved = library.get(job_id)
-            if saved is not None:
-                _complete_job(job_id, saved, "Restored completed transcript from library")
-        if saved is not None:
+        saved = None
+        unreadable = False
+        # A terminal failure must remain terminal even if a record exists.
+        # A damaged saved record must not cause retranscription or stop later
+        # items from running. Unexpected database failures still propagate.
+        if old["status"] != "error":
+            with lock:
+                try:
+                    saved = library.get(job_id)
+                except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
+                    unreadable = True
+                except sqlite3.OperationalError as exc:
+                    # sqlite3 can report invalid TEXT as an OperationalError
+                    # without an SQLite error code (rather than UnicodeError).
+                    if (getattr(exc, "sqlite_errorcode", None) is not None
+                            or not str(exc).startswith("Could not decode to UTF-8 column ")):
+                        raise
+                    unreadable = True
+                if saved is not None:
+                    # Even parseable JSON can contain the wrong top-level
+                    # shape. Do not publish a broken preview or export as done.
+                    if (not isinstance(saved["segments"], list)
+                            or any(not isinstance(segment, dict) or not isinstance(segment.get("text"), str)
+                                   for segment in saved["segments"])
+                            or not isinstance(saved["translations"], dict)
+                            or (saved["summary"] is not None and not isinstance(saved["summary"], dict))):
+                        unreadable = True
+                    else:
+                        _complete_job(job_id, saved, "Restored completed transcript from library")
+        if unreadable:
+            _set(job_id, status="error", stage="Saved transcript unreadable",
+                 error="Saved transcript data could not be read; the library record was not changed.",
+                 library_id="", warnings=[], finished_at=time.time())
+        elif saved is not None:
             pass  # Already published under the deletion lock above.
         elif old["status"] == "done":
             # A completed journal entry whose record is missing was deleted by
