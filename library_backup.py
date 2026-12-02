@@ -165,12 +165,26 @@ def _read_backup_row(row: Any) -> dict[str, Any]:
     return record
 
 
+def _decode_backup_text(raw: bytes) -> str:
+    # SQLite's default decoder raises OperationalError while fetching a row,
+    # before the per-record validation can report a damaged library. Keep
+    # strict decoding, but classify only this specific failure as a conflict.
+    try:
+        return raw.decode("utf-8", errors="strict")
+    except UnicodeDecodeError as exc:
+        raise BackupInconsistent(
+            "A saved transcript has inconsistent backup data: invalid stored Unicode text. "
+            "No records were changed. Use the local SQLite backup procedure to preserve the library."
+        ) from exc
+
+
 def write_backup(stream: BinaryIO) -> int:
     """Write a snapshot to an empty seekable stream owned by the caller."""
     digest = hashlib.sha256()
     size = count = 0
     conn = library._connect()
     try:
+        conn.text_factory = _decode_backup_text
         conn.execute("BEGIN")
         with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zipout:
             with zipout.open("transcripts.json", "w") as member:
