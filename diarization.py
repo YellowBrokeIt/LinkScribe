@@ -161,10 +161,30 @@ def _encoder(cache_dir: str):
                                  huggingface_cache_dir=str(root / "hub")))
 
 
+def _embedding_rows(vectors, batch_size, expected_width=None):
+    """Keep the acoustic batch axis intact; never reshape across windows."""
+    import numpy as np
+
+    if vectors.ndim == 3 and vectors.shape[1] == 1:
+        vectors = vectors[:, 0, :]
+    if (vectors.ndim != 2 or vectors.shape[0] != batch_size or
+            vectors.shape[1] == 0 or vectors.dtype.kind != "f" or
+            (expected_width is not None and vectors.shape[1] != expected_width)):
+        raise DiarizationError("The speaker model returned an invalid embedding batch shape or type.")
+    with np.errstate(over="ignore", invalid="ignore"):
+        norms = np.linalg.norm(vectors, axis=1)
+    if (not np.isfinite(vectors).all() or not np.isfinite(norms).all() or
+            (norms <= 1e-12).any()):
+        raise DiarizationError("The speaker model returned invalid embeddings.")
+    return vectors
+
+
 def embed_windows(audio, windows, config, cache_dir):
     import numpy as np
     import torch
 
+    if not windows:
+        raise DiarizationError("No acoustic windows were supplied for embedding.")
     encoder = _encoder(str(cache_dir))
     previous_threads = torch.get_num_threads()
     result = []
@@ -179,13 +199,13 @@ def embed_windows(audio, windows, config, cache_dir):
                 for index, item in enumerate(batch):
                     waveforms[index, :lengths[index]] = torch.from_numpy(audio[item["start"]:item["end"]])
                 vectors = encoder.encode_batch(waveforms, torch.tensor(lengths) / width)
-                result.append(vectors.detach().cpu().numpy().reshape(len(batch), -1))
+                rows = _embedding_rows(vectors.detach().cpu().numpy(), len(batch),
+                                       result[0].shape[1] if result else None)
+                result.append(rows)
     finally:
         torch.set_num_threads(previous_threads)
     embeddings = np.concatenate(result, axis=0)
     norms = np.linalg.norm(embeddings, axis=1)
-    if not np.isfinite(embeddings).all() or (norms <= 1e-12).any():
-        raise DiarizationError("The speaker model returned invalid embeddings.")
     return embeddings / norms[:, None]
 
 

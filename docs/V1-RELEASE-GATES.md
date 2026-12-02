@@ -1109,3 +1109,8 @@ Exact parent `f0033e3` [platform workflow 46913379709](https://github.com/Yellow
 ## Bounded speaker provenance and complete acoustic evidence — 2 December 2026
 
 Exact parent `ff37b86` [platform workflow 46925274915](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/46925274915) completed successfully. Candidate streams existing model fingerprints in 1 MiB blocks, surfaces unreadable cache files via the optional error adapter, and rejects incomplete acoustic decisions or invalid region references instead of extending labels across missing evidence. Exact-function local replay: 7 failed/1 passed before; 8 passed after. A real synthetic 64 MiB file produced identical SHA-256 with 64.006 MiB versus 2.007 MiB Python traced peak allocation. No actual model inference, full app or whole-machine resource approval. No gate changed. [Evidence](speaker-evidence-bounds-2026-12-02/README.md).
+
+
+## Speaker embedding batch admission — 2 December 2026
+
+The exact parent `74ab712` unconditionally reshaped returned embeddings, admitting malformed batch axes and nonfloat/overflowing vectors. Candidate validates one finite floating vector per window, stable nonempty width, and nonzero finite norms before clustering. No empty-window model load; valid geometry, padding and CPU thread restoration unchanged. Local exact-function regression replay: 11 failed/6 passed before; 17 passed after, including real CPU Torch tensor operations with a mocked encoder. No real acoustic inference, full app or measured resource approval. No acceptance gate changed. [Evidence](speaker-embedding-admission-2026-12-02/README.md).
