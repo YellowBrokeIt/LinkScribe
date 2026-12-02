@@ -1025,3 +1025,7 @@ The prior individual-record highlight recovery missed the batch ZIP snapshot's s
 ## Optional processing provenance read isolation — 2 December 2026
 
 Real SQLite optional metadata damage could make intact transcript records unreadable or unsafe to serialize in ordinary and batch reads. Shared projection and a validated read-only recovery view preserve readable warnings and core content with explicit notice; raw backup, edit and write validation remain unchanged. Local exact-function SQLite replay: 11 failed/5 passed before, 16 passed after; UTF-8/UTF-16 and raw data/journal preservation verified. Direct checkout blocked by DNS; full HTTP/browser/hosted and prior semantic/provider/resource verification remain open. No release gate weakened. [Evidence](processing-metadata-read-damage-2026-12-02/README.md).
+
+## Non-destructive editing with damaged provenance — 2 December 2026
+
+Invalid UTF-8 optional metadata caused title-only saves to fail; source changes with malformed metadata could raise uncaught exceptions. Candidate avoids decoding optional provenance on title-only edits and validates raw metadata for real source changes, returning existing edit conflict without mutating raw data. Exact-function SQLite replay: 6 failed/3 passed before, 9 passed after. Raw derived fields and batch journal preserved; healthy edits in UTF-8/UTF-16 verified. Direct checkout still blocked by DNS; full HTTP/browser/hosted and prior semantic/provider/resource gates remain open. No acceptance requirement weakened. [Evidence](metadata-edit-damage-2026-12-02/README.md).
