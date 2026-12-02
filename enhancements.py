@@ -872,6 +872,27 @@ def _copied_translation_batch(cores: list[str], translated: list[str],
                        for char in run if char.isalpha()) for run in runs) >= 6
 
 
+def _partial_copied_translation_indices(cores, translated, source, target):
+    """Find unchanged source-language prose amid otherwise changed entries.
+
+    Use the established conservative copy criterion per entry; short terms,
+    names and already-target-language passages are not recovery candidates.
+    Entirely unchanged batches retain their existing handling.
+    """
+    if len(cores) != len(translated) or all(
+            " ".join(a.split()) == " ".join(b.split()) for a, b in zip(cores, translated)):
+        return []
+    return [i for i, (a, b) in enumerate(zip(cores, translated))
+            if _copied_translation_batch([a], [b], source, target)]
+
+
+def _partial_copied_translation_error() -> EnhancementError:
+    return EnhancementError(
+        "The translation left source-language prose unchanged in some segments. "
+        "It was not saved as a completed translation; the original transcript remains available."
+    )
+
+
 def _near_copied_translation(original: str, translated: str,
                              source: str | None, target: str) -> bool:
     """Detect a long source-language copy with minor edits (not translation).
@@ -1008,6 +1029,9 @@ def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, 
             and all(" ".join(before["text"].split()) == " ".join(after["text"].split())
                     for before, after in zip(segments, results))):
         raise _unchanged_translation_error(target)
+    if _partial_copied_translation_indices([item["text"] for item in segments],
+                                           [item["text"] for item in results], source, target):
+        raise _partial_copied_translation_error()
     if _near_copied_translation_batch([item["text"] for item in segments],
                                       [item["text"] for item in results], source, target):
         raise _near_copied_translation_error()
@@ -1588,7 +1612,7 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
             response = _ollama({"task": "translation", "messages": request_messages,
                                 "response_schema": schema})
             translated = response.get("translations") if isinstance(response, dict) else None
-            if (not isinstance(translated, list) or len(translated) != len(batch)
+            if (not isinstance(translated, list) or len(translated) != len(cores)
                     or any(not isinstance(x, str) or not x.strip() for x in translated)):
                 raise EnhancementError("Ollama could not return the expected number of translations. Try a better language model.")
             for text in translated:
@@ -1607,6 +1631,25 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
         )
         name_mask = (_protect_collapsed_greek_names(cores, translated, whole_segments, source, target)
                      if not retry_used and not reference_hint else None)
+        partial_indices = _partial_copied_translation_indices(cores, translated, source, target)
+        partial_original = None
+        if partial_indices and not (copied or near_copied or repeated or reference_hint
+                                    or name_mask is not None or duration_recovery):
+            if retry_used:
+                raise _partial_copied_translation_error()
+            # Recover only unchanged prose, not entries the first response
+            # already translated. The same phase-wide single retry applies.
+            partial_original = (cores, translated[:])
+            cores = [cores[i] for i in partial_indices]
+            translated = [translated[i] for i in partial_indices]
+            whole_segments = [whole_segments[i] for i in partial_indices]
+            numeric_guidance = _translation_numeric_guidance(cores, source, target)
+            messages = [messages[0], {"role": "user", "content": f"Translate each text into {target_name}. Keep all content, never summarize. JSON input: {_translation_json(cores)}"}]
+            schema = {**schema, "properties": {"translations": {
+                **schema["properties"]["translations"],
+                "minItems": len(cores), "maxItems": len(cores),
+            }}}
+            copied = True
         if (copied or near_copied or repeated) and retry_used:
             if copied:
                 raise _unchanged_translation_error(target)
@@ -1701,6 +1744,13 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                 raise _near_copied_translation_error()
             if _repeated_translation_batch(cores, translated, source, target):
                 raise _repeated_translation_error()
+        if partial_original is not None:
+            cores, initial = partial_original
+            for i, text in zip(partial_indices, translated):
+                initial[i] = text
+            translated = initial
+        if _partial_copied_translation_indices(cores, translated, source, target):
+            raise _partial_copied_translation_error()
         for (index, leading, _core, trailing), text in zip(batch, translated):
             lengths[index] = _append_translation_part(
                 translations[index], lengths[index], leading + text.strip() + trailing)
