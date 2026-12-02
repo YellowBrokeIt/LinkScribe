@@ -889,6 +889,23 @@ def _unchanged_translation_error(target: str) -> EnhancementError:
     )
 
 
+def _check_translation_segment_length(length: int) -> None:
+    # Match the existing per-segment character limit of library backups.
+    # Fragment byte limits alone cannot bound the reassembled result.
+    if length > 25000:
+        raise EnhancementError(
+            "The translation exceeds the saved transcript segment limit. "
+            "It was not saved as a completed translation; the original transcript remains available."
+        )
+
+
+def _append_translation_part(parts: list[str], length: int, part: str) -> int:
+    length += len(part)
+    _check_translation_segment_length(length)
+    parts.append(part)
+    return length
+
+
 def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, Any]],
                         source: str | None, target: str) -> list[dict[str, Any]]:
     """Do not advertise a copied transcript as a separate language result.
@@ -899,6 +916,8 @@ def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, 
     Numeric/punctuation-only input needs no lexical translation. A changed
     response still needs review for language and meaning.
     """
+    for item in results:
+        _check_translation_segment_length(len(item["text"]))
     if (source in {"en", "el"} and source != target
             and any(char.isalpha() for segment in segments for char in segment["text"])
             and len(segments) == len(results)
@@ -1428,18 +1447,21 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
         results = []
         for segment in segments:
             parts: list[str] = []
+            length = 0
             for fragment in _translation_fragments(segment["text"]):
                 if not fragment.strip():
-                    parts.append(fragment)
+                    length = _append_translation_part(parts, length, fragment)
                     continue
                 leading = fragment[:len(fragment) - len(fragment.lstrip())]
                 trailing = fragment[len(fragment.rstrip()):]
                 core_end = len(fragment) - len(trailing) if trailing else len(fragment)
                 core = fragment[len(leading):core_end]
-                parts.append(leading + _translate_plain_fragment(core, source, target, profile) + trailing)
+                length = _append_translation_part(
+                    parts, length, leading + _translate_plain_fragment(core, source, target, profile) + trailing)
             results.append({**segment, "text": "".join(parts) if parts else segment["text"]})
         return _translation_result(segments, results, source, target)
     translations: list[list[str]] = [[] for _segment in segments]
+    lengths = [0] * len(segments)
     batch: list[tuple[int, str, str, str]] = []
     context_guidance = (
         _translation_context_guidance(segments, source, target)
@@ -1595,7 +1617,8 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
             if _repeated_translation_batch(cores, translated, source, target):
                 raise _repeated_translation_error()
         for (index, leading, _core, trailing), text in zip(batch, translated):
-            translations[index].append(leading + text.strip() + trailing)
+            lengths[index] = _append_translation_part(
+                translations[index], lengths[index], leading + text.strip() + trailing)
         batch.clear()
 
     for index, segment in enumerate(segments):
@@ -1604,7 +1627,7 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                 # Flush earlier fragments for this segment before preserving a
                 # whitespace-only run in its original position.
                 finish_batch()
-                translations[index].append(fragment)
+                lengths[index] = _append_translation_part(translations[index], lengths[index], fragment)
                 continue
             leading = fragment[:len(fragment) - len(fragment.lstrip())]
             trailing = fragment[len(fragment.rstrip()):]

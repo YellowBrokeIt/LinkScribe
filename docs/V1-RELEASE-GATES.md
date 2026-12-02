@@ -1070,3 +1070,8 @@ Exact parent `712408e` [PR matrix 46832849167](https://github.com/YellowBrokeIt/
 ## Speech recognition output admission — 2 December 2026
 
 Exact parent `25774bc` [PR matrix 46841058739](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/46841058739) completed successfully. ASR admission now enforces existing restorable nonblank text, segment count and language bounds before optional timing or saving, with readable errors for malformed output. Exact-function local mocked decoder/model replay: 11 failed/3 passed before; 14 passed after. No real inference, full app or resource verification of the candidate. No gate changed. [Evidence](asr-admission-2026-12-02/README.md).
+
+
+## Restorable translation assembly bounds — 2 December 2026
+
+Exact parent `eda36f1` [platform workflow 46849396958](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/46849396958) completed successfully. Individually bounded model replies could assemble a translation segment exceeding the existing strict backup contract. The candidate stops both Ollama assembly paths before appending oversized results, counts original separators, and validates all translated final segments including Marian. No truncation or changed source timing; the existing optional-enhancement error path retains the original. Exact-function local adapter replay with actual fragmenter and backup segment/timestamp validators: 5 failed/2 passed before; 7 passed after, plus 10 focused guard/accumulator checks. No full module, HTTP/SQLite, real inference or resource verification. No gate changed. [Evidence](translation-segment-bound-2026-12-02/README.md).
