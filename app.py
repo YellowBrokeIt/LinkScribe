@@ -284,27 +284,58 @@ def _guarded_worker(job_id: str, worker, *args: Any) -> None:
 def _captions(video_id: str, language: str) -> tuple[list[dict[str, Any]], str]:
     from youtube_transcript_api import YouTubeTranscriptApi
 
+    def primary_language(track):
+        return track.language_code.lower().replace("_", "-").split("-", 1)[0]
+
     tracks = list(YouTubeTranscriptApi().list(video_id))
     if language == "auto":
         # Prefer creator captions over machine-generated captions. Otherwise
-        # favor English/Greek when the video has multiple separate tracks.
-        tracks.sort(key=lambda track: (track.is_generated, track.language_code not in ("en", "el")))
+        # favor English/Greek (including regional variants).
+        tracks.sort(key=lambda track: (track.is_generated, primary_language(track) not in ("en", "el")))
     else:
-        tracks = [track for track in tracks if track.language_code == language or track.language_code.startswith(language + "-")]
+        tracks = [track for track in tracks if primary_language(track) == language]
         tracks.sort(key=lambda track: track.is_generated)
 
     if not tracks:
         raise ReadableError("No accessible captions were found for the selected language.")
-    track = tracks[0]
-    result = track.fetch()
-    segments = [
-        {"start": round(float(s.start), 3), "end": round(float(s.start + max(s.duration, 0.1)), 3), "text": html.unescape(s.text).strip()}
-        for s in result
-        if s.text.strip()
-    ]
-    if not segments:
-        raise ReadableError("The caption track is empty.")
-    return segments, track.language_code
+    # Only try another listed track after a successful but empty fetch. A
+    # provider access failure propagates; do not retry around restrictions.
+    for track in tracks:
+        segments = []
+        for cue in track.fetch():
+            if not isinstance(cue.text, str):
+                raise ReadableError("The caption track contains invalid text.")
+            text = html.unescape(cue.text).strip()
+            if not text:
+                continue
+            start, duration = cue.start, cue.duration
+            if (not isinstance(start, Real) or isinstance(start, bool) or
+                    not isinstance(duration, Real) or isinstance(duration, bool)):
+                raise ReadableError("The caption track contains invalid timestamps.")
+            try:
+                start, duration = float(start), float(duration)
+            except (ValueError, OverflowError) as exc:
+                raise ReadableError("The caption track contains invalid timestamps.") from exc
+            if not math.isfinite(start) or not math.isfinite(duration) or start < 0 or duration < 0:
+                raise ReadableError("The caption track contains invalid timestamps.")
+            if start >= MAX_SECONDS or start + duration > MAX_SECONDS:
+                raise ReadableError("The caption track exceeds the 2-hour limit.")
+            # Match the existing restorable segment bounds, never truncate
+            # a caption or silently omit its nonblank text.
+            if len(text) > 25000 or len(segments) >= 30000:
+                raise ReadableError("The caption track exceeds the supported transcript size.")
+            try:
+                text.encode("utf-8")
+            except UnicodeError as exc:
+                raise ReadableError("The caption track contains invalid text.") from exc
+            end = min(MAX_SECONDS, start + max(duration, 0.1))
+            public_start, public_end = round(start, 3), round(end, 3)
+            if public_end <= public_start:
+                public_start, public_end = start, end
+            segments.append({"start": public_start, "end": public_end, "text": text})
+        if segments:
+            return segments, track.language_code
+    raise ReadableError("The caption track is empty.")
 
 
 def _download_source_audio(job_id: str, source: Source) -> tuple[Path, str]:
