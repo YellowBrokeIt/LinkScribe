@@ -123,9 +123,12 @@ class _TimingAdapter:
         return self.alignment
 
 
-def _conflicts(segments):
-    return {index for i, (left, right) in enumerate(zip(segments, segments[1:]))
-            if right["start"] < left["end"] - 1e-9 for index in (i, i + 1)}
+def _conflicts(segments, edges=None):
+    if edges is None:
+        edges = range(len(segments) - 1)
+    return {index for i in edges
+            if segments[i + 1]["start"] < segments[i]["end"] - 1e-9
+            for index in (i, i + 1)}
 
 
 def _valid_interval(segment, duration):
@@ -143,15 +146,23 @@ def resolve_interval_conflicts(candidates, baseline, duration):
              [s.get("text") for s in candidates] == [s.get("text") for s in baseline],
              "Invalid candidate timing or changed source text")
     output, reverted = deepcopy(candidates), set()
-    for _ in range(len(output) + 1):
-        incident = _conflicts(output)
-        if not incident:
-            return output, reverted
-        _require(bool(incident - reverted), "Conflicting baseline intervals")
-        for index in incident:
+    incident = _conflicts(output)
+    while incident:
+        fresh = incident - reverted
+        _require(bool(fresh), "Conflicting baseline intervals")
+        # Restore the entire frontier before testing any edge, as in the
+        # full-scan algorithm. Already restored baseline intervals never move.
+        for index in fresh:
             output[index].update(start=baseline[index]["start"], end=baseline[index]["end"], _words=[])
-        reverted.update(incident)
-    raise TimingUnavailable("Timing fallback did not converge")
+        reverted.update(fresh)
+        # Only edges touching a changed endpoint can become conflicting.
+        # Previously conflicting edges also touch a fresh endpoint because
+        # two restored baseline intervals cannot conflict. Each endpoint
+        # is restored once, bounding the total edge checks by O(n).
+        edges = {edge for index in fresh for edge in (index - 1, index)
+                 if 0 <= edge < len(output) - 1}
+        incident = _conflicts(output, edges)
+    return output, reverted
 
 
 def project_segments(baseline, raw, adjusted, mapping, windows, duration, bound: Callable) -> TimingResult:
