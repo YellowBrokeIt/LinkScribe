@@ -279,7 +279,7 @@ def get_processing_warnings(identifiers: list[str]) -> dict[str, list[str]]:
                     if not isinstance(metadata, dict):
                         raise ValueError("Invalid metadata object")
                     warnings = metadata.get("warnings", [])
-                    if not isinstance(warnings, list):
+                    if not isinstance(warnings, list) or len(warnings) > 100:
                         raise ValueError("Invalid warnings list")
                 except (ValueError, RecursionError):
                     result[row["id"]] = [notice]
@@ -290,11 +290,22 @@ def get_processing_warnings(identifiers: list[str]) -> dict[str, list[str]]:
                     if not isinstance(warning, str) or not warning.strip():
                         continue
                     try:
-                        warning.encode("utf-8")
-                    except UnicodeError:
+                        _processing_metadata_json({"warnings": [warning]})
+                    except ValueError:
                         damaged = True
                     else:
                         valid.append(warning)
+                # Preserve the legacy blank/nonstring filtering, but enforce
+                # the same provenance bounds as the individual record reader.
+                metadata["warnings"] = valid
+                try:
+                    _processing_metadata_json(metadata)
+                except ValueError:
+                    damaged = True
+                    try:
+                        _processing_metadata_json({"warnings": valid})
+                    except ValueError:
+                        valid = []
                 if damaged:
                     valid.append(notice)
                 result[row["id"]] = list(dict.fromkeys(valid))

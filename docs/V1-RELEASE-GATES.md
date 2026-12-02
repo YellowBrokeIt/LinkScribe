@@ -1029,3 +1029,8 @@ Real SQLite optional metadata damage could make intact transcript records unread
 ## Non-destructive editing with damaged provenance — 2 December 2026
 
 Invalid UTF-8 optional metadata caused title-only saves to fail; source changes with malformed metadata could raise uncaught exceptions. Candidate avoids decoding optional provenance on title-only edits and validates raw metadata for real source changes, returning existing edit conflict without mutating raw data. Exact-function SQLite replay: 6 failed/3 passed before, 9 passed after. Raw derived fields and batch journal preserved; healthy edits in UTF-8/UTF-16 verified. Direct checkout still blocked by DNS; full HTTP/browser/hosted and prior semantic/provider/resource gates remain open. No acceptance requirement weakened. [Evidence](metadata-edit-damage-2026-12-02/README.md).
+
+
+## Bounded batch warning recovery — 2 December 2026
+
+Saved batch history bypassed existing processing-provenance size and nested-object validation. Candidate enforces existing warning and provenance bounds while preserving legacy filtering, valid independent warnings and raw SQLite rows. Exact-function SQLite replay: 7 failed/3 passed before; 23 passed after including 13 unchanged regressions. Direct checkout still blocked by DNS; full HTTP/browser/hosted verification and all outstanding release gates remain open. No acceptance gate weakened. [Evidence](batch-warning-bounds-2026-12-02/README.md).
