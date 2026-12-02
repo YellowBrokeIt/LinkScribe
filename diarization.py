@@ -128,22 +128,24 @@ def make_windows(regions, config: DiarizationConfig):
     previous_end = 0
     for region_index, region in enumerate(regions):
         start, end = region["start"], region["end"]
-        if (not isinstance(start, int) or not isinstance(end, int) or
+        if (type(start) is not int or type(end) is not int or
                 start < previous_end or end <= start):
             raise DiarizationError("Voice activity detector returned invalid or overlapping regions.")
         previous_end = end
         if end - start < minimum:
             short_regions.append(region_index)
             continue
-        starts = list(range(start, max(start + 1, end - size + 1), hop))
         last_start = max(start, end - size)
+        regular_count = (last_start - start) // hop + 1
         # Near-identical tail windows are not independent cluster support.
-        if last_start - starts[-1] >= hop / 2:
-            starts.append(last_start)
-        for begin in starts:
-            windows.append({"start": begin, "end": min(begin + size, end), "region": region_index})
-        if len(windows) > config.max_windows:
+        add_tail = (last_start - start) % hop >= hop / 2
+        # Enforce the cumulative cap before enumerating or allocating windows.
+        if len(windows) + regular_count + int(add_tail) > config.max_windows:
             raise DiarizationError("Too many speaker windows; try a shorter recording.")
+        for begin in range(start, last_start + 1, hop):
+            windows.append({"start": begin, "end": min(begin + size, end), "region": region_index})
+        if add_tail:
+            windows.append({"start": last_start, "end": end, "region": region_index})
     return windows, short_regions
 
 
