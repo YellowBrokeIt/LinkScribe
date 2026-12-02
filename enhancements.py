@@ -550,6 +550,10 @@ def _translation_number_signature(text: str, language: str | None) -> tuple:
             previous = text[sign_start - 1] if sign_start else ""
             if not previous or not (previous.isalnum() or previous == "_"):
                 sign = "-"
+        # A leading minus may precede a currency symbol rather than a digit.
+        # Bound the lookback and preserve the existing identifier/range rule.
+        if re.search(r"(?<![\w])[-−][€$£][ \u00a0\u202f]{0,3}$", text[max(0, start - 6):start]):
+            sign = "-"
         token = match.group()
         value = _translation_number_value(token, language)
         if value is None:
@@ -587,6 +591,86 @@ def _check_translation_numbers(
             raise EnhancementError(
                 "The translation changed, added, or dropped a numeric value. "
                 "It was not saved as a completed translation; the original transcript remains available."
+            )
+
+
+# Narrow source contract: explicit currency symbols and unambiguous satoshi
+# notation. Target may use equivalent spelled-out units. Do not treat source
+# "pounds" (weight) or singular "sat" (verb) as currency without context.
+_FINANCIAL_PREFIX = re.compile(
+    r"(?<![\w.,+\-−€$£])(?P<sign>[+\-−]?)(?P<symbol>[€$£])"
+    r"[ \u00a0\u202f]{0,3}(?P<inner_sign>[+\-−]?)$"
+)
+_FINANCIAL_SUFFIX = re.compile(
+    r"(?:[ \u00a0\u202f]{0,3}(?P<symbol>[€$£])"
+    r"|[ \u00a0\u202f]{1,3}(?P<word>euros?|eur|ευρώ|ευρω|dollars?|usd|δολάρια|δολάριο|δολαρίων|"
+    r"pounds?|gbp|λίρες|λίρα|λιρών|sats?|satoshis?|σατόσι|σατόσ|σατοσι|σατοσ|σάτς?|σατς?))"
+    r"(?!\w|[.,]\d)", re.IGNORECASE,
+)
+_FINANCIAL_UNITS = {
+    "€": "euro", "euro": "euro", "euros": "euro", "eur": "euro", "ευρώ": "euro", "ευρω": "euro",
+    "$": "dollar", "dollar": "dollar", "dollars": "dollar", "usd": "dollar",
+    "δολάρια": "dollar", "δολάριο": "dollar", "δολαρίων": "dollar",
+    "£": "pound", "pound": "pound", "pounds": "pound", "gbp": "pound", "λίρες": "pound", "λίρα": "pound", "λιρών": "pound",
+    "sat": "satoshi", "sats": "satoshi", "satoshi": "satoshi", "satoshis": "satoshi",
+    "σατόσι": "satoshi", "σατόσ": "satoshi", "σατοσι": "satoshi", "σατοσ": "satoshi",
+    "σάτ": "satoshi", "σατ": "satoshi", "σάτς": "satoshi", "σατς": "satoshi",
+}
+_FINANCIAL_UNITS = {unit.casefold(): name for unit, name in _FINANCIAL_UNITS.items()}
+_EXPLICIT_FINANCIAL_UNITS = frozenset({"€", "$", "£", "sats", "satoshi", "satoshis",
+                                      "σατόσι", "σατόσ", "σατοσι", "σατοσ", "σάτ", "σατ", "σάτσ", "σατσ"})
+
+
+def _financial_value_signature(text: str, language: str, *, explicit_only: bool) -> Counter:
+    values = Counter()
+    suffix_end = 0
+    # Scan numeric tokens once. Repeating a failed greedy amount match from
+    # every digit in a long space-separated run can otherwise become quadratic.
+    for number in _TRANSLATION_NUMBER_PATTERN.finditer(text):
+        start, end = number.span()
+        left = max(0, start - 8)
+        prefix = _FINANCIAL_PREFIX.search(text[left:start])
+        if prefix and left + prefix.start("symbol") >= suffix_end:
+            if end < len(text) and (text[end].isalnum() or text[end] == "_"):
+                continue
+            outer, inner = prefix.group("sign"), prefix.group("inner_sign")
+            if outer and inner:
+                continue  # ambiguous double sign, not an explicit parseable amount
+            unit, sign = prefix.group("symbol"), outer or inner
+        else:
+            sign = text[start - 1] if start and text[start - 1] in "+-−" else ""
+            boundary = start - bool(sign)
+            if boundary and (text[boundary - 1].isalnum() or text[boundary - 1] in "_.,+-−€$£"):
+                continue  # not a standalone number (e.g. a range or identifier)
+            suffix = _FINANCIAL_SUFFIX.match(text, end)
+            if not suffix:
+                continue
+            suffix_end = suffix.end()
+            unit = suffix.group("symbol") or suffix.group("word")
+        unit = unit.casefold()
+        if unit not in _FINANCIAL_UNITS or (explicit_only and unit not in _EXPLICIT_FINANCIAL_UNITS):
+            continue
+        value = _translation_number_value(number.group(), language)
+        if value is not None:
+            values[(_FINANCIAL_UNITS[unit], "-" if sign in {"-", "−"} else "", value)] += 1
+    return values
+
+
+def _check_translation_financial_units(segments, results, source, target):
+    """Keep every explicit source amount attached to its unit, not just its digits.
+
+    This is not a general unit/meaning validator. Do not infer currencies from
+    source prose or reject additional equivalent renderings of untracked units.
+    Occurrence counts allow natural clause reordering, not value/unit swaps.
+    """
+    if {source, target} != {"en", "el"}:
+        return
+    for original, translated in zip(segments, results):
+        before = _financial_value_signature(original["text"], source, explicit_only=True)
+        if before and before - _financial_value_signature(translated["text"], target, explicit_only=False):
+            raise EnhancementError(
+                "The translation changed or dropped an explicit financial amount or its unit. "
+                "The original transcript remains available."
             )
 
 
@@ -932,6 +1016,7 @@ def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, 
         raise _repeated_translation_error()
     _check_translation_scripts(segments, results)
     _check_translation_numbers(segments, results, source, target)
+    _check_translation_financial_units(segments, results, source, target)
     _check_translation_reference_codes(segments, results, source, target)
     _check_translation_duration_roles(segments, results, source, target)
     _check_translation_video_recording_roles(segments, results, source, target)
