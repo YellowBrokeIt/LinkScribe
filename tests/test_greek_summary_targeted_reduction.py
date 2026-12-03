@@ -18,6 +18,12 @@ FAILED_REDUCTION = ('Στις 540.5s, η ομάδα ζήτησε να διαβά
                     'επιβεβαιώθηκαν για βοήθεια, ενώ τρεις άλλοι έ')
 FIRST_INPUT = '842b9c4aa689f5f6896fcf9d65acd9ac60a4d0c62836866c1d352804ae2014b3'
 FAILED_INPUT = 'd9f6f6496ba9315d8c0f60ade83ffdbf937aee895c970c396d25174563dfcde6'
+# Actual b4783de, QA 47003059670, artifact 15670914394. The targeted
+# 909-byte input still failed at the cap; timestamps were copied as events.
+LATEST_FAILED_INPUT = '05b3e4bb301af3c4aab45b594368b42e46a1535aa3241e030cdf63fc31da61bb'
+LATEST_FAILED_REDUCTION = ('Στις 540.5s, η ομάδα ζήτησε ότι οι επισκέπτες μπορούν να διαβάζουν χωρίς να πλησιάζουν '
+                           'υπερβολικά την οθόνη, προτείνοντας μεγαλύτερα γράμματα και έντυπα. Στις 630.5s, '
+                           'δύο εθελοντές επιβεβαιώθηκαν ότι μπορούν να βοηθήσουν')
 
 
 def test_actual_reduction_failure_preserves_final_decisions(monkeypatch):
@@ -45,22 +51,28 @@ def test_actual_reduction_failure_preserves_final_decisions(monkeypatch):
             if digest == FAILED_INPUT:
                 assert len(FAILED_REDUCTION) == 220
                 return result(notes=FAILED_REDUCTION)
-            assert user == '\n\n'.join(selected[6:9])
+            if digest == LATEST_FAILED_INPUT:
+                assert len(LATEST_FAILED_REDUCTION) == 220
+                return result(notes=LATEST_FAILED_REDUCTION)
+            assert user == '\n\n'.join(selected[6:8])
+            system = request['messages'][0]['content']
+            assert 'δεν είναι χρόνοι συμβάντων' in system
+            assert 'Κράτησε πραγματικές ημερομηνίες, ώρες και αποδόσεις λόγου' in system
             # Synthetic reply only to the new, smaller request.
             return result(notes='Ζητήθηκε καλύτερη πρόσβαση. Δύο εθελοντές επιβεβαιώθηκαν, τρεις εκκρεμούν.')
         assert phase == 'synthesis'
         assert user == '\n\n'.join([FIRST_REDUCTION, quote,
-            'Ζητήθηκε καλύτερη πρόσβαση. Δύο εθελοντές επιβεβαιώθηκαν, τρεις εκκρεμούν.', *selected[9:]])
+            'Ζητήθηκε καλύτερη πρόσβαση. Δύο εθελοντές επιβεβαιώθηκαν, τρεις εκκρεμούν.', *selected[8:]])
         return result(summary='Συνθετική δοκιμή.', key_points=['Όχι αξιολόγηση μοντέλου.'])
 
     summary = run_summary(monkeypatch, 'el', segments, respond, events)
-    assert [len(text.encode()) for text in reductions] == [1147, 909]
+    assert [len(text.encode()) for text in reductions] == [1147, 702]
     assert segments == original
     assert [chapter['start'] for chapter in summary['chapters']] == [group[0]['start'] for group in chunks]
     assert evaluator.source_requests_preserve_source(case, chunks, events)
     effective = evaluator.effective_summary_requests(case, events, chunks)
     assert evaluator.synthesis_inputs_preserved(chunks, effective)
-    for suffix in selected[9:]:
+    for suffix in selected[8:]:
         changed = deepcopy(effective)
         changed[-1]['request']['messages'][-1]['content'] = changed[-1]['request']['messages'][-1]['content'].replace(suffix, '')
         assert not evaluator.synthesis_inputs_preserved(chunks, changed)
@@ -70,7 +82,9 @@ def test_actual_reduction_failure_preserves_final_decisions(monkeypatch):
 
 def test_prefix_counts_exact_utf8_and_separators():
     group = ['α' * 100, 'β' * 100, '🙂' * 50, 'last']
-    assert e._compact_reduction_prefix(group, 162) == 3  # 604 bytes
-    assert e._compact_reduction_prefix(group, 165) == 4
+    assert e._compact_reduction_prefix(group, 102) == 2  # 402 bytes
+    assert e._compact_reduction_prefix(group, 103) == 3
+    assert e._compact_reduction_prefix(group, 304) == 3  # 604 bytes
+    assert e._compact_reduction_prefix(group, 305) == 4
     assert e._compact_reduction_prefix(group, 1000) == 4
     assert e._compact_reduction_prefix(['small'], 1) == 1

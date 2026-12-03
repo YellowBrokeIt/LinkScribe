@@ -2298,7 +2298,9 @@ def _greek_compact_summary_prompt(*, include_chapter: bool) -> str:
             if include_chapter else
             "Σύμπτυξε τις σημειώσεις στο notes, δίνοντας προτεραιότητα στις νεότερες διορθώσεις. "
             "Αν υπάρχει αρχικό απόσπασμα, κράτησε την εξήγηση ή διόρθωση ενός "
-            "παρατιθέμενου λάθους, όχι την ανακριβή δήλωση ως γεγονός. ")
+            "παρατιθέμενου λάθους, όχι την ανακριβή δήλωση ως γεγονός. "
+            "Οι χρονικές σημάνσεις της ηχογράφησης δεν είναι χρόνοι συμβάντων: μην τις επαναλαμβάνεις. "
+            "Κράτησε πραγματικές ημερομηνίες, ώρες και αποδόσεις λόγου. ")
     return task + (
         "Μην αντιγράφεις την εισαγωγή ή ολόκληρες προτάσεις. Γράψε τα ουσιώδη γεγονότα "
         "με δικά σου λόγια, σε μία ή δύο πλήρεις σύντομες προτάσεις, περίπου 150 χαρακτήρες. "
@@ -2444,11 +2446,13 @@ def _summary_reduction_groups(notes: list[str], retained_contexts: set[str]):
 def _compact_reduction_prefix(group: list[str], excess: int) -> int:
     """Choose a whole-note prefix using a Greek UTF-8 planning estimate.
 
-    Most Greek letters use two bytes. This is a soft sizing heuristic, not
-    an output bound: actual encoded lengths and the existing round/progress
-    checks still govern admission. Never split or discard an original note.
+    Plan for the prompt's soft 150-character target (about 300 Greek UTF-8
+    bytes), not its 220-character ceiling. This avoids unnecessarily
+    compressing an extra complete note. Actual encoded lengths and existing
+    round/progress checks still govern admission; the hard cap is unchanged.
+    Never split or discard an original note.
     """
-    target = excess + 2 * MAX_COMPACT_SUMMARY_NOTE_CHARS
+    target = excess + 300
     size = 0
     for index, note in enumerate(group, 1):
         size += (2 if index > 1 else 0) + len(note.encode("utf-8"))

@@ -284,7 +284,9 @@ def effective_summary_requests(case, requests, chunks=None):
                 if phase == "map" else
                 "Σύμπτυξε τις σημειώσεις στο notes, δίνοντας προτεραιότητα στις νεότερες διορθώσεις. "
                 "Αν υπάρχει αρχικό απόσπασμα, κράτησε την εξήγηση ή διόρθωση ενός "
-                "παρατιθέμενου λάθους, όχι την ανακριβή δήλωση ως γεγονός. ")
+                "παρατιθέμενου λάθους, όχι την ανακριβή δήλωση ως γεγονός. "
+                "Οι χρονικές σημάνσεις της ηχογράφησης δεν είναι χρόνοι συμβάντων: μην τις επαναλαμβάνεις. "
+                "Κράτησε πραγματικές ημερομηνίες, ώρες και αποδόσεις λόγου. ")
         return task + (
             "Μην αντιγράφεις την εισαγωγή ή ολόκληρες προτάσεις. Γράψε τα ουσιώδη γεγονότα "
             "με δικά σου λόγια, σε μία ή δύο πλήρεις σύντομες προτάσεις, περίπου 150 χαρακτήρες. "
@@ -443,7 +445,7 @@ def synthesis_inputs_preserved(chunks, effective):
                 if retained:
                     # Derive the permitted shortest whole-note prefix directly
                     # from the observed notes, including UTF-8 separators.
-                    needed = projected_size - budget + 440
+                    needed = projected_size - budget + 300
                     count = next((i for i in range(1, len(group) + 1)
                                   if len("\n\n".join(group[:i]).encode("utf-8")) >= needed), len(group))
                     group, untouched = group[:count], group[count:]
