@@ -34,22 +34,22 @@ def install(monkeypatch, replies):
 def test_actual_near_copy_triggers_bounded_recovery(monkeypatch):
     source = segments(SOURCE)
     before = deepcopy(source)
-    calls = install(monkeypatch, [[BROKEN], [GREEK]])
+    calls = install(monkeypatch, [[BROKEN], GREEK.split("\n\n")])
     assert ai.translate_segments(source, "el", "en") == segments(GREEK)
     assert len(calls) == 2 and source == before
-    assert calls[0]["messages"][1] == calls[1]["messages"][1]
-    assert calls[0]["response_schema"] == calls[1]["response_schema"]
+    assert calls[1]["messages"][1]["content"].endswith(ai._translation_json(SOURCE.split("\n\n")))
+    assert calls[1]["response_schema"]["properties"]["translations"]["minItems"] == 2
 
 
 def test_repeated_near_copy_stops(monkeypatch):
-    calls = install(monkeypatch, [[BROKEN], [BROKEN]])
+    calls = install(monkeypatch, [[BROKEN], BROKEN.split("\n\n")])
     with pytest.raises(ai.EnhancementError, match="substantially unchanged"):
         ai.translate_segments(segments(SOURCE), "el", "en")
     assert len(calls) == 2
 
 
 def test_corrected_reply_still_checks_numbers(monkeypatch):
-    calls = install(monkeypatch, [[BROKEN], [GREEK.replace("17", "18")]])
+    calls = install(monkeypatch, [[BROKEN], GREEK.replace("17", "18").split("\n\n")])
     with pytest.raises(ai.EnhancementError, match="numeric value"):
         ai.translate_segments(segments(SOURCE), "el", "en")
     assert len(calls) == 2
@@ -98,7 +98,7 @@ def test_actual_truncated_recovery_stops_before_translating_later_fragments(monk
     source = segments(SOURCE + "\n\n" + SOURCE)
     before = deepcopy(source)
     assert next(ai._translation_fragments(source[0]["text"], ai.MAX_JSON_TRANSLATION_INPUT_BYTES)).strip() == SOURCE
-    calls = install(monkeypatch, [[BROKEN], [TRUNCATED_COPY], [GREEK]])
+    calls = install(monkeypatch, [[BROKEN], [TRUNCATED_COPY, GREEK.split("\n\n")[1]], [GREEK]])
     with pytest.raises(ai.EnhancementError, match="substantially unchanged"):
         ai.translate_segments(source, "el", "en")
     assert len(calls) == 2
@@ -120,7 +120,36 @@ def test_truncated_copy_detector_controls(original, translated, source, target, 
 
 
 def test_initial_truncated_copy_can_use_existing_recovery(monkeypatch):
-    calls = install(monkeypatch, [[TRUNCATED_COPY], [GREEK]])
+    calls = install(monkeypatch, [[TRUNCATED_COPY], GREEK.split("\n\n")])
     assert ai.translate_segments(segments(SOURCE), "el", "en") == segments(GREEK)
     assert len(calls) == 2
-    assert calls[0]["messages"][1] == calls[1]["messages"][1]
+    assert calls[1]["messages"][1]["content"].endswith(ai._translation_json(SOURCE.split("\n\n")))
+
+
+def test_paragraph_retry_rejects_second_paragraph_copy(monkeypatch):
+    calls = install(monkeypatch, [[BROKEN], [GREEK.split("\n\n")[0], SOURCE.split("\n\n")[1]]])
+    with pytest.raises(ai.EnhancementError, match="substantially unchanged"):
+        ai.translate_segments(segments(SOURCE), "el", "en")
+    assert len(calls) == 2
+
+
+def test_paragraph_retry_missing_entry_is_not_saved(monkeypatch):
+    calls = install(monkeypatch, [[BROKEN], [GREEK]])
+    with pytest.raises(ai.EnhancementError, match="expected number"):
+        ai.translate_segments(segments(SOURCE), "el", "en")
+    assert len(calls) == 2
+
+
+def test_paragraph_retry_keeps_exact_separator(monkeypatch):
+    separator = " \r\n \t\r\n\t"
+    source = SOURCE.replace("\n\n", separator)
+    calls = install(monkeypatch, [[BROKEN.replace("\n\n", separator)], GREEK.split("\n\n")])
+    assert ai.translate_segments(segments(source), "el", "en") == segments(GREEK.replace("\n\n", separator))
+    assert len(calls) == 2
+
+
+def test_paragraph_retry_budget_and_boundary_controls():
+    assert ai._near_copy_paragraph_retry("a\nb") is None
+    assert ai._near_copy_paragraph_retry("a" * 480 + "\n\n" + "b" * 480) is None
+    assert ai._near_copy_paragraph_retry("\n\n".join(["word"] * 13)) is None
+    assert ai._near_copy_paragraph_retry("a\n\nb") == (["a", "b"], ["\n\n"])

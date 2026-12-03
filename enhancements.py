@@ -950,6 +950,21 @@ def _near_copied_translation_batch(cores: list[str], translated: list[str],
                for a, b in zip(cores, translated))
 
 
+def _near_copy_paragraph_retry(core: str):
+    """Reframe a copied multi-paragraph entry without adding inference calls.
+
+    Keep every source character, use only existing paragraph boundaries and
+    fall back to the original request when JSON framing exceeds its budget.
+    """
+    pieces = re.split(r"([ \t]*(?:\r?\n[ \t]*){2,})", core)
+    paragraphs, separators = pieces[::2], pieces[1::2]
+    if (not 2 <= len(paragraphs) <= MAX_TRANSLATION_BATCH_ITEMS
+            or any(not part.strip() for part in paragraphs)
+            or len(_translation_json(paragraphs).encode("utf-8")) > MAX_JSON_TRANSLATION_INPUT_BYTES):
+        return None
+    return paragraphs, separators
+
+
 def _near_copied_translation_error() -> EnhancementError:
     return EnhancementError(
         "The translation returned substantially unchanged source-language prose. "
@@ -1696,6 +1711,19 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                            if copied and not reference_hint and name_mask is None else None)
             retry_user = messages[1]
             retry_numeric = numeric_guidance
+            paragraph_retry = None
+            if (near_copied and len(cores) == 1 and not (copied or repeated or reference_hint
+                    or name_mask is not None or duration_recovery)):
+                paragraph_retry = _near_copy_paragraph_retry(cores[0])
+                if paragraph_retry is not None:
+                    original_core = cores[0]
+                    cores, separators = paragraph_retry
+                    retry_user = {"role": "user", "content": f"Translate each text into {target_name}. Keep all content, never summarize. JSON input: {_translation_json(cores)}"}
+                    retry_numeric = _translation_numeric_guidance(cores, source, target)
+                    schema = {**schema, "properties": {"translations": {
+                        **schema["properties"]["translations"],
+                        "minItems": len(cores), "maxItems": len(cores),
+                    }}}
             if masked is not None:
                 protected, ledger = masked
                 reference_hint = ("Copy each [[LSREF_...]] marker verbatim exactly once in its own entry. "
@@ -1723,6 +1751,21 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
             ]
             try:
                 translated = request(retry_messages)
+                if paragraph_retry is not None:
+                    # Reject any still-copied paragraph before reassembly can
+                    # hide it in otherwise target-language prose.
+                    if any(_copied_translation_batch([a], [b], source, target)
+                           or _near_copied_translation(a, b, source, target)
+                           for a, b in zip(cores, translated)):
+                        raise _near_copied_translation_error()
+                    if _repeated_translation_batch(cores, translated, source, target):
+                        raise _repeated_translation_error()
+                    _check_translation_numbers([{"text": part} for part in cores],
+                                               [{"text": part} for part in translated], source, target)
+                    joined = translated[0].strip()
+                    for separator, part in zip(separators, translated[1:]):
+                        joined += separator + part.strip()
+                    cores, translated = [original_core], [joined]
                 if masked is not None:
                     translated = _restore_translation_reference_codes(translated, ledger)
                 if name_mask is not None:
