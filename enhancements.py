@@ -1718,7 +1718,21 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                 if paragraph_retry is not None:
                     original_core = cores[0]
                     cores, separators = paragraph_retry
-                    retry_user = {"role": "user", "content": f"Translate each text into {target_name}. Keep all content, never summarize. JSON input: {_translation_json(cores)}"}
+                    # The actual paragraph-array recovery copied each JSON
+                    # value back into the output array. Change the input
+                    # protocol: send the complete original core as raw prose,
+                    # not another JSON object to echo. Keep the same strict
+                    # output array and all per-paragraph validators.
+                    retry_user = {"role": "user", "content": original_core}
+                    task += (
+                        f"Το μήνυμα χρήστη περιέχει ακριβώς {len(cores)} παραγράφους του πρωτοτύπου. "
+                        "Κάθε παράγραφος αντιστοιχεί σε ένα στοιχείο του πίνακα translations, "
+                        "με την ίδια σειρά. Μετάφρασε όλο το περιεχόμενο κάθε παραγράφου. "
+                        if target == "el" else
+                        f"The user message contains exactly {len(cores)} source paragraphs. "
+                        "Each paragraph corresponds to one item of the translations array, "
+                        "in the same order. Translate every part of each paragraph. "
+                    )
                     retry_numeric = _translation_numeric_guidance(cores, source, target)
                     schema = {**schema, "properties": {"translations": {
                         **schema["properties"]["translations"],

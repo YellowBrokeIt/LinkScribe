@@ -37,7 +37,8 @@ def test_actual_near_copy_triggers_bounded_recovery(monkeypatch):
     calls = install(monkeypatch, [[BROKEN], GREEK.split("\n\n")])
     assert ai.translate_segments(source, "el", "en") == segments(GREEK)
     assert len(calls) == 2 and source == before
-    assert calls[1]["messages"][1]["content"].endswith(ai._translation_json(SOURCE.split("\n\n")))
+    assert calls[1]["messages"][1] == {"role": "user", "content": SOURCE}
+    assert "ακριβώς 2 παραγράφους" in calls[1]["messages"][0]["content"]
     assert calls[1]["response_schema"]["properties"]["translations"]["minItems"] == 2
 
 
@@ -123,7 +124,8 @@ def test_initial_truncated_copy_can_use_existing_recovery(monkeypatch):
     calls = install(monkeypatch, [[TRUNCATED_COPY], GREEK.split("\n\n")])
     assert ai.translate_segments(segments(SOURCE), "el", "en") == segments(GREEK)
     assert len(calls) == 2
-    assert calls[1]["messages"][1]["content"].endswith(ai._translation_json(SOURCE.split("\n\n")))
+    assert calls[1]["messages"][1] == {"role": "user", "content": SOURCE}
+    assert "ακριβώς 2 παραγράφους" in calls[1]["messages"][0]["content"]
 
 
 def test_paragraph_retry_rejects_second_paragraph_copy(monkeypatch):
@@ -146,6 +148,7 @@ def test_paragraph_retry_keeps_exact_separator(monkeypatch):
     calls = install(monkeypatch, [[BROKEN.replace("\n\n", separator)], GREEK.split("\n\n")])
     assert ai.translate_segments(segments(source), "el", "en") == segments(GREEK.replace("\n\n", separator))
     assert len(calls) == 2
+    assert calls[1]["messages"][1]["content"] == source
 
 
 def test_paragraph_retry_budget_and_boundary_controls():
@@ -153,3 +156,43 @@ def test_paragraph_retry_budget_and_boundary_controls():
     assert ai._near_copy_paragraph_retry("a" * 480 + "\n\n" + "b" * 480) is None
     assert ai._near_copy_paragraph_retry("\n\n".join(["word"] * 13)) is None
     assert ai._near_copy_paragraph_retry("a\n\nb") == (["a", "b"], ["\n\n"])
+
+
+@pytest.mark.parametrize("source,target,original,broken,translated,system_marker", [
+    ("en", "el", SOURCE, BROKEN, GREEK, "ακριβώς 2 παραγράφους"),
+    ("el", "en", GREEK.split("\n\n")[0].replace(" Η ομάδα", "\n\nΗ ομάδα"),
+     GREEK.split("\n\n")[0].replace(" Η ομάδα", "\n\nΗ ομάδα").replace("17", "18"),
+     SOURCE.split("\n\n")[0].replace(" The group", "\n\nThe group"), "exactly 2 source paragraphs"),
+], ids=["en-el", "el-en"])
+def test_raw_retry_real_transport_keeps_strict_schema_and_controls(
+        monkeypatch, source, target, original, broken, translated, system_marker):
+    import json
+    calls = []
+    for key in ("LINKSCRIBE_TRANSLATION_MODEL", "LINKSCRIBE_TRANSLATION_BACKEND",
+                "LINKSCRIBE_OLLAMA_MODEL", "LINKSCRIBE_OLLAMA_RETAIN_MODELS"):
+        monkeypatch.delenv(key, raising=False)
+    def respond(path, payload, timeout):
+        calls.append(deepcopy(payload))
+        assert path == "/api/chat"
+        if ai.is_ollama_control_request(payload):
+            assert timeout == 5
+            return {"done": True, "done_reason": "unload"}
+        assert timeout == 240
+        reply = [broken] if len(calls) == 1 else translated.split("\n\n")
+        return {"done": True, "done_reason": "stop", "message": {
+            "content": json.dumps({"translations": reply}, ensure_ascii=False)}}
+    monkeypatch.setattr(ai, "local_ollama_json", respond)
+    data = segments(original)
+    before = deepcopy(data)
+    assert ai.translate_segments(data, target, source) == segments(translated)
+    assert data == before and len(calls) == 3
+    first, retry, unload = calls
+    assert retry["messages"][1] == {"role": "user", "content": original}
+    assert system_marker in retry["messages"][0]["content"]
+    assert "JSON input:" in first["messages"][1]["content"]
+    assert first["model"] == retry["model"] == unload["model"]
+    assert first["options"] == retry["options"] and first["think"] is retry["think"] is False
+    assert retry["format"]["properties"]["translations"] == {
+        "type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 2}
+    assert retry["format"]["required"] == ["translations"]
+    assert retry["format"]["additionalProperties"] is False
