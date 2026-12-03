@@ -1,0 +1,17 @@
+# Direct Greek factual-group summary screen — 3 December 2026
+
+Exact production parent: 0aefa16ac45db781285b16f890c828db91ee6ec9; draft PR #2 remains on that head at the start of this work. The candidate archive manifest and ZIP SHA-256 b3b7a2449b21fe343f09035933fe8083dd071519b5e38efeb46619b6d23155a1 agree. Direct Git access failed with DNS; local source recovered from that archive.
+
+## Actual parent observations
+
+Independent QA [47162024847](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/47162024847): 12/12 translations completed, 8 automatic passes, 4 reviews; the last Greek-to-English output now correctly says entry B-19. Name and other meaning defects remain. Summary only 3/6 structural passes. The workshop Greek case completed in 228.195 s, with 1,070 generated tokens, a 772-character summary and 333 characters of separately generated key points; its key points omit later facts. The Greek quotation/correction case timed out at 240 s. Long English failed at the regular note ceiling; long Greek failed at the compact reduction ceiling. Actual evidence artifacts 15755173018 and 15756161397. The platform matrix, fresh Linux, actual audio upload and candidate archive succeeded; browser run 47162024649 was cancelled during dependency installation, not a pass.
+
+## Isolated implementation
+
+Generate factual groups once, allowing several related sentences per group, then mechanically join every returned group into the existing narrative summary while keeping the same list as key points. Do not copy the old incomplete list or claim the old list is a sufficient summary. The candidate only intercepts the direct Greek request in an isolated evaluation process, with identical source bytes, model, 2,048-token limit, 240-second deadline, transport, original public result schema, duplicate/placeholder checks, chapter start, unload, and unchanged maintained app/evaluator. Incomplete groups, extra fields, invalid types, oversize groups and duplicates fail closed. No extra inference. The candidate intentionally makes the two displayed fields repeat the same content; this is a tradeoff and not adopted in production. Semantic review must check full coverage, corrections, attribution, language, and negation independently; terminal punctuation cannot establish meaning.
+
+## Verification and resource bounds
+
+12 focused synthetic regression cases passed locally, and 219 selected summary tests passed. Both exposed direct Greek fixtures had exact original request text, same non-message/options fields, unchanged key-point field bounds, original chapter timing, exact unload, and identical public summary for equivalent synthetic content. Source/evaluator checks pass. No fresh model inference or full app suite is claimed. Locally tested blobs: tests/qa_direct_greek_facts.py 30f5a2d5ca74efc55c60a747615476161d32df88; tests/test_qa_direct_greek_facts.py 5fc41f9ffbde88fdfd1f0be5e1b68f9fdb632432.
+
+The isolated hosted job runs only the two exposed direct Greek cases through the real application/library/export evaluator, with pinned runtime/model identity and the existing owned-process supervisor (four CPU affinity, 6 GiB sampled summed RSS, 1,800 s including model acquisition). This is not a kernel-enforced memory cap or whole-machine resource approval. Actual generation savings remain unmeasured. No release gate or maintained application file is changed; broader provider, speaker, resource and long-summary blockers remain open.
