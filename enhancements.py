@@ -18,7 +18,8 @@ import urllib.request
 from functools import lru_cache
 from typing import Any
 
-from translation_weekdays import weekday_guidance, weekday_substituted, weekday_recovery_preserved
+from translation_weekdays import (weekday_guidance, weekday_substituted, weekday_recovery_preserved,
+                                  protect_genitive_weekdays, restore_genitive_weekdays)
 
 
 class EnhancementError(Exception):
@@ -1757,6 +1758,12 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
             masked = _protect_translation_reference_codes(cores, whole_segments) if reference_hint else None
             amount_mask = (_protect_financial_amounts(cores, whole_segments, source, target)
                            if copied and not reference_hint and name_mask is None else None)
+            day_mask = None
+            if weekday_recovery and not (copied or near_copied or repeated or reference_hint
+                    or name_mask is not None or duration_recovery or paragraph_recovery or partial_indices):
+                day_mask = protect_genitive_weekdays(cores, whole_segments, source, target)
+                if day_mask and len(_translation_json(day_mask[0]).encode("utf-8")) > MAX_JSON_TRANSLATION_INPUT_BYTES:
+                    day_mask = None
             retry_user = messages[1]
             retry_numeric = numeric_guidance
             paragraph_retry = None
@@ -1805,6 +1812,15 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                 reference_hint = _financial_marker_guidance(amount_ledger, target)
                 retry_numeric = _translation_numeric_guidance(protected, source, target)
                 retry_user = {"role": "user", "content": f"Translate each text into {target_name}. Keep all content, never summarize. JSON input: {_translation_json(protected)}"}
+            if day_mask is not None:
+                protected, day_ledger = day_mask
+                weekday_hint = "Preserve explicitly named weekdays using their protected markers. "
+                inventory = json.dumps([{"id": i, "markers": [marker for marker, _ in entries]}
+                                        for i, entries in enumerate(day_ledger)], separators=(",", ":"))
+                reference_hint = ("Each marker represents an English weekday name. Copy the exact markers once, "
+                                  "in their original order and entry, preserving the associated event. "
+                                  "Do not add other named weekdays. Markers by input id: " + inventory + ". ")
+                retry_user = {"role": "user", "content": f"Translate each text into {target_name}. Keep all content, never summarize. JSON input: {_translation_json(protected)}"}
             retry_messages = [
                 {"role": "system", "content": task + "Preserve names and technical terms. "
                  + context_guidance + weekday_hint + retry_numeric + reference_hint
@@ -1833,6 +1849,11 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                     translated = _restore_translation_reference_codes(translated, ledger)
                 if name_mask is not None:
                     translated = _restore_protected_greek_names(translated, name_ledger)
+                if day_mask is not None:
+                    try:
+                        translated = restore_genitive_weekdays(translated, day_ledger)
+                    except ValueError as exc:
+                        raise EnhancementError(str(exc)) from exc
                 if amount_mask is not None:
                     original_prose = [_FINANCIAL_MARKER.sub("", text) for text in amount_mask[0]]
                     recovered_prose = [_FINANCIAL_MARKER.sub("", text) for text in translated]

@@ -22,10 +22,15 @@ EN_GOOD = EN_BAD.replace("Friday", "Thursday")
 def test_observed_substitution_uses_existing_retry(monkeypatch, original, bad, good, source, target):
     records = segments(original)
     before = deepcopy(records)
-    calls = install(monkeypatch, [[bad], [good]])
+    masked_good = good.replace("Wednesday", "[[LSDAY_A]]").replace("Thursday", "[[LSDAY_B]]") if source == "el" else good
+    calls = install(monkeypatch, [[bad], [masked_good]])
     assert ai.translate_segments(records, target, source) == segments(good)
     assert records == before and len(calls) == 2
-    assert calls[0]['messages'][1] == calls[1]['messages'][1]
+    if source == 'el':
+        assert '[[LSDAY_A]]' in calls[1]['messages'][1]['content']
+        assert '[[LSDAY_B]]' in calls[1]['messages'][1]['content']
+    else:
+        assert calls[0]['messages'][1] == calls[1]['messages'][1]
     assert calls[0]['response_schema'] == calls[1]['response_schema']
     assert all('Preserve explicitly named weekdays' in c['messages'][0]['content'] for c in calls)
 

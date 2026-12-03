@@ -103,3 +103,67 @@ def weekday_substituted(original: str, translated: str, source: str | None, targ
 def weekday_recovery_preserved(original: str, translated: str, source: str, target: str) -> bool:
     """After an observed substitution, require the original named days back."""
     return not (_inventory(original, source)[0] - _inventory(translated, target)[1])
+
+
+_DAY_MARKER = re.compile(r"\[\[LSDAY_[A-Z]\]\]")
+_EL_GENITIVE_END = re.compile(r"^(?:\s*[,.;!?·…:]|\s*$|\s+(?:θα|ηταν|εγινε|γινεται|και|αλλα)\b)")
+
+
+def protect_genitive_weekdays(cores, whole_segments, source, target):
+    """Protect unambiguous Greek genitive weekday occurrences on one retry.
+
+    Decline mixed or uncertain lexical forms, fragment boundaries and marker
+    collisions. English restoration needs no Greek grammatical inflection.
+    Caller enforces the existing serialized input budget.
+    """
+    if (source, target) != ("el", "en") or len(cores) != len(whole_segments):
+        return None
+    if any("lsday" in text.casefold() or "[[" in text or "]]" in text
+           or unicodedata.normalize("NFC", text) != text for text in cores):
+        return None
+    protected, ledger = [], []
+    count = 0
+    for text, whole in zip(cores, whole_segments):
+        parts, entries, end = [], [], 0
+        for match in _WORD.finditer(text):
+            word = _fold(match.group())
+            day = _FORMS["el"].get(word)
+            if day is None:
+                continue
+            before = _fold(text[max(0, match.start() - 96):match.start()])
+            after = _fold(text[match.end():match.end() + 96])
+            near_fragment_edge = not whole and (match.start() < 16 or len(text) - match.end() < 8)
+            if (near_fragment_edge or count >= 26 or day in (4, 6) or not match.group()[0].isupper()
+                    or not word.endswith(("σ", "ου")) or not _EL_GENITIVE_BEFORE.search(before)
+                    or not _EL_GENITIVE_END.match(after)):
+                return None
+            marker = "[[LSDAY_" + chr(ord("A") + count) + "]]"
+            count += 1
+            parts.extend((text[end:match.start()], marker))
+            entries.append((marker, _EN[day]))
+            end = match.end()
+        parts.append(text[end:])
+        protected.append("".join(parts))
+        ledger.append(entries)
+    return (protected, ledger) if count else None
+
+
+def restore_genitive_weekdays(translated, ledger):
+    """Restore only exact ordered marker occurrences; reject extraneous days."""
+    error = "The translation did not preserve protected named weekday markers. The original transcript remains available."
+    if len(translated) != len(ledger):
+        raise ValueError(error)
+    restored = []
+    for text, entries in zip(translated, ledger):
+        if (_DAY_MARKER.findall(text) != [marker for marker, _ in entries]
+                or re.search(r"\w\[\[LSDAY_|\[\[LSDAY_[A-Z]\]\]\w", text)):
+            raise ValueError(error)
+        prose = _DAY_MARKER.sub("", text)
+        if ("lsday" in prose.casefold() or "[[" in prose or "]]" in prose
+                or _inventory(prose, "en")[1]
+                or (entries and not any(c.isalpha() for c in prose))):
+            raise ValueError(error)
+        for marker, day in entries:
+            text = text.replace(marker, day)
+        restored.append(text)
+    return restored
