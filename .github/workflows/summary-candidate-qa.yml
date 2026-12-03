@@ -1,0 +1,82 @@
+name: Isolated summary model comparison
+
+on:
+  push:
+    branches: ['experiment/linkscribe-summary-instruct2507']
+    paths:
+      - '.github/workflows/summary-candidate-qa.yml'
+      - 'tests/qa_summary_candidate.py'
+      - 'tests/run_summary_candidate.sh'
+      - 'tests/test_qa_summary_candidate.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: summary-candidate-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  real-summary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - name: Verify unchanged production parent and supervisor controls
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 57503eadc1101ceac5765adaaf87dc024e5aead7
+          git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/summary-candidate-qa.yml' ':!tests/qa_summary_candidate.py' ':!tests/run_summary_candidate.sh' ':!tests/test_qa_summary_candidate.py' ':!docs/summary-instruct2507-2026-12-03/README.md'
+          PYTHONPATH=tests python -m unittest discover -s tests -p test_qa_summary_candidate.py -v
+          bash -n tests/run_summary_candidate.sh
+      - name: Install unchanged app dependencies and pinned Ollama runtime
+        run: |
+          set -euo pipefail
+          python -m pip install -r requirements.txt httpx
+          runtime_dir="$RUNNER_TEMP/linkscr-ollama"
+          archive="$RUNNER_TEMP/linkscr-ollama.tar.zst"
+          mkdir -p "$runtime_dir"
+          curl --fail --location --retry 2 --max-time 300 \
+            https://github.com/ollama/ollama/releases/download/v0.40.12/ollama-linux-amd64.tar.zst \
+            --output "$archive"
+          printf '%s  %s\n' f8adcb7e08d272283a4bd3abc18cf581afe37e64b2aee04fda4f407f215485ba "$archive" | sha256sum --check
+          tar --zstd -xf "$archive" -C "$runtime_dir" \
+            --exclude='lib/ollama/cuda_v12' --exclude='lib/ollama/cuda_v13' --exclude='lib/ollama/vulkan'
+      - name: Bounded actual candidate summary evaluation
+        env:
+          OLLAMA_HOST: 127.0.0.1:11434
+          OLLAMA_NO_CLOUD: '1'
+          OLLAMA_NUM_PARALLEL: '1'
+          OLLAMA_MAX_LOADED_MODELS: '1'
+          OLLAMA_CONTEXT_LENGTH: '8192'
+          OLLAMA_KEEP_ALIVE: 1m
+          OLLAMA_MODELS: ${{ runner.temp }}/linkscr-summary-models
+          LINKSCRIBE_OLLAMA_MODEL: qwen3:4b-instruct-2507-q4_K_M
+          LINKSCRIBE_OLLAMA_THREADS: '4'
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/linkscr-summary-candidate"
+          python tests/qa_summary_candidate.py --report "$RUNNER_TEMP/linkscr-summary-candidate/resources.json" -- bash tests/run_summary_candidate.sh
+      - name: Preserve bounded owned-fixture server diagnostics
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/linkscr-summary-candidate"
+          if [[ -f "$RUNNER_TEMP/linkscr-summary-ollama.log" ]]; then
+            tail -c 1048576 -- "$RUNNER_TEMP/linkscr-summary-ollama.log" > "$RUNNER_TEMP/linkscr-summary-candidate/ollama-server.log"
+          fi
+      - name: Retain raw evaluation, model identity and resource evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linkscribe-summary-instruct2507-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/linkscr-summary-candidate/*.json
+            ${{ runner.temp }}/linkscr-summary-candidate/ollama-server.log
+          if-no-files-found: warn
+          retention-days: 30
