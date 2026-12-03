@@ -1163,6 +1163,80 @@ def _check_translation_action_contrast(cores, translated, source, target):
         )
 
 
+# Restrict color comparisons to explicitly adjacent, concrete object nouns.
+# A bare color word can be figurative, a surname, or an idiom. Do not infer
+# missing colors, count objects, or claim that this checks general meaning.
+_COLOR_OBJECT_PATTERNS = {
+    "en": {
+        "colors": {"red": "red", "blue": "blue", "green": "green", "yellow": "yellow",
+                   "black": "black", "white": "white"},
+        "objects": {"cable": r"cables?", "folder": r"folders?", "box": r"box(?:es)?",
+                    "book": r"books?", "bag": r"bags?", "shirt": r"shirts?",
+                    "car": r"cars?", "pen": r"pens?", "chair": r"chairs?"},
+    },
+    "el": {
+        "colors": {"red": r"κοκκιν(?:οσ|η|ο|ου|ον|οι|εσ|α|ων|ουσ)", "blue": "μπλε",
+                   "green": r"πρασιν(?:οσ|η|ο|ου|ον|οι|εσ|α|ων|ουσ)",
+                   "yellow": r"κιτριν(?:οσ|η|ο|ου|ον|οι|εσ|α|ων|ουσ)",
+                   "black": r"μαυρ(?:οσ|η|ο|ου|ον|οι|εσ|α|ων|ουσ)",
+                   "white": r"(?:λευκ(?:οσ|η|ο|ου|ον|οι|εσ|α|ων|ουσ)|ασπρ(?:οσ|η|ο|ου|ον|οι|εσ|α|ων|ουσ))"},
+        "objects": {"cable": r"καλωδι(?:ο|ου|α|ων)", "folder": r"φακελ(?:οσ|ο|ου|οι|ουσ|ων)",
+                    "box": r"κουτι(?:ου|α|ων)?", "book": r"βιβλι(?:ο|ου|α|ων)",
+                    "bag": r"τσαντ(?:α|ασ|εσ|ων)", "shirt": r"πουκαμισ(?:ο|ου|α|ων)",
+                    "car": r"αυτοκινητ(?:ο|ου|α|ων)", "pen": r"στυλο", "chair": r"καρεκλ(?:α|ασ|εσ|ων)"},
+    },
+}
+
+
+@lru_cache(maxsize=2)
+def _color_object_pattern(language):
+    vocabulary = _COLOR_OBJECT_PATTERNS[language]
+    def alternatives(field):
+        return "|".join(f"(?P<{field}_{key}>{value})" for key, value in vocabulary[field].items())
+    coordinated = (r"(?P<coordinated>(?:" + "|".join(vocabulary["colors"].values())
+                   + r")[ \t]*(?:,|/|\band\b|\bor\b|\bκαι\b|\bη\b)[ \t]*)?")
+    return re.compile(r"\b" + coordinated + r"(?:" + alternatives("colors")
+                      + r")[ \t]+(?:" + alternatives("objects") + r")\b")
+
+
+def _explicit_color_objects(text, language):
+    normalized = "".join(char for char in unicodedata.normalize("NFKD", text).casefold()
+                         if not unicodedata.combining(char))
+    found = {}
+    for match in _color_object_pattern(language).finditer(normalized):
+        color = next(key[7:] for key, value in match.groupdict().items() if key.startswith("colors_") and value)
+        obj = next(key[8:] for key, value in match.groupdict().items() if key.startswith("objects_") and value)
+        # A coordinated adjective ("red and blue cables") shares the noun.
+        # Mark the object ambiguous rather than treating the last color as
+        # the only source color. Avoid guessing how many objects are meant.
+        if match.group("coordinated"):
+            found.setdefault(obj, set()).update(_COLOR_OBJECT_PATTERNS[language]["colors"])
+        else:
+            found.setdefault(obj, set()).add(color)
+    return found
+
+
+def _translation_color_conflicts(cores, translated, source, target):
+    if {source, target} != {"en", "el"}:
+        return []
+    conflicts = []
+    for index, (before, after) in enumerate(zip(cores, translated)):
+        original = _explicit_color_objects(before, source)
+        result = _explicit_color_objects(after, target)
+        for obj, colors in original.items():
+            if len(colors) == 1 and obj in result and colors.isdisjoint(result[obj]):
+                conflicts.append((index, obj, next(iter(colors))))
+    return conflicts
+
+
+def _check_translation_color_objects(cores, translated, source, target):
+    if _translation_color_conflicts(cores, translated, source, target):
+        raise EnhancementError(
+            "The translation substituted a different explicit object color. "
+            "It was not saved as a completed translation; the original transcript remains available."
+        )
+
+
 def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, Any]],
                         source: str | None, target: str) -> list[dict[str, Any]]:
     """Do not advertise a copied transcript as a separate language result.
@@ -1197,6 +1271,8 @@ def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, 
     _check_translation_entry_roles(segments, results, source, target)
     _check_translation_action_contrast([item["text"] for item in segments],
                                        [item["text"] for item in results], source, target)
+    _check_translation_color_objects([item["text"] for item in segments],
+                                     [item["text"] for item in results], source, target)
     _check_translation_duration_roles(segments, results, source, target)
     _check_translation_video_recording_roles(segments, results, source, target)
     _check_translation_greek_name_roles(segments, results, source, target)
@@ -1821,6 +1897,7 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
         weekday_recovery = [i for i, (a, b) in enumerate(zip(cores, translated))
                             if weekday_substituted(a, b, source, target)]
         action_contrast_recovery = _missing_translation_action_contrast(cores, translated, source, target)
+        color_recovery = _translation_color_conflicts(cores, translated, source, target)
         reference_hint = _translation_reference_retry_hint(
             cores, translated, whole_segments, source, target,
         )
@@ -1837,7 +1914,7 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
         partial_original = None
         if partial_indices and not (copied or near_copied or repeated or reference_hint
                                     or name_mask is not None or duration_recovery or weekday_recovery
-                                    or action_contrast_recovery):
+                                    or action_contrast_recovery or color_recovery):
             if retry_used:
                 raise _partial_copied_translation_error()
             # Recover only unchanged prose, not entries the first response
@@ -1863,7 +1940,7 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
             raise _repeated_translation_error()
         if (copied or near_copied or repeated or reference_hint or name_mask is not None
                 or duration_recovery or paragraph_recovery or weekday_recovery
-                or action_contrast_recovery) and not retry_used:
+                or action_contrast_recovery or color_recovery) and not retry_used:
             retry_used = True
             # One recovery, with the original schema, model and decoding limits.
             # A known code failure may use reversible masking instead of asking
@@ -1888,6 +1965,10 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                 task += ("Διατήρησε ρητά τη διάκριση ανάμεσα στην ενέργεια που έγινε και στην "
                          "ενέργεια που δεν έγινε, μαζί με το σωστό αντικείμενο καθεμιάς. "
                          "Μην μετατρέπεις μια αρνητική δήλωση σε κατάφαση ή ερώτηση. ")
+            if {source, target} == {"en", "el"} and any(_explicit_color_objects(core, source) for core in cores):
+                task += ("Διατήρησε το ακριβές χρώμα κάθε αντικειμένου, χωρίς να αλλάζεις ή να ανταλλάσσεις χρώματα. "
+                         if target == "el" else
+                         "Preserve the exact color of each object; do not substitute or swap colors. ")
             masked = _protect_translation_reference_codes(cores, whole_segments) if reference_hint else None
             amount_mask = (_protect_financial_amounts(cores, whole_segments, source, target)
                            if copied and not reference_hint and name_mask is None else None)
@@ -2027,6 +2108,13 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
             raise _missing_translation_paragraph_error()
         _check_translation_weekdays(cores, translated, source, target)
         _check_translation_action_contrast(cores, translated, source, target)
+        _check_translation_color_objects(cores, translated, source, target)
+        if any(_explicit_color_objects(translated[i], target).get(obj, set()) != {color}
+               for i, obj, color in color_recovery):
+            raise EnhancementError(
+                "The translation recovery did not restore the original object color. "
+                "It was not saved as a completed translation; the original transcript remains available."
+            )
         if weekday_recovery and any(not weekday_recovery_preserved(cores[i], translated[i], source, target)
                                     for i in weekday_recovery):
             raise EnhancementError(
