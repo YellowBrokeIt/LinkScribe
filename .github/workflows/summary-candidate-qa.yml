@@ -1,15 +1,15 @@
-name: Isolated source-ID summary screen
+name: Isolated chronological-window summary screen
 
 on:
   push:
-    branches: ['experiment/linkscribe-source-id-summary-3213bb4']
+    branches: ['experiment/linkscribe-window-summary-3213bb4']
     paths:
       - '.github/workflows/summary-candidate-qa.yml'
       - 'tests/qa_summary_candidate.py'
       - 'tests/run_summary_candidate.sh'
       - 'tests/test_qa_summary_candidate.py'
-      - 'tests/qa_source_id_summary.py'
-      - 'tests/test_qa_source_id_summary.py'
+      - 'tests/qa_window_summary.py'
+      - 'tests/test_qa_window_summary.py'
 
 permissions:
   contents: read
@@ -25,7 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 3
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -33,15 +33,16 @@ jobs:
       - name: Verify unchanged production parent and supervisor controls
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 3213bb4752bae264521ee0009b4647c040465475
-          git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/summary-candidate-qa.yml' ':!tests/qa_summary_candidate.py' ':!tests/run_summary_candidate.sh' ':!tests/test_qa_summary_candidate.py' ':!docs/source-id-summary-screen-2026-12-03/README.md' ':!tests/qa_source_id_summary.py' ':!tests/test_qa_source_id_summary.py'
+          test "$(git rev-parse HEAD^)" = 031488d48ada56e3fe8c1c7319c5f8feaba24f5a
+          test "$(git rev-parse HEAD^^)" = 3213bb4752bae264521ee0009b4647c040465475
+          git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/summary-candidate-qa.yml' ':!tests/qa_summary_candidate.py' ':!tests/run_summary_candidate.sh' ':!tests/test_qa_summary_candidate.py' ':!docs/window-summary-screen-2026-12-03/README.md' ':!tests/qa_window_summary.py' ':!tests/test_qa_window_summary.py'
           PYTHONPATH=tests python -m unittest discover -s tests -p test_qa_summary_candidate.py -v
           bash -n tests/run_summary_candidate.sh
-      - name: Run source-ID regression tests and install pinned Ollama runtime
+      - name: Run window-summary regression tests and install pinned Ollama runtime
         run: |
           set -euo pipefail
           python -m pip install pytest
-          PYTHONPATH=.:tests python -m pytest -q tests/test_qa_source_id_summary.py
+          PYTHONPATH=.:tests python -m pytest -q tests/test_qa_window_summary.py
           runtime_dir="$RUNNER_TEMP/linkscr-ollama"
           archive="$RUNNER_TEMP/linkscr-ollama.tar.zst"
           mkdir -p "$runtime_dir"
@@ -77,7 +78,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: linkscribe-summary-source-ids-${{ github.sha }}
+          name: linkscribe-summary-windows-${{ github.sha }}
           path: |
             ${{ runner.temp }}/linkscr-summary-candidate/*.json
             ${{ runner.temp }}/linkscr-summary-candidate/ollama-server.log

@@ -58,5 +58,5 @@ path = Path(os.environ['RUNNER_TEMP']) / 'linkscr-summary-candidate' / 'model-id
 with path.open('x') as out:
     json.dump({'version': version, 'installed': installed[0]}, out, indent=2)
 PY
-# Isolated source-ID architecture screen on the two exposed long cases; not app QA.
-PYTHONPATH=. python tests/qa_source_id_summary.py --output "$output/summary-evaluation.json"
+# Isolated chronological-window architecture screen on the two exposed long cases; not app QA.
+PYTHONPATH=. python tests/qa_window_summary.py --output "$output/summary-evaluation.json"
