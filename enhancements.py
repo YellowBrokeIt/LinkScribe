@@ -213,6 +213,8 @@ def _ollama(payload: dict[str, Any]) -> Any:
     if not plain_text:
         body["format"] = payload.get("response_schema", "json")
         body["think"] = False
+    elif task == "summary":
+        body["think"] = False
     try:
         phase = _OLLAMA_PHASE.get()
         if phase is not None and phase["task"] == task:
