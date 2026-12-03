@@ -13,6 +13,8 @@ jobs:
     name: Archive exact candidate source
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      artifact-id: ${{ steps.candidate-upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v4
       - name: Build source archive and provenance
@@ -43,6 +45,7 @@ jobs:
           print(json.dumps(manifest, indent=2))
           PY
       - uses: actions/upload-artifact@v4
+        id: candidate-upload
         with:
           name: linkscribe-candidate-${{ github.sha }}
           path: ${{ runner.temp }}/linkscribe-candidate/
@@ -59,9 +62,29 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Validate uploaded artifact identity
+        shell: bash
+        env:
+          CANDIDATE_ARTIFACT_ID: ${{ needs.source-snapshot.outputs.artifact-id }}
+        run: |
+          [[ "$CANDIDATE_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
       - uses: actions/download-artifact@v4
+        id: candidate-download
+        continue-on-error: true
         with:
-          name: linkscribe-candidate-${{ github.sha }}
+          artifact-ids: ${{ needs.source-snapshot.outputs.artifact-id }}
+          path: ${{ runner.temp }}/linkscribe-candidate
+      - name: Prepare one clean download retry
+        if: steps.candidate-download.outcome == 'failure'
+        shell: bash
+        run: |
+          : "${RUNNER_TEMP:?}"
+          rm -rf -- "$RUNNER_TEMP/linkscribe-candidate"
+          sleep 15
+      - uses: actions/download-artifact@v4
+        if: steps.candidate-download.outcome == 'failure'
+        with:
+          artifact-ids: ${{ needs.source-snapshot.outputs.artifact-id }}
           path: ${{ runner.temp }}/linkscribe-candidate
       - name: Verify provenance and install from the downloaded archive
         env:

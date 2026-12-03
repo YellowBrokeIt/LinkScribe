@@ -37,8 +37,8 @@ def test_direct_prompt_distinguishes_heading_and_facts(monkeypatch):
     monkeypatch.setattr(e, '_ollama', respond)
     assert e.summarize_segments(deepcopy(SOURCE), 'el')['summary'] == summary
     assert len(calls) == 1
-    assert 'not merely name the topic' in calls[0]['messages'][0]['content']
-    assert 'do not copy it into summary' in calls[0]['messages'][0]['content']
+    assert 'Η σύνοψη να δηλώνει γεγονότα και όχι απλώς το θέμα' in calls[0]['messages'][0]['content']
+    assert 'μην αντιγράφεις τον τίτλο στο summary' in calls[0]['messages'][0]['content']
 
 
 def test_short_statement_may_serve_as_both_fields(monkeypatch):

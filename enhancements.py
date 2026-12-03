@@ -1824,14 +1824,22 @@ def summarize_segments(segments: list[dict[str, Any]],
                       "Preserve attribution when relevant; do not infer real identities or assign "
                       "unlabeled or uncertain speech to a known speaker. ")
     if len(chunks) == 1:
-        response = _summary_call(
+        direct_system = (
             f"Write a concise factual summary, at most {MAX_SUMMARY_KEY_POINTS} concise key points "
             "and a short chapter title "
             "directly from this transcript. " + grounding +
             "The summary must state the important facts in sentences, not merely name the topic. "
             "Use chapter_title only as a short heading; do not copy it into summary. "
-            "Return only JSON matching the supplied schema.",
-            _summary_excerpt(chunks[0]),
+            "Return only JSON matching the supplied schema."
+        )
+        if source == "el":
+            direct_system = _greek_synthesis_prompt(
+                has_closing_source=False,
+                has_speakers=any(part.get("speaker") for part in chunks[0]),
+                direct=True,
+            )
+        response = _summary_call(
+            direct_system, _summary_excerpt(chunks[0]),
             response_schema=_summary_result_schema(include_chapter=True),
         )
         chapter = {"start": chunks[0][0]["start"],
@@ -2191,12 +2199,17 @@ def _summary_source_chunks(segments: list[dict[str, Any]], *,
     return chunks
 
 
-def _greek_synthesis_prompt(*, has_closing_source: bool, has_speakers: bool) -> str:
-    # The long Greek final call repeatedly times out with the English task
-    # description. Use native, concise instructions, without reducing the
-    # result schema, source budget, generation budget or inference deadline.
-    system = (
+def _greek_synthesis_prompt(*, has_closing_source: bool, has_speakers: bool,
+                            direct: bool = False) -> str:
+    # Both direct and final Greek calls can time out with an English task
+    # description. Keep the native grounding and unchanged inference budgets.
+    source_task = (
+        "Σύνθεσε απευθείας από ολόκληρη την απομαγνητοφώνηση σύντομη πραγματολογική σύνοψη "
+        if direct else
         "Σύνθεσε από όλες τις χρονολογικές σημειώσεις σύντομη πραγματολογική σύνοψη "
+    )
+    system = (
+        source_task +
         f"στο summary και έως {MAX_SUMMARY_KEY_POINTS} βασικά σημεία στο key_points. "
         "Στόχος λίγες σύντομες ολοκληρωμένες προτάσεις στη σύνοψη και μία πρόταση ανά σημείο, "
         "όχι κατά λέξη επανάληψη. Μην παραλείπεις ουσιώδεις όρους για λόγους συντομίας. "
@@ -2211,6 +2224,10 @@ def _greek_synthesis_prompt(*, has_closing_source: bool, has_speakers: bool) -> 
         "παρατίθενται ως λανθασμένα παραδείγματα· κράτησε τη διόρθωση. "
         "Όχι περιγραφή της εργασίας ή του σχήματος, επανάληψη οδηγιών ή γενικά υποκατάστατα. "
     )
+    if direct:
+        system += ("Στο chapter_title γράψε μόνο έναν σύντομο θεματικό τίτλο. "
+                   "Η σύνοψη να δηλώνει γεγονότα και όχι απλώς το θέμα· μην αντιγράφεις τον τίτλο στο summary. "
+                   "Οι χρονικές σημάνσεις της ηχογράφησης δεν δηλώνουν χρόνους συμβάντων. ")
     if has_closing_source:
         system += ("Το αρχικό τελικό απόσπασμα επαναλαμβάνει υλικό της πηγής, δεν είναι νέο γεγονός. "
                    "Χρησιμοποίησέ το για διόρθωση σημειώσεων που συγκρούονται με τα ακριβή γεγονότα. ")
