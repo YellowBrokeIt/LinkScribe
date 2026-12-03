@@ -85,9 +85,36 @@ def test_copy_first_leaves_no_code_retry(monkeypatch):
     monkeypatch.setattr(ai, "MAX_TRANSLATION_BATCH_ITEMS", 1)
     copied = "Η Άννα μίλησε με τους εθελοντές για την τελική έκδοση του καταλόγου."
     calls = install(monkeypatch, [[copied], ["Anna spoke with the volunteers about the final edition of the catalog."], [BROKEN]])
-    with pytest.raises(ai.EnhancementError, match="numeric value"):
+    with pytest.raises(ai.EnhancementError, match="protected reference markers"):
         ai.translate_segments(segments([copied, SOURCE]), "en", "el")
     assert len(calls) == 3
+    assert "[[LSREF_A]]" in calls[-1]["messages"][1]["content"]
+
+
+@pytest.mark.parametrize("reply, error", [
+    (GOOD.replace("B-19", "[[LSREF_A]]"), None),
+    (GOOD.replace("B-19", "[[LSREF_A]]").replace("18:45", "18:54"), "numeric value"),
+    (GOOD.replace("B-19", "[[LSREF_A]][[LSREF_A]]"), "protected reference markers"),
+    (GOOD.replace("B-19", "x[[LSREF_A]]"), "protected reference markers"),
+    (GOOD.replace("B-19", "[[LSREF_A]]") + " [[other]]", "protected reference markers"),
+    (GOOD, "protected reference markers"),
+])
+def test_spent_retry_protects_later_code_without_extra_call(monkeypatch, reply, error):
+    monkeypatch.setattr(ai, "MAX_TRANSLATION_BATCH_ITEMS", 1)
+    copied = "Η Άννα μίλησε με τους εθελοντές για την τελική έκδοση του καταλόγου."
+    first = "Anna spoke with the volunteers about the final edition of the catalog."
+    records = segments([copied, SOURCE])
+    before = deepcopy(records)
+    calls = install(monkeypatch, [[copied], [first], [reply]])
+    if error:
+        with pytest.raises(ai.EnhancementError, match=error):
+            ai.translate_segments(records, "en", "el")
+    else:
+        assert ai.translate_segments(records, "en", "el") == segments([first, GOOD])
+    assert records == before and len(calls) == 3
+    assert "[[LSREF_A]]" in calls[-1]["messages"][1]["content"]
+    assert "B-19" not in calls[-1]["messages"][1]["content"]
+    assert calls[-1]["response_schema"] == calls[0]["response_schema"]
 
 
 def test_long_fragment_retries_only_last_request_and_preserves_separator(monkeypatch):
