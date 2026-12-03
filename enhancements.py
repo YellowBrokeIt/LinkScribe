@@ -1115,6 +1115,54 @@ def _check_translation_weekdays(cores, translated, source, target):
         )
 
 
+def _explicit_english_action_contrast(text: str) -> bool:
+    """Recognize a narrow repeated regular action with explicit past negation.
+
+    This is not a general polarity parser. In particular, do not infer scope
+    from unrelated negative words, irregular verbs or cross-segment context.
+    """
+    for match in re.finditer(
+        r";\s*(?:he|she|they|we|i|you|it)\s+did(?:\s+not|n['’]t)\s+([a-z]+)\b",
+        text, re.IGNORECASE,
+    ):
+        prefix = re.split(r"[.!?;\n]", text[:match.start()])[-1]
+        if re.search(r"\b(?:not|never|no)\b|n['’]t\b", prefix, re.IGNORECASE):
+            continue
+        verb = match.group(1).lower()
+        past = verb + ("d" if verb.endswith("e") else "ed")
+        if re.search(r"\b" + re.escape(past) + r"\b", prefix, re.IGNORECASE):
+            return True
+    return False
+
+
+def _missing_translation_action_contrast(cores, translated, source, target):
+    if (source, target) != ("en", "el"):
+        return False
+    for before, after in zip(cores, translated):
+        if not _explicit_english_action_contrast(before):
+            continue
+        normalized = "".join(char for char in unicodedata.normalize("NFKD", after).casefold()
+                             if not unicodedata.combining(char))
+        # Allow common explicit negation and lexical contrast paraphrases.
+        # Presence is necessary for this narrow heuristic, not sufficient
+        # evidence that the actual negative action or its object is correct.
+        if not re.search(
+            r"\b(?:δεν|δε|μην|μη|ουτε|οχι|χωρισ|αντι|μονο|μονον|αλλα|εκτοσ|παρα|"
+            r"αποκλειστικα|καθολου|ποτε|αποφυγ\w*|απεφυγ\w*|ανεπαφ\w*|αθικτ\w*)\b",
+            normalized,
+        ):
+            return True
+    return False
+
+
+def _check_translation_action_contrast(cores, translated, source, target):
+    if _missing_translation_action_contrast(cores, translated, source, target):
+        raise EnhancementError(
+            "The translation may have lost an explicit contrast between a completed and a negated action. "
+            "It was not saved as a completed translation; the original transcript remains available."
+        )
+
+
 def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, Any]],
                         source: str | None, target: str) -> list[dict[str, Any]]:
     """Do not advertise a copied transcript as a separate language result.
@@ -1147,6 +1195,8 @@ def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, 
     _check_translation_financial_units(segments, results, source, target)
     _check_translation_reference_codes(segments, results, source, target)
     _check_translation_entry_roles(segments, results, source, target)
+    _check_translation_action_contrast([item["text"] for item in segments],
+                                       [item["text"] for item in results], source, target)
     _check_translation_duration_roles(segments, results, source, target)
     _check_translation_video_recording_roles(segments, results, source, target)
     _check_translation_greek_name_roles(segments, results, source, target)
@@ -1770,6 +1820,7 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
         duration_recovery = _duration_recovery_pairs(cores, translated, whole_segments, source, target)
         weekday_recovery = [i for i, (a, b) in enumerate(zip(cores, translated))
                             if weekday_substituted(a, b, source, target)]
+        action_contrast_recovery = _missing_translation_action_contrast(cores, translated, source, target)
         reference_hint = _translation_reference_retry_hint(
             cores, translated, whole_segments, source, target,
         )
@@ -1785,7 +1836,8 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                               and _near_copy_paragraph_retry(cores[0]) is not None)
         partial_original = None
         if partial_indices and not (copied or near_copied or repeated or reference_hint
-                                    or name_mask is not None or duration_recovery or weekday_recovery):
+                                    or name_mask is not None or duration_recovery or weekday_recovery
+                                    or action_contrast_recovery):
             if retry_used:
                 raise _partial_copied_translation_error()
             # Recover only unchanged prose, not entries the first response
@@ -1810,7 +1862,8 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                 raise _near_copied_translation_error()
             raise _repeated_translation_error()
         if (copied or near_copied or repeated or reference_hint or name_mask is not None
-                or duration_recovery or paragraph_recovery or weekday_recovery) and not retry_used:
+                or duration_recovery or paragraph_recovery or weekday_recovery
+                or action_contrast_recovery) and not retry_used:
             retry_used = True
             # One recovery, with the original schema, model and decoding limits.
             # A known code failure may use reversible masking instead of asking
@@ -1830,6 +1883,11 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                          if target == "el" else
                          "Express elapsed time using a duration verb, e.g. took or lasted, not a start verb. "
                          "Preserve the tense and negation of each action. ")
+            if (source, target) == ("en", "el") and any(
+                    _explicit_english_action_contrast(core) for core in cores):
+                task += ("Διατήρησε ρητά τη διάκριση ανάμεσα στην ενέργεια που έγινε και στην "
+                         "ενέργεια που δεν έγινε, μαζί με το σωστό αντικείμενο καθεμιάς. "
+                         "Μην μετατρέπεις μια αρνητική δήλωση σε κατάφαση ή ερώτηση. ")
             masked = _protect_translation_reference_codes(cores, whole_segments) if reference_hint else None
             amount_mask = (_protect_financial_amounts(cores, whole_segments, source, target)
                            if copied and not reference_hint and name_mask is None else None)
@@ -1968,6 +2026,7 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
         if _missing_translation_paragraphs(cores, translated, source, target):
             raise _missing_translation_paragraph_error()
         _check_translation_weekdays(cores, translated, source, target)
+        _check_translation_action_contrast(cores, translated, source, target)
         if weekday_recovery and any(not weekday_recovery_preserved(cores[i], translated[i], source, target)
                                     for i in weekday_recovery):
             raise EnhancementError(
