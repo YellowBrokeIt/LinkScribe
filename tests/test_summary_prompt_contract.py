@@ -109,7 +109,7 @@ def test_notes_reduction_and_final_keep_complete_inputs_coordinates_and_unloads(
     def respond(stage, body):
         if stage == "notes":
             prefix = f"NOTE_{len(notes)} "
-            note = prefix + "α" * (420 - len(prefix))
+            note = prefix + "α" * (419 - len(prefix)) + "."
             notes.append(note)
             return {"notes": note, "chapter_title": f"Section {len(notes)}"}
         if stage == "reduce":

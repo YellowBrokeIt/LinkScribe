@@ -155,7 +155,7 @@ def test_valid_large_contractions_can_fit_after_multiple_bounded_reductions(monk
         if _summary_stage(payload) == "map":
             marker = f"MARKER_{source_calls}"
             source_calls += 1
-            note = marker + "🙂" * (420 - len(marker))
+            note = marker + "🙂" * (419 - len(marker)) + "."
             return {"notes": note, "chapter_title": "Section"}
         if _summary_stage(payload) == "reduce":
             group_size = len(user.split("\n\n"))
@@ -189,7 +189,7 @@ def test_nonshrinking_reducer_stops_without_unbounded_retry(monkeypatch):
     def respond(payload):
         if _summary_stage(payload) == "map":
             phases.append("map")
-            return {"notes": "A" + "🙂" * 419, "chapter_title": "Ενότητα"}
+            return {"notes": "A" + "🙂" * 418 + ".", "chapter_title": "Ενότητα"}
         assert _summary_stage(payload) == "reduce"
         phases.append("reduce")
         return {"notes": payload["messages"][1]["content"]}

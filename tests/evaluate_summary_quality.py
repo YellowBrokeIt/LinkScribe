@@ -389,6 +389,11 @@ def synthesis_inputs_preserved(chunks, effective):
         if not isinstance(note, str) or not note.strip() or len(note) > 420:
             raise ValueError("Invalid observed note.")
         spec = event["request"].get("format", {}).get("properties", {}).get("notes", {})
+        if len(note) == 420:
+            # Independently reject the ordinary-schema false-success case.
+            ending = note.rstrip().rstrip('»”"’)]』」】）').rstrip()
+            if not ending or ending[-1] not in '.!?;…;。！？؟؛।॥':
+                raise ValueError("Truncated regular generated note.")
         if spec.get("maxLength") == 220 and compact_note_at_unfinished_limit(note):
             # Independently derive the only permitted replacement. Check that
             # none of these original segments was split between source groups.

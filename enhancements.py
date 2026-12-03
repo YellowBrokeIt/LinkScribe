@@ -2399,6 +2399,16 @@ def _summary_note(response: Any, maximum: int) -> str:
         raise EnhancementError(
             "Ollama returned an instruction placeholder instead of factual summary notes."
         )
+    # A JSON-constrained model can report a normal stop at its schema's
+    # character ceiling even when the final clause was cut mid-word. Do not
+    # pass that incomplete evidence into later reductions or synthesis.
+    if (len(text) == MAX_SUMMARY_NOTE_CHARS
+            and not text.rstrip().rstrip('»”"’)]』」】）').rstrip().endswith(
+                ('.', '!', '?', ';', '…', ';', '。', '！', '？', '؟', '؛', '।', '॥'))):
+        raise EnhancementError(
+            "Ollama returned possibly truncated summary notes at the character limit. "
+            "Try a different model."
+        )
     return text.strip()
 
 

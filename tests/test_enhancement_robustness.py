@@ -122,7 +122,7 @@ def test_long_summary_keeps_every_note_during_reduction(monkeypatch):
         properties = payload.get("response_schema", {}).get("properties", {})
         if "notes" in properties and "chapter_title" in properties:
             marker = f"MARKER_{len(notes)}"
-            note = marker + " " + "x" * (enhancements.MAX_SUMMARY_NOTE_CHARS - len(marker) - 1)
+            note = marker + " " + "x" * (enhancements.MAX_SUMMARY_NOTE_CHARS - len(marker) - 2) + "."
             notes.append(note)
             return {"notes": note, "chapter_title": "Section"}
         if "notes" in properties:
