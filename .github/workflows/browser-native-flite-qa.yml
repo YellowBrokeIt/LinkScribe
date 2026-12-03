@@ -1,0 +1,56 @@
+name: Isolated browser QA without FFmpeg package
+
+on:
+  push:
+    branches: ['experiment/linkscribe-browser-flite-0aefa16']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: browser-native-flite
+  cancel-in-progress: false
+
+jobs:
+  real-browser:
+    name: Real browser / native SLT upload / library / backup
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - name: Verify unchanged production parent and browser assertions
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 0aefa16ac45db781285b16f890c828db91ee6ec9
+          git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/browser-native-flite-qa.yml' ':!tests/qa_browser_direct_flite.py' ':!tests/test_qa_browser_direct_flite.py' ':!docs/browser-native-flite-2026-12-03/README.md'
+          printf '%s  %s\n' 4203006a6bfd071c5c8973f26e7683568544aaaa544a96e10324c4bd27d9c83c tests/smoke_browser.py | sha256sum --check
+      - name: Install app, Chromium and minimal native speech library
+        run: |
+          set -euo pipefail
+          python -m pip install -r requirements.txt playwright==1.57.0 pytest
+          python -m playwright install --with-deps chromium
+          if ! python -c "import ctypes; ctypes.CDLL('libflite.so.1'); ctypes.CDLL('libflite_cmu_us_slt.so.1')"; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends -o Acquire::Retries=2 libflite1
+          fi
+          dpkg-query -W libflite1
+          PYTHONPATH=.:tests python -m pytest -q -rs tests/test_qa_browser_direct_flite.py
+      - name: Exercise unchanged browser runner with actual Tiny recognition
+        env:
+          PYTHONPATH: .
+          HF_HOME: ${{ runner.temp }}/linkscr-browser-models
+        run: python tests/qa_browser_direct_flite.py --asr real --scope all --output qa-browser
+      - name: Preserve browser results and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linkscribe-browser-native-flite-${{ github.sha }}
+          path: qa-browser/**
+          if-no-files-found: warn
+          retention-days: 30
