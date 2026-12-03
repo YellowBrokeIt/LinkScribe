@@ -19,6 +19,11 @@ def test_dense_closing_excerpt_gets_independent_map_with_exact_source_coverage(m
     assert chunks[-1][0]["source_index"] > chunks[-2][0]["source_index"]
     assert [part["text"] for group in chunks for part in group] == [part["text"] for part in source]
     assert all(len(enhancements._summary_excerpt(group).encode("utf-8")) <= 3200 for group in chunks)
+    # English dense maps may be split further; the original closing group
+    # still has its own request and the entire source stays in order.
+    english_chunks = enhancements._summary_source_chunks(source, source_language="en")
+    assert english_chunks[-1] == chunks[-1]
+    assert [part for group in english_chunks for part in group] == [part for group in chunks for part in group]
     calls = []
 
     def reply(payload):
@@ -30,8 +35,8 @@ def test_dense_closing_excerpt_gets_independent_map_with_exact_source_coverage(m
     monkeypatch.setattr(enhancements, "_ollama", reply)
     result = enhancements.summarize_segments(source, "en")
     assert [call["messages"][1]["content"] for call in calls[:-1]] == [
-        enhancements._summary_excerpt(group) for group in chunks]
-    assert [chapter["start"] for chapter in result["chapters"]] == [group[0]["start"] for group in chunks]
+        enhancements._summary_excerpt(group) for group in english_chunks]
+    assert [chapter["start"] for chapter in result["chapters"]] == [group[0]["start"] for group in english_chunks]
     assert source == original
 
 

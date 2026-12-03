@@ -24,7 +24,7 @@ def test_retained_long_greek_source_repacked_without_loss():
     assert source == original
 
 
-@pytest.mark.parametrize("case", [c for c in CASES if c["id"] != "summary-long-el-photo-archive"], ids=lambda c: c["id"])
+@pytest.mark.parametrize("case", [c for c in CASES if not c["long_form"]], ids=lambda c: c["id"])
 def test_other_retained_cases_keep_exact_original_grouping(case):
     source = case["segments"]
     assert e._summary_source_chunks(source, source_language=case["source_language"]) == e._summary_source_chunks(source)

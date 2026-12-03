@@ -2196,6 +2196,26 @@ def _summary_source_chunks(segments: list[dict[str, Any]], *,
                 if (any(part["text"].strip() for part in final[:split])
                         and any(part["text"].strip() for part in final[split:])):
                     chunks[-1:] = [final[:split], final[split:]]
+    # The observed English map filled its 420-character note mid-word while
+    # processing seven source segments. Divide dense long-source groups at a
+    # real segment boundary, giving each half its own unchanged note budget.
+    # This adds at most one map per group, never touches the direct path, and
+    # does not split a source segment further or manufacture chapter times.
+    if source_language == "en" and len(chunks) > 1:
+        balanced = []
+        for group in chunks:
+            total = len(_summary_excerpt(group).encode("utf-8"))
+            boundaries = [i for i in range(1, len(group))
+                          if group[i - 1]["source_index"] != group[i]["source_index"]
+                          and any(part["text"].strip() for part in group[:i])
+                          and any(part["text"].strip() for part in group[i:])]
+            if total > 2400 and boundaries:
+                split = min(boundaries, key=lambda i: abs(
+                    len(_summary_excerpt(group[:i]).encode("utf-8")) * 2 - total))
+                balanced.extend((group[:split], group[split:]))
+            else:
+                balanced.append(group)
+        chunks = balanced
     return chunks
 
 
