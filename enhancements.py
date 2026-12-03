@@ -1911,8 +1911,31 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                               and not (copied or repeated or reference_hint
                                        or name_mask is not None or duration_recovery)
                               and _near_copy_paragraph_retry(cores[0]) is not None)
+        # A color-only defect must not cause unrelated entries to be translated
+        # again: the actual retry repeated the bad color and damaged a valid
+        # neighboring action. Keep original indices for final color validation.
+        color_only = bool(color_recovery and not (copied or near_copied or repeated
+                          or reference_hint or name_mask is not None or duration_recovery
+                          or weekday_recovery or action_contrast_recovery or partial_indices
+                          or paragraph_loss))
         partial_original = None
-        if partial_indices and not (copied or near_copied or repeated or reference_hint
+        if color_only and not retry_used:
+            affected = sorted({i for i, _obj, _color in color_recovery})
+            if len(affected) < len(cores):
+                partial_indices = affected
+                partial_original = (cores, translated[:])
+                cores = [cores[i] for i in affected]
+                translated = [translated[i] for i in affected]
+                whole_segments = [whole_segments[i] for i in affected]
+                numeric_guidance = _translation_numeric_guidance(cores, source, target)
+                weekday_hint = weekday_guidance(cores, source, target)
+                entry_hint = _translation_entry_guidance(cores, source, target)
+                messages = [messages[0], {"role": "user", "content": f"Translate each text into {target_name}. Keep all content, never summarize. JSON input: {_translation_json(cores)}"}]
+                schema = {**schema, "properties": {"translations": {
+                    **schema["properties"]["translations"],
+                    "minItems": len(cores), "maxItems": len(cores),
+                }}}
+        if partial_original is None and partial_indices and not (copied or near_copied or repeated or reference_hint
                                     or name_mask is not None or duration_recovery or weekday_recovery
                                     or action_contrast_recovery or color_recovery):
             if retry_used:
@@ -1981,7 +2004,7 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
             retry_user = messages[1]
             retry_numeric = numeric_guidance
             paragraph_retry = None
-            if ((near_copied or paragraph_recovery) and len(cores) == 1 and not (copied or repeated or reference_hint
+            if ((near_copied or paragraph_recovery or color_only) and len(cores) == 1 and not (copied or repeated or reference_hint
                     or name_mask is not None or duration_recovery)):
                 paragraph_retry = _near_copy_paragraph_retry(cores[0])
                 if paragraph_retry is not None:

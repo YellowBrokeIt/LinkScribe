@@ -27,19 +27,21 @@ def clean_settings(monkeypatch):
 
 
 def test_actual_color_error_uses_existing_retry(monkeypatch):
-    calls = install(monkeypatch, [ACTUAL, GOOD])
+    calls = install(monkeypatch, [ACTUAL, [GOOD[0]]])
     before = segments(SOURCE)
     original = deepcopy(before)
     assert ai.translate_segments(before, 'el', 'en') == segments(GOOD)
     assert before == original and len(calls) == 2
-    assert calls[0]['response_schema'] == calls[1]['response_schema']
-    assert calls[0]['messages'][1] == calls[1]['messages'][1]
+    assert calls[1]['response_schema']['properties']['translations']['minItems'] == 1
+    assert SOURCE[0] in calls[1]['messages'][1]['content']
+    assert SOURCE[1] not in calls[1]['messages'][1]['content']
+    assert SOURCE[2] not in calls[1]['messages'][1]['content']
     assert 'ακριβές χρώμα κάθε αντικειμένου' in calls[1]['messages'][0]['content']
 
 
 @pytest.mark.parametrize('reply', [ACTUAL, [GOOD[0].replace('μπλε ', ''), *GOOD[1:]]])
 def test_persistent_or_omitted_color_fails(monkeypatch, reply):
-    calls = install(monkeypatch, [ACTUAL, reply])
+    calls = install(monkeypatch, [ACTUAL, [reply[0]]])
     with pytest.raises(ai.EnhancementError, match='object color'):
         ai.translate_segments(segments(SOURCE), 'el', 'en')
     assert len(calls) == 2
@@ -82,3 +84,51 @@ def test_final_guard_for_other_backends():
 ])
 def test_narrow_scope(source, target, before, after, conflict):
     assert bool(ai._translation_color_conflicts([before], [after], source, target)) is conflict
+
+
+def test_color_only_retry_preserves_other_entries_and_original_indices(monkeypatch):
+    source = ['The room is ready.', 'A blue cable.', 'The door is open.', 'A red folder.']
+    initial = ['Η αίθουσα είναι έτοιμη.', 'Ένα πράσινο καλώδιο.', 'Η πόρτα είναι ανοιχτή.', 'Ένας μαύρος φάκελος.']
+    corrected = ['Ένα μπλε καλώδιο.', 'Ένας κόκκινος φάκελος.']
+    calls = install(monkeypatch, [initial, corrected])
+    assert ai.translate_segments(segments(source), 'el', 'en') == segments([
+        initial[0], corrected[0], initial[2], corrected[1],
+    ])
+    assert calls[1]['response_schema']['properties']['translations']['minItems'] == 2
+    assert source[0] not in calls[1]['messages'][1]['content']
+    assert source[2] not in calls[1]['messages'][1]['content']
+
+
+def test_color_only_retry_checks_original_nonzero_index(monkeypatch):
+    source = ['The room is ready.', 'A blue cable.']
+    calls = install(monkeypatch, [['Η αίθουσα είναι έτοιμη.', 'Ένα πράσινο καλώδιο.'], ['Ένα καλώδιο.']])
+    with pytest.raises(ai.EnhancementError, match='object color'):
+        ai.translate_segments(segments(source), 'el', 'en')
+    assert len(calls) == 2
+
+
+def test_color_only_paragraph_retry_uses_raw_source_and_exact_separators(monkeypatch):
+    source = 'The room is ready on Tuesday.\r\n \r\nMaria brings the yellow box LA-27 at 16:30.'
+    first = 'Η αίθουσα είναι έτοιμη την Τρίτη.'
+    good = 'Η Μαρία φέρνει το κίτρινο κουτί LA-27 στις 16:30.'
+    initial = first + '\n\n' + good.replace('κίτρινο', 'κόκκινο')
+    calls = install(monkeypatch, [[initial], [first, good]])
+    assert ai.translate_segments(segments([source]), 'el', 'en') == segments([first + '\r\n \r\n' + good])
+    assert calls[1]['messages'][1]['content'] == source
+    assert calls[1]['response_schema']['properties']['translations']['minItems'] == 2
+
+
+@pytest.mark.parametrize('bad_second', [
+    'Maria brings the yellow box LA-27 at 16:30.',
+    'Η Μαρία φέρνει το κίτρινο κουτί LA-27 στις 16:03.',
+    'Η Μαρία φέρνει το κίτρινο κουτί LA-28 στις 16:30.',
+    'Η Μαρία φέρνει το κουτί LA-27 στις 16:30.',
+])
+def test_color_paragraph_retry_still_rejects_other_defects(monkeypatch, bad_second):
+    source = 'The room is ready.\n\nMaria brings the yellow box LA-27 at 16:30.'
+    first = 'Η αίθουσα είναι έτοιμη.'
+    initial = first + '\n\nΗ Μαρία φέρνει το κόκκινο κουτί LA-27 στις 16:30.'
+    calls = install(monkeypatch, [[initial], [first, bad_second]])
+    with pytest.raises(ai.EnhancementError):
+        ai.translate_segments(segments([source]), 'el', 'en')
+    assert len(calls) == 2
