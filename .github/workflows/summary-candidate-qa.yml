@@ -1,4 +1,4 @@
-name: Isolated chronological-window summary screen
+name: Isolated compact Greek window summary screen
 
 on:
   push:
@@ -10,6 +10,8 @@ on:
       - 'tests/test_qa_summary_candidate.py'
       - 'tests/qa_window_summary.py'
       - 'tests/test_qa_window_summary.py'
+      - 'tests/qa_compact_window_summary.py'
+      - 'tests/test_qa_compact_window_summary.py'
 
 permissions:
   contents: read
@@ -33,16 +35,16 @@ jobs:
       - name: Verify unchanged production parent and supervisor controls
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 031488d48ada56e3fe8c1c7319c5f8feaba24f5a
-          test "$(git rev-parse HEAD^^)" = 3213bb4752bae264521ee0009b4647c040465475
-          git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/summary-candidate-qa.yml' ':!tests/qa_summary_candidate.py' ':!tests/run_summary_candidate.sh' ':!tests/test_qa_summary_candidate.py' ':!docs/window-summary-screen-2026-12-03/README.md' ':!tests/qa_window_summary.py' ':!tests/test_qa_window_summary.py'
+          test "$(git rev-parse HEAD^)" = 88251d19ac01021d15961784dfdd0562a3af8903
+          test "$(git rev-parse HEAD^^)" = 031488d48ada56e3fe8c1c7319c5f8feaba24f5a
+          git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/summary-candidate-qa.yml' ':!tests/qa_summary_candidate.py' ':!tests/run_summary_candidate.sh' ':!tests/test_qa_summary_candidate.py' ':!docs/window-summary-screen-2026-12-03/README.md' ':!tests/qa_window_summary.py' ':!tests/test_qa_window_summary.py' ':!tests/qa_compact_window_summary.py' ':!tests/test_qa_compact_window_summary.py' ':!docs/compact-greek-window-screen-2026-12-03/README.md'
           PYTHONPATH=tests python -m unittest discover -s tests -p test_qa_summary_candidate.py -v
           bash -n tests/run_summary_candidate.sh
       - name: Run window-summary regression tests and install pinned Ollama runtime
         run: |
           set -euo pipefail
           python -m pip install pytest
-          PYTHONPATH=.:tests python -m pytest -q tests/test_qa_window_summary.py
+          PYTHONPATH=.:tests python -m pytest -q tests/test_qa_window_summary.py tests/test_qa_compact_window_summary.py
           runtime_dir="$RUNNER_TEMP/linkscr-ollama"
           archive="$RUNNER_TEMP/linkscr-ollama.tar.zst"
           mkdir -p "$runtime_dir"
@@ -78,7 +80,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: linkscribe-summary-windows-${{ github.sha }}
+          name: linkscribe-summary-compact-greek-${{ github.sha }}
           path: |
             ${{ runner.temp }}/linkscr-summary-candidate/*.json
             ${{ runner.temp }}/linkscr-summary-candidate/ollama-server.log

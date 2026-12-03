@@ -108,11 +108,15 @@ def screen(case, state, checkpoint):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--case', choices=['summary-long-en-board-game-day', 'summary-long-el-photo-archive'])
     args = parser.parse_args()
     from evaluate_summary_quality import checkpoint as save, safe_response
     corpus = json.loads(Path('tests/fixtures/summary_quality_cases.json').read_text(encoding='utf-8'))
     cases = [c for c in corpus['cases'] if c['id'] in {'summary-long-en-board-game-day', 'summary-long-el-photo-archive'}]
     assert len(cases) == 2
+    if args.case:
+        cases = [case for case in cases if case['id'] == args.case]
+        assert len(cases) == 1
     report = {'scope': 'Isolated chronological-window screen on exposed long cases only; no application or semantic approval',
               'semantic_quality': 'unreviewed', 'cases': [], 'complete': False}
     active = None

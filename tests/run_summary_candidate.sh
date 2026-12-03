@@ -59,4 +59,4 @@ with path.open('x') as out:
     json.dump({'version': version, 'installed': installed[0]}, out, indent=2)
 PY
 # Isolated chronological-window architecture screen on the two exposed long cases; not app QA.
-PYTHONPATH=. python tests/qa_window_summary.py --output "$output/summary-evaluation.json"
+PYTHONPATH=. python tests/qa_compact_window_summary.py --case summary-long-el-photo-archive --output "$output/summary-evaluation.json"
