@@ -45,16 +45,16 @@ def test_actual_reduction_failure_preserves_final_decisions(monkeypatch):
             return result(notes=note, chapter_title=OBSERVED_TITLE if choice is None else 'Ενότητα')
         if phase == 'reduce':
             reductions.append(user)
-            digest = hashlib.sha256(user.encode()).hexdigest()
-            if digest == FIRST_INPUT:
+            # Reconstruct the historical first request exactly; the new
+            # reducer must receive the same speech and labels, sans offsets.
+            if len(reductions) == 1:
+                assert hashlib.sha256('\n\n'.join(selected[:5]).encode()).hexdigest() == FIRST_INPUT
+                assert user == '\n\n'.join(note.split('] ', 1)[1] for note in selected[:5])
+                # Counterfactual reuse of the historical successful reply;
+                # not an actual response to the changed request.
                 return result(notes=FIRST_REDUCTION)
-            if digest == FAILED_INPUT:
-                assert len(FAILED_REDUCTION) == 220
-                return result(notes=FAILED_REDUCTION)
-            if digest == LATEST_FAILED_INPUT:
-                assert len(LATEST_FAILED_REDUCTION) == 220
-                return result(notes=LATEST_FAILED_REDUCTION)
-            assert user == '\n\n'.join(selected[6:8])
+            assert hashlib.sha256('\n\n'.join(selected[6:8] + selected[8:9]).encode()).hexdigest() == LATEST_FAILED_INPUT
+            assert user == '\n\n'.join(note.split('] ', 1)[1] for note in selected[6:8])
             system = request['messages'][0]['content']
             assert 'δεν είναι χρόνοι συμβάντων' in system
             assert 'Κράτησε πραγματικές ημερομηνίες, ώρες και αποδόσεις λόγου' in system
@@ -62,11 +62,12 @@ def test_actual_reduction_failure_preserves_final_decisions(monkeypatch):
             return result(notes='Ζητήθηκε καλύτερη πρόσβαση. Δύο εθελοντές επιβεβαιώθηκαν, τρεις εκκρεμούν.')
         assert phase == 'synthesis'
         assert user == '\n\n'.join([FIRST_REDUCTION, quote,
-            'Ζητήθηκε καλύτερη πρόσβαση. Δύο εθελοντές επιβεβαιώθηκαν, τρεις εκκρεμούν.', *selected[8:]])
+            'Ζητήθηκε καλύτερη πρόσβαση. Δύο εθελοντές επιβεβαιώθηκαν, τρεις εκκρεμούν.',
+            *(note.split('] ', 1)[1] for note in selected[8:])])
         return result(summary='Συνθετική δοκιμή.', key_points=['Όχι αξιολόγηση μοντέλου.'])
 
     summary = run_summary(monkeypatch, 'el', segments, respond, events)
-    assert [len(text.encode()) for text in reductions] == [1147, 702]
+    assert [len(text.encode()) for text in reductions] == [1105, 684]
     assert segments == original
     assert [chapter['start'] for chapter in summary['chapters']] == [group[0]['start'] for group in chunks]
     assert evaluator.source_requests_preserve_source(case, chunks, events)
@@ -74,7 +75,7 @@ def test_actual_reduction_failure_preserves_final_decisions(monkeypatch):
     assert evaluator.synthesis_inputs_preserved(chunks, effective)
     for suffix in selected[8:]:
         changed = deepcopy(effective)
-        changed[-1]['request']['messages'][-1]['content'] = changed[-1]['request']['messages'][-1]['content'].replace(suffix, '')
+        changed[-1]['request']['messages'][-1]['content'] = changed[-1]['request']['messages'][-1]['content'].replace(suffix.split('] ', 1)[1], '')
         assert not evaluator.synthesis_inputs_preserved(chunks, changed)
     assert all(len(event['request']['messages'][-1]['content'].encode()) <= 3200
                for event in events if event['kind'] == 'inference')

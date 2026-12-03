@@ -405,6 +405,18 @@ def synthesis_inputs_preserved(chunks, effective):
                     or any(indices.count(part["source_index"]) != 1 for part in group)):
                 raise ValueError("Incomplete quotation context.")
             return context
+        if "enum" in spec:
+            # Independently identify the wrapper using actual source timestamps,
+            # not a general regex over the generated note or speech itself.
+            if (group is None or spec.get("maxLength") != 220
+                    or note not in spec["enum"]):
+                raise ValueError("Invalid selected source note.")
+            for part in group:
+                prefix = expected_source_request([{**part, "text": ""}])
+                if note.startswith(prefix) and note[len(prefix):] in part["text"]:
+                    offset = f"[{part['start']:.1f}s] "
+                    return note[len(offset):]
+            raise ValueError("Selected source note lacks its original offset and speaker.")
         return note.strip()
 
     def user(event):

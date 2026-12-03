@@ -1957,17 +1957,25 @@ def summarize_segments(segments: list[dict[str, Any]],
     chapters: list[dict[str, Any]] = []
     chapter_starts: set[float] = set()
     for group in chunks:
+        choices = _compact_map_choices(group, segments) if source == "el" else ()
         response, retained_context = intermediate(
             map_task + note_grounding + compact_notes + map_order + json_rule,
             _summary_excerpt(group),
             include_chapter=True,
-            choices=_compact_map_choices(group, segments) if source == "el" else (),
+            choices=choices,
             retain_quote_context=source == "el" and _complete_quote_context(group, segments),
         )
         if retained_context is not None:
             retained_contexts.add(retained_context)
-        notes.append(retained_context if retained_context is not None else
-                     _summary_note(response, MAX_SUMMARY_NOTE_BYTES))
+            note = retained_context
+        else:
+            note = _summary_note(response, MAX_SUMMARY_NOTE_BYTES)
+            if compact_mode and choices:
+                # Exact enum membership was checked by intermediate(). Remove
+                # only the generated recording-offset wrapper, not the speaker
+                # annotation or any event time/duration in the selected speech.
+                note = _compact_selected_note_text(note)
+        notes.append(note)
         start = group[0]["start"]
         # Multiple pieces of one source segment still have just one authentic
         # chapter start. Retain its first title rather than inventing timecodes.
@@ -2281,6 +2289,15 @@ def _compact_map_choices(group: list[dict[str, Any]],
         return ()
     combined = choices + [pair for pair in pairs if pair not in choices]
     return tuple(combined if bounded(combined) else choices)
+
+
+
+def _compact_selected_note_text(note: str) -> str:
+    """Separate the recording offset from an already validated exact choice."""
+    match = re.match(r"\[-?[0-9]+\.[0-9]s\] ", note)
+    if match is None or match.end() == len(note):
+        raise EnhancementError("Selected summary excerpt has an invalid recording offset.")
+    return note[match.end():]
 
 
 def _greek_extractive_map_prompt() -> str:
