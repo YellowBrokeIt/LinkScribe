@@ -74,6 +74,7 @@ jobs:
         with:
           artifact-ids: ${{ needs.source-snapshot.outputs.artifact-id }}
           path: ${{ runner.temp }}/linkscribe-candidate
+          merge-multiple: false
       - name: Prepare one clean download retry
         if: steps.candidate-download.outcome == 'failure'
         shell: bash
@@ -86,13 +87,14 @@ jobs:
         with:
           artifact-ids: ${{ needs.source-snapshot.outputs.artifact-id }}
           path: ${{ runner.temp }}/linkscribe-candidate
+          merge-multiple: false
       - name: Verify provenance and install from the downloaded archive
         env:
           CANDIDATE_COMMIT: ${{ github.sha }}
           CANDIDATE_REPOSITORY: ${{ github.repository }}
         run: |
           python tests/smoke_candidate_install.py \
-            --artifact-dir "$RUNNER_TEMP/linkscribe-candidate" \
+            --artifact-dir "$RUNNER_TEMP/linkscribe-candidate/linkscribe-candidate-$CANDIDATE_COMMIT" \
             --expected-commit "$CANDIDATE_COMMIT" \
             --repository "$CANDIDATE_REPOSITORY" \
             --output "$RUNNER_TEMP/linkscribe-candidate-install"

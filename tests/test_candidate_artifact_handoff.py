@@ -29,7 +29,8 @@ def test_candidate_handoff_is_immutable_and_bounded():
     assert len(downloads) == 2
     for download in downloads:
         assert download['with'] == {'artifact-ids': '${{ needs.source-snapshot.outputs.artifact-id }}',
-                                    'path': '${{ runner.temp }}/linkscribe-candidate'}
+                                    'path': '${{ runner.temp }}/linkscribe-candidate',
+                                    'merge-multiple': False}
     first, second = downloads
     assert first['id'] == 'candidate-download'
     assert first['continue-on-error'] is True
@@ -41,6 +42,7 @@ def test_candidate_handoff_is_immutable_and_bounded():
     smoke = next(s for s in steps if s.get('name') == 'Verify provenance and install from the downloaded archive')
     assert steps.index(validate) < steps.index(first) < steps.index(retry) < steps.index(second) < steps.index(smoke)
     assert 'if' not in smoke and not smoke.get('continue-on-error', False)
+    assert '--artifact-dir "$RUNNER_TEMP/linkscribe-candidate/linkscribe-candidate-$CANDIDATE_COMMIT"' in smoke['run']
     assert '--expected-commit "$CANDIDATE_COMMIT"' in smoke['run']
     assert '--repository "$CANDIDATE_REPOSITORY"' in smoke['run']
 
@@ -83,3 +85,47 @@ def test_retry_cleans_only_partial_download_and_waits_once(tmp_path):
                                capture_output=True, text=True)
     assert completed.returncode != 0
     assert log.read_text(encoding='utf-8').splitlines() == ['15']
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='Workflow executes Bash on Ubuntu')
+def test_exact_id_download_layout_reaches_archive_validator(tmp_path):
+    # The actual ab9d500 job downloaded by ID to the artifact-name subdirectory
+    # (merge-multiple=false), then failed looking for manifest.json in its parent.
+    # Recreate that layout with a real manifest-bound ZIP; run the exact shell
+    # step using an extraction-only shim to avoid installing dependencies.
+    from test_candidate_archive import make_artifact, COMMIT, REPOSITORY
+    artifact, destination = make_artifact(tmp_path)
+    download_root = tmp_path / 'linkscribe-candidate'
+    download_root.mkdir()
+    artifact.rename(download_root / f'linkscribe-candidate-{COMMIT}')
+    bin_dir = tmp_path / 'bin'
+    bin_dir.mkdir()
+    shim = bin_dir / 'python'
+    shim.write_text(
+        '#!/bin/bash\nset -eu\nexec "$TEST_PYTHON" "$TEST_SHIM" "$@"\n',
+        encoding='utf-8')
+    shim.chmod(0o755)
+    script = tmp_path / 'extract_only.py'
+    script.write_text(
+        'import argparse, runpy, os, sys\n'
+        'from pathlib import Path\n'
+        'namespace = runpy.run_path(sys.argv[1])\n'
+        'p = argparse.ArgumentParser()\n'
+        'p.add_argument("--artifact-dir", type=Path, required=True)\n'
+        'p.add_argument("--expected-commit", required=True)\n'
+        'p.add_argument("--repository", required=True)\n'
+        'p.add_argument("--output", type=Path, required=True)\n'
+        'args = p.parse_args(sys.argv[2:])\n'
+        'result = namespace["extract_candidate"](args.artifact_dir, '
+        'Path(os.environ["TEST_DESTINATION"]), args.expected_commit, args.repository)\n'
+        'assert result["members"] == 5\n', encoding='utf-8')
+    step = next(s for s in jobs()['install-source-archive']['steps']
+                if s.get('name') == 'Verify provenance and install from the downloaded archive')
+    env = {**os.environ, 'RUNNER_TEMP': str(tmp_path), 'CANDIDATE_COMMIT': COMMIT,
+           'CANDIDATE_REPOSITORY': REPOSITORY, 'TEST_PYTHON': sys.executable,
+           'TEST_SHIM': str(script), 'TEST_DESTINATION': str(destination),
+           'PATH': f'{bin_dir}:{os.environ["PATH"]}'}
+    completed = subprocess.run(['bash', '-eu', '-c', step['run']],
+                               cwd=WORKFLOW.parents[2], env=env, capture_output=True, text=True)
+    assert completed.returncode == 0, completed.stderr
+    assert (destination / 'LinkScribe/app.py').is_file()

@@ -33,8 +33,8 @@ def test_short_source_has_one_direct_call_with_known_language(monkeypatch):
     result = enhancements.summarize_segments(source, source_language="el-GR")
     assert len(calls) == 1
     system, user = [item["content"] for item in calls[0]["messages"]]
-    assert "απευθείας από ολόκληρη την απομαγνητοφώνηση" in system
-    assert "Όλο το περιεχόμενο στα ελληνικά" in system
+    assert "directly from this transcript" in system
+    assert "in Greek, the known source language" in system
     assert set(calls[0]["response_schema"]["required"]) == {"summary", "key_points", "chapter_title"}
     assert user == '[0.5s] [speaker="Speaker 1"] Η Άνθη περιμένει ακόμη.\n[4.0s] [speaker="Speaker 2"] Δεν έχει εγκρίνει την αλλαγή.'
     assert result["chapters"] == [{"start": 0.5, "title": "Εκκρεμής αλλαγή"}]

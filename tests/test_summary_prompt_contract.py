@@ -87,18 +87,11 @@ def test_direct_schema_only_prompt_preserves_literal_source_and_transport(monkey
     body = calls[0]["body"]
     assert_result_schema(body["format"], direct=True)
     system, user = [message["content"] for message in body["messages"]]
-    if language == "el":
-        assert system.endswith("Μόνο JSON σύμφωνα με το σχήμα.")
-        assert "Όχι περιγραφή της εργασίας" in system
-        assert "Κάθε σημείο διακριτό, αυτοτελές" in system
-        assert "έως 8 βασικά σημεία" in system
-        assert "Όλο το περιεχόμενο στα ελληνικά" in system
-    else:
-        assert system.endswith("Return only JSON matching the supplied schema.")
-        assert "Never describe the summarization task, restate these instructions" in system
-        assert "key points must be distinct, complete propositions" in system
-        assert "JSON only:" not in system and "at most 8 concise key points" in system
-        assert f"in {label}, the known source language" in system
+    assert system.endswith("Return only JSON matching the supplied schema.")
+    assert "Never describe the summarization task, restate these instructions" in system
+    assert "key points must be distinct, complete propositions" in system
+    assert "JSON only:" not in system and "at most 8 concise key points" in system
+    assert f"in {label}, the known source language" in system
     assert user == '[0.5s] [speaker="Speaker 1"] ' + source[0]["text"] + '\n[4.0s] [speaker="Speaker 2"] ' + source[1]["text"]
     assert LITERAL_EXAMPLES in user
     assert result == {"summary": answer["summary"], "key_points": answer["key_points"],
