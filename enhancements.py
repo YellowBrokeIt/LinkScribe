@@ -950,6 +950,27 @@ def _near_copied_translation_batch(cores: list[str], translated: list[str],
                for a, b in zip(cores, translated))
 
 
+def _missing_translation_paragraphs(cores, translated, source, target):
+    """Detect loss of a source paragraph boundary, not semantic equivalence.
+
+    A merged paragraph may be legitimate prose, but the missing boundary
+    cannot distinguish that from an omitted paragraph. Fail closed unless
+    the existing bounded paragraph recovery can return separate entries.
+    """
+    if {source, target} != {"en", "el"}:
+        return False
+    def count(text):
+        return sum(bool(part.strip()) for part in re.split(r"(?:\r?\n[ \t]*){2,}", text.strip()))
+    return any(count(before) > count(after) for before, after in zip(cores, translated))
+
+
+def _missing_translation_paragraph_error():
+    return EnhancementError(
+        "The translation returned fewer paragraphs than the source. It may have omitted text. "
+        "It was not saved as a completed translation; the original transcript remains available."
+    )
+
+
 def _near_copy_paragraph_retry(core: str):
     """Reframe a copied multi-paragraph entry without adding inference calls.
 
@@ -1074,6 +1095,9 @@ def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, 
     _check_translation_duration_roles(segments, results, source, target)
     _check_translation_video_recording_roles(segments, results, source, target)
     _check_translation_greek_name_roles(segments, results, source, target)
+    if _missing_translation_paragraphs([item["text"] for item in segments],
+                                       [item["text"] for item in results], source, target):
+        raise _missing_translation_paragraph_error()
     return results
 
 
@@ -1661,6 +1685,13 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
         name_mask = (_protect_collapsed_greek_names(cores, translated, whole_segments, source, target)
                      if not retry_used and not reference_hint else None)
         partial_indices = _partial_copied_translation_indices(cores, translated, source, target)
+        # A fluent target-language answer may silently drop a whole paragraph
+        # without changing any of the numbers in the remaining text.
+        paragraph_loss = _missing_translation_paragraphs(cores, translated, source, target)
+        paragraph_recovery = (paragraph_loss and len(cores) == 1 and not retry_used
+                              and not (copied or repeated or reference_hint
+                                       or name_mask is not None or duration_recovery)
+                              and _near_copy_paragraph_retry(cores[0]) is not None)
         partial_original = None
         if partial_indices and not (copied or near_copied or repeated or reference_hint
                                     or name_mask is not None or duration_recovery):
@@ -1686,7 +1717,7 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                 raise _near_copied_translation_error()
             raise _repeated_translation_error()
         if (copied or near_copied or repeated or reference_hint or name_mask is not None
-                or duration_recovery) and not retry_used:
+                or duration_recovery or paragraph_recovery) and not retry_used:
             retry_used = True
             # One recovery, with the original schema, model and decoding limits.
             # A known code failure may use reversible masking instead of asking
@@ -1712,7 +1743,7 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
             retry_user = messages[1]
             retry_numeric = numeric_guidance
             paragraph_retry = None
-            if (near_copied and len(cores) == 1 and not (copied or repeated or reference_hint
+            if ((near_copied or paragraph_recovery) and len(cores) == 1 and not (copied or repeated or reference_hint
                     or name_mask is not None or duration_recovery)):
                 paragraph_retry = _near_copy_paragraph_retry(cores[0])
                 if paragraph_retry is not None:
@@ -1820,6 +1851,8 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
             translated = initial
         if _partial_copied_translation_indices(cores, translated, source, target):
             raise _partial_copied_translation_error()
+        if _missing_translation_paragraphs(cores, translated, source, target):
+            raise _missing_translation_paragraph_error()
         for (index, leading, _core, trailing), text in zip(batch, translated):
             lengths[index] = _append_translation_part(
                 translations[index], lengths[index], leading + text.strip() + trailing)
