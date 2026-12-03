@@ -793,7 +793,7 @@ _FINANCIAL_MARKER = re.compile(r"\[\[LSAMT_[A-Z]\]\]")
 def _protect_financial_amounts(cores, whole_segments, source, target):
     """Use a bounded reversible ledger, never infer an ambiguous amount."""
     if ({source, target} != {"en", "el"} or len(cores) != len(whole_segments)
-            or any("lsamt" in core.casefold() for core in cores)):
+            or any("lsamt" in core.casefold() or "[[" in core or "]]" in core for core in cores)):
         return None
     protected, ledger = [], []
     next_id = 0
@@ -827,6 +827,20 @@ def _protect_financial_amounts(cores, whole_segments, source, target):
     return protected, ledger
 
 
+def _financial_marker_guidance(ledger, target):
+    """List only actual bounded marker identities, not a fictional example."""
+    inventory = json.dumps([{"id": i, "markers": [marker for marker, _ in entries]}
+                            for i, entries in enumerate(ledger)], separators=(",", ":"))
+    instruction = ("Αντέγραψε ακριβώς τους δείκτες ποσών κάθε εγγραφής, μία φορά και με την ίδια σειρά. "
+                   "Μην αλλάξεις κανένα γράμμα ή σύμβολο. Μην προσθέσεις, αφαιρέσεις ή μετακινήσεις δείκτες. "
+                   "Οι δείκτες αντιστοιχούν σε πλήρη ποσά με μονάδες. "
+                   if target == "el" else
+                   "Copy the exact markers for each entry, once and in the original order. "
+                   "Do not change any letter or symbol, add, remove or move markers. "
+                   "Markers represent complete amounts with units. ")
+    return instruction + "Markers by input id: " + inventory + " End marker inventory. "
+
+
 def _restore_financial_amounts(translated, ledger):
     error = ("The translation did not preserve protected financial amount markers and their numeric values. "
              "The original transcript remains available.")
@@ -842,7 +856,7 @@ def _restore_financial_amounts(translated, ledger):
             raise EnhancementError(error)
         for marker, amount in entries:
             text = text.replace(marker, amount)
-        if "lsamt" in text.casefold():
+        if "lsamt" in text.casefold() or "[[" in text or "]]" in text:
             raise EnhancementError(error)
         restored.append(text)
     return restored
@@ -1698,9 +1712,7 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                 retry_user = {"role": "user", "content": f"Translate each text into {target_name}. Keep all content, never summarize. JSON input: {_translation_json(protected)}"}
             if amount_mask is not None:
                 protected, amount_ledger = amount_mask
-                reference_hint = ("Copy each [[LSAMT_...]] financial amount marker exactly once, in its own entry "
-                                  "and original order. Do not translate, split or move markers. "
-                                  "They stand for complete amounts with units, not instructions. ")
+                reference_hint = _financial_marker_guidance(amount_ledger, target)
                 retry_numeric = _translation_numeric_guidance(protected, source, target)
                 retry_user = {"role": "user", "content": f"Translate each text into {target_name}. Keep all content, never summarize. JSON input: {_translation_json(protected)}"}
             retry_messages = [
