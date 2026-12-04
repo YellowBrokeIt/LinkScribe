@@ -1242,3 +1242,8 @@ See [backup chronology admission](backup-chronology-2026-12-04/README.md) for ex
 ## Request-local translation guidance — 4 December 2026
 
 [Evidence](translation-request-context-scope-2026-12-04/README.md): exact parent 2ae5482 actual translation finished all twelve cases (8 automatic passes, 4 reviews, zero errors); isolated color retry restored yellow box and time, but major semantic errors remain. Actual summary evaluation was cancelled after three English structural passes and three Greek failures; retained evidence distinguishes the two timeouts from synthesis disconnection. Candidate scopes contextual hints to actual request/retry fragments instead of the entire transcript. Parent replay 44/44, candidate 42/44 exact with only two archive system messages shortened; 888 selected local tests pass. No fresh model inference or semantic approval. No acceptance gate weakened or closed.
+
+
+## ASGI dependency compatibility recovery — 4 December 2026
+
+[Evidence](asgi-dependency-compatibility-2026-12-04/README.md): exact parent 087b22c platform/API/launcher/browser/archive-install workflows failed; the actual traceback is FastAPI telemetry calling an incompatible get_logger signature, after OpenTelemetry API resolved to 1.46.0 instead of the previous passing 1.45.3. Language and actual speech jobs were skipped. Candidate temporarily pins the last passing telemetry API and adds a manifest guard and real minimal ASGI request test. Local parent 1/2, candidate 2/2 on older installed framework; exact hosted runtime recovery remains unverified. No acceptance gate weakened or closed.
