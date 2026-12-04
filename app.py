@@ -361,6 +361,28 @@ def _captions(video_id: str, language: str) -> tuple[list[dict[str, Any]], str]:
     raise ReadableError("The caption track is empty.")
 
 
+def _provider_download_message(source: Source, exc: Exception) -> str:
+    """Expose only known provider outcomes, never raw extractor diagnostics.
+
+    Match the exact requested provider and video ID at the start of the error.
+    An unrelated network error or unknown diagnostic remains a generic failure.
+    This classification does not retry, change routes or authorize access.
+    """
+    diagnostic = str(exc).removeprefix("ERROR: ")
+    prefix = f"[{source.provider}] {source.video_id}: "
+    reason = diagnostic[len(prefix):].casefold() if diagnostic.startswith(prefix) else ""
+    alternative = "You can upload media you are allowed to use instead."
+    if source.provider == "youtube" and reason.startswith("video unavailable."):
+        return f"YouTube reported that this video is unavailable to the downloader. {alternative}"
+    if source.provider == "vimeo" and reason.startswith("the web client only works when logged-in."):
+        return f"Vimeo requires sign-in for this video route. LinkScribe does not use account credentials. {alternative}"
+    if source.provider == "dailymotion" and reason.startswith("no video formats found!"):
+        return ("Dailymotion returned no downloadable video formats. The source or extractor may be "
+                f"temporarily unavailable; check the public video and yt-dlp version. {alternative}")
+    return ("Video audio could not be accessed. Check the source restrictions, update yt-dlp "
+            "(and Deno/Node if required by YouTube), or upload media you are allowed to use.")
+
+
 def _download_source_audio(job_id: str, source: Source) -> tuple[Path, str]:
     import yt_dlp
 
@@ -389,7 +411,7 @@ def _download_source_audio(job_id: str, source: Source) -> tuple[Path, str]:
         with yt_dlp.YoutubeDL(options) as ydl:
             info = ydl.extract_info(video_url, download=False)
             if not info:
-                raise ReadableError("YouTube did not return video details.")
+                raise ReadableError("The source did not return video details.")
             if (info.get("_type") in {"playlist", "multi_video"} or info.get("entries")
                     or info.get("additional_urls") or info.get("additional_entries")):
                 raise ReadableError("Only one video per link is allowed, not playlists.")
@@ -407,10 +429,7 @@ def _download_source_audio(job_id: str, source: Source) -> tuple[Path, str]:
     except ReadableError:
         raise
     except Exception as exc:
-        raise ReadableError(
-            "Video audio could not be accessed. Check the source restrictions, update yt-dlp "
-            "(and Deno/Node if required by YouTube), or upload media you are allowed to use."
-        ) from exc
+        raise ReadableError(_provider_download_message(source, exc)) from exc
 
     candidate_paths = [p for p in job.workdir.glob("audio.*") if p.suffix.lower() in ACCEPTED_SUFFIXES and p.is_file()]
     if not candidate_paths:
