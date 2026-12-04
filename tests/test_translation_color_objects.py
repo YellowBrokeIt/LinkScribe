@@ -107,15 +107,16 @@ def test_color_only_retry_checks_original_nonzero_index(monkeypatch):
     assert len(calls) == 2
 
 
-def test_color_only_paragraph_retry_uses_raw_source_and_exact_separators(monkeypatch):
+def test_color_only_paragraph_retry_isolates_conflict_and_exact_separators(monkeypatch):
     source = 'The room is ready on Tuesday.\r\n \r\nMaria brings the yellow box LA-27 at 16:30.'
     first = 'Η αίθουσα είναι έτοιμη την Τρίτη.'
     good = 'Η Μαρία φέρνει το κίτρινο κουτί LA-27 στις 16:30.'
     initial = first + '\n\n' + good.replace('κίτρινο', 'κόκκινο')
-    calls = install(monkeypatch, [[initial], [first, good]])
+    calls = install(monkeypatch, [[initial], [good]])
     assert ai.translate_segments(segments([source]), 'el', 'en') == segments([first + '\r\n \r\n' + good])
-    assert calls[1]['messages'][1]['content'] == source
-    assert calls[1]['response_schema']['properties']['translations']['minItems'] == 2
+    assert 'The room is ready' not in calls[1]['messages'][1]['content']
+    assert 'Maria brings the yellow box' in calls[1]['messages'][1]['content']
+    assert calls[1]['response_schema']['properties']['translations']['minItems'] == 1
 
 
 @pytest.mark.parametrize('bad_second', [
@@ -128,7 +129,41 @@ def test_color_paragraph_retry_still_rejects_other_defects(monkeypatch, bad_seco
     source = 'The room is ready.\n\nMaria brings the yellow box LA-27 at 16:30.'
     first = 'Η αίθουσα είναι έτοιμη.'
     initial = first + '\n\nΗ Μαρία φέρνει το κόκκινο κουτί LA-27 στις 16:30.'
-    calls = install(monkeypatch, [[initial], [first, bad_second]])
+    calls = install(monkeypatch, [[initial], [bad_second]])
     with pytest.raises(ai.EnhancementError):
         ai.translate_segments(segments([source]), 'el', 'en')
     assert len(calls) == 2
+
+
+# Exact final archive source and responses from artifact 15827656266.
+ARCHIVE_SOURCE = 'Before closing the meeting, Maria read the schedule again. The first review was planned for 14 June, not 4 June. Two volunteers would compare the beginning, middle and end of each long interview so that a missing final paragraph would not go unnoticed. If the summary said that permission had been granted when it had only been requested, they would correct it before showing it to Sofia.\n\nThe final decision concerned folder LA-27. It would remain private until Sofia explicitly approved its release. If she did not respond, the team would postpone publication rather than interpret silence as agreement. The last review session would begin at 16:30, and Maria would bring the yellow box. The meeting ended without approval to publish any additional interviews.'
+ARCHIVE_FIRST = 'Πριν κλείσει η συνάντηση, η Μαρία ανάγνει ξανά το πρόγραμμα. Η πρώτη ανάλυση ήταν προγραμματισμένη για το 14 Ιουνίου, όχι για το 4 Ιουνίου. Δύο εθελοντές θα συγκρίναν το αρχικό, το μέσο και το τέλος της κάθε μεγάλης επίσκεψης, ώστε να δεν παραλείψει ένα τελικό παράγραφο. Αν το συμπλήρωμα είπε ότι η άδεια έχθηκε ότι έχει επιτραπεί, θα το διορθώσουν πριν παρουσιαστεί στη Σοφία.\n\nΗ τελική απόφαση αφορούσε το φάκελο LA-27. Θα παραμείνει προσωπικό μέχρι να επιβεβαιώσει η Σοφία την αποδοχή του. Αν δεν απαντήσει, ο ομαδικός θα αποφασίσει να αναβάλλει τη δημοσίευση αντί να ερμηνεύσει την αποκλεισμένη ως συμφωνία. Η τελευταία συνάντηη θα ξεκινήσει στις 16:30, και η Μαρία θα φέρει το κόκκινο κουτί. Η συνάντηση έληξε χωρίς άδεια δημοσίευσης οποιουδήποτε πρόσθετου επισκεψήματος.'
+ARCHIVE_FAILED_RETRY = ['Πριν κλείσει η συνάντηση, Μαρία ανάγνωσε ξανά το πρόγραμμα.', 'Η πρώτη αναζήτηση ήταν προγραμματισμένη για το 14 Ιουνίου, όχι για το 4 Ιουνίου.']
+
+def test_actual_archive_retry_isolates_second_paragraph(monkeypatch):
+    first, second = ARCHIVE_FIRST.split('\n\n')
+    # Synthetic minimal color repair only; not a semantic-quality approval.
+    corrected = second.replace('κόκκινο κουτί', 'κίτρινο κουτί')
+    calls = install(monkeypatch, [[ARCHIVE_FIRST], [corrected]])
+    result = ai.translate_segments(segments([ARCHIVE_SOURCE]), 'el', 'en')
+    assert result == segments([first + '\n\n' + corrected])
+    assert len(calls) == 2
+    assert ARCHIVE_SOURCE.split('\n\n')[0] not in calls[1]['messages'][1]['content']
+    assert ARCHIVE_SOURCE.split('\n\n')[1] in calls[1]['messages'][1]['content']
+    assert calls[1]['response_schema']['properties']['translations']['maxItems'] == 1
+
+def test_actual_archive_truncated_reply_remains_rejected(monkeypatch):
+    calls = install(monkeypatch, [[ARCHIVE_FIRST], ARCHIVE_FAILED_RETRY])
+    with pytest.raises(ai.EnhancementError):
+        ai.translate_segments(segments([ARCHIVE_SOURCE]), 'el', 'en')
+    assert len(calls) == 2
+
+def test_color_isolation_falls_back_when_neighbor_has_numeric_damage(monkeypatch):
+    source = 'The room has 3 chairs.\n\nMaria brings the yellow box LA-27 at 16:30.'
+    first = 'Η αίθουσα έχει 3 καρέκλες.'
+    good = 'Η Μαρία φέρνει το κίτρινο κουτί LA-27 στις 16:30.'
+    initial = first.replace('3', '4') + '\n\n' + good.replace('κίτρινο', 'κόκκινο')
+    calls = install(monkeypatch, [[initial], [first, good]])
+    assert ai.translate_segments(segments([source]), 'el', 'en') == segments([first + '\n\n' + good])
+    assert calls[1]['messages'][1]['content'] == source
+    assert calls[1]['response_schema']['properties']['translations']['minItems'] == 2

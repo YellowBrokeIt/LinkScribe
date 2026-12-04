@@ -44,14 +44,15 @@ def test_corrected_reply_and_other_entries_preserved(monkeypatch):
     assert SOURCE[1] not in calls[1]['messages'][1]['content']
 
 
-def test_raw_paragraph_retry_uses_lexical_anchor(monkeypatch):
+def test_isolated_paragraph_retry_uses_lexical_anchor(monkeypatch):
     text = 'The room is ready.\n\nMaria brings the yellow box LA-27 at 16:30.'
     first = 'Η αίθουσα είναι έτοιμη.'
     bad = 'Η Μαρία φέρνει το κόκκινο κουτί LA-27 στις 16:30.'
-    calls = install(monkeypatch, [[first + '\n\n' + bad], [first, bad]])
+    calls = install(monkeypatch, [[first + '\n\n' + bad], [bad]])
     with pytest.raises(ai.EnhancementError, match='object color'):
         ai.translate_segments(segments([text]), 'el', 'en')
     assert len(calls) == 2
     assert 'yellow box = κίτρινο κουτί' in calls[1]['messages'][0]['content']
-    assert calls[1]['messages'][1]['content'] == text
-    assert calls[1]['response_schema']['properties']['translations']['minItems'] == 2
+    assert 'The room is ready' not in calls[1]['messages'][1]['content']
+    assert 'Maria brings the yellow box' in calls[1]['messages'][1]['content']
+    assert calls[1]['response_schema']['properties']['translations']['minItems'] == 1

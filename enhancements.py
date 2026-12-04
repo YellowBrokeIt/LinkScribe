@@ -2047,6 +2047,7 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
             retry_user = messages[1]
             retry_numeric = numeric_guidance
             paragraph_retry = None
+            isolated_paragraph = None
             if ((near_copied or paragraph_recovery or color_only) and len(cores) == 1 and not (copied or repeated or reference_hint
                     or name_mask is not None or duration_recovery)):
                 paragraph_retry = _near_copy_paragraph_retry(cores[0])
@@ -2059,6 +2060,7 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                     # not another JSON object to echo. Keep the same strict
                     # output array and all per-paragraph validators.
                     retry_user = {"role": "user", "content": original_core}
+                    task_before_paragraph = len(task)
                     task += (
                         f"Το μήνυμα χρήστη περιέχει ακριβώς {len(cores)} παραγράφους του πρωτοτύπου. "
                         "Κάθε παράγραφος αντιστοιχεί σε ένα στοιχείο του πίνακα translations, "
@@ -2068,6 +2070,31 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                         "Each paragraph corresponds to one item of the translations array, "
                         "in the same order. Translate every part of each paragraph. "
                     )
+                    # When the first answer has aligned paragraphs and only one
+                    # has an explicit color conflict, keep the other paragraphs.
+                    # Do not ask a weak model to translate those again. Retain
+                    # the original all-paragraph fallback for ambiguous alignment.
+                    if color_only:
+                        previous = re.split(r"([ \t]*(?:\r?\n[ \t]*){2,})", translated[0])[::2]
+                        if len(previous) == len(cores) and all(part.strip() for part in previous):
+                            conflicts = _translation_color_conflicts(cores, previous, source, target)
+                            affected = {i for i, _obj, _color in conflicts}
+                            if len(affected) == 1:
+                                selected = next(iter(affected))
+                                try:
+                                    for i, (before, after) in enumerate(zip(cores, previous)):
+                                        if i != selected:
+                                            _translation_result([{"text": before}], [{"text": after}], source, target)
+                                except EnhancementError:
+                                    pass
+                                else:
+                                    isolated_paragraph = (cores, previous[:], selected)
+                    if isolated_paragraph is not None:
+                        cores = [cores[isolated_paragraph[2]]]
+                        retry_user = {"role": "user", "content": f"Translate each text into {target_name}. Keep all content, never summarize. JSON input: {_translation_json(cores)}"}
+                        # Remove the raw multi-paragraph input contract, which
+                        # no longer describes the actual request.
+                        task = task[:task_before_paragraph]
                     retry_numeric = _translation_numeric_guidance(cores, source, target)
                     schema = {**schema, "properties": {"translations": {
                         **schema["properties"]["translations"],
@@ -2109,6 +2136,10 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
             ]
             try:
                 translated = request(retry_messages)
+                if isolated_paragraph is not None:
+                    cores, previous, selected = isolated_paragraph
+                    previous[selected] = translated[0]
+                    translated = previous
                 if paragraph_retry is not None:
                     # Reject any still-copied paragraph before reassembly can
                     # hide it in otherwise target-language prose.
