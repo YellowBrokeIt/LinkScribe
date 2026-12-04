@@ -2846,7 +2846,9 @@ def _english_fact_note_prompt(*, include_chapter: bool) -> str:
             "Read all the chronological notes; later corrections supersede earlier proposals. ")
     return task + (
         "In notes return one to three distinct complete English factual sentences, one per array item, "
-        "each at most 138 characters. Use short wording; do not copy the opening or fill a character quota. "
+        "Aim for 8 to 12 words per sentence. Express one main fact per item, with any essential condition "
+        "or negation. Do not pack a list of unrelated actions into a sentence or append another fact with a semicolon. "
+        "Use another item for another fact; omit lower-priority background, not the end of a sentence. "
         "Prioritize final decisions, corrections, permission limits and assigned actions. "
         "Preserve actors, speaker attribution, quantities, negation, and planned versus completed actions. "
         "Do not turn a quoted false claim into a fact or invent identities or causal links. "
