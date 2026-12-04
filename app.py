@@ -281,6 +281,26 @@ def _guarded_worker(job_id: str, worker, *args: Any) -> None:
         _cleanup_job_inputs(jobs[job_id])
 
 
+def _append_timed_source(segments: list[dict[str, Any]], native_intervals: list[tuple[float, float]],
+                         start: float, end: float, public_start: float, public_end: float,
+                         text: str, *, origin: str) -> None:
+    # Check native chronology before rounding can conceal a backwards start.
+    # Equal starts and overlapping intervals are legitimate source evidence.
+    if native_intervals and start < native_intervals[-1][0]:
+        raise ReadableError(f"{origin} returned timestamps out of chronological order.")
+    native_intervals.append((start, end))
+    segments.append({"start": public_start, "end": public_end, "text": text})
+
+
+def _preserve_native_order(segments: list[dict[str, Any]], native_intervals: list[tuple[float, float]]) -> None:
+    # Mixing rounded intervals with the sub-millisecond native fallback can
+    # invert starts even when the underlying source is ordered. In that case
+    # retain the original bounded intervals, not a sorted or shifted transcript.
+    if any(segments[i]["start"] < segments[i - 1]["start"] for i in range(1, len(segments))):
+        for item, (start, end) in zip(segments, native_intervals):
+            item.update(start=start, end=end)
+
+
 def _captions(video_id: str, language: str) -> tuple[list[dict[str, Any]], str]:
     from youtube_transcript_api import YouTubeTranscriptApi
 
@@ -302,6 +322,7 @@ def _captions(video_id: str, language: str) -> tuple[list[dict[str, Any]], str]:
     # provider access failure propagates; do not retry around restrictions.
     for track in tracks:
         segments = []
+        native_intervals = []
         for cue in track.fetch():
             if not isinstance(cue.text, str):
                 raise ReadableError("The caption track contains invalid text.")
@@ -332,8 +353,10 @@ def _captions(video_id: str, language: str) -> tuple[list[dict[str, Any]], str]:
             public_start, public_end = round(start, 3), round(end, 3)
             if public_end <= public_start:
                 public_start, public_end = start, end
-            segments.append({"start": public_start, "end": public_end, "text": text})
+            _append_timed_source(segments, native_intervals, start, end, public_start, public_end,
+                                 text, origin="The caption track")
         if segments:
+            _preserve_native_order(segments, native_intervals)
             return segments, track.language_code
     raise ReadableError("The caption track is empty.")
 
@@ -469,6 +492,7 @@ def _recognize(path: Path, language: str, model: str, *, speaker_timing: bool = 
         )
         # transcribe() returns a generator, which must be consumed.
         output = []
+        native_intervals = []
         raw_segments = [] if speaker_timing else None
         all_marked_no_speech = True
         for segment in segments:
@@ -496,7 +520,8 @@ def _recognize(path: Path, language: str, model: str, *, speaker_timing: bool = 
             # Keep valid native precision if millisecond rounding would erase it.
             if public_start >= public_end:
                 public_start, public_end = start, end
-            item = {"start": public_start, "end": public_end, "text": text}
+            _append_timed_source(output, native_intervals, start, end, public_start, public_end,
+                                 text, origin="The speech model")
             if raw_segments is not None:
                 try:
                     raw_segments.append({"start": segment.start, "end": segment.end,
@@ -506,7 +531,7 @@ def _recognize(path: Path, language: str, model: str, *, speaker_timing: bool = 
                     # A missing optional native interface cannot invalidate the
                     # accepted text. Never reconstruct its tokens from that text.
                     raw_segments = None
-            output.append(item)
+        _preserve_native_order(output, native_intervals)
         # In particular, release the original full frontend before recomputing
         # optional timing features on the same complete decoded array.
         del segments

@@ -1222,3 +1222,8 @@ Exact parent 7098998 platform/browser/archive/fresh Linux/actual upload passed. 
 ## Isolated explicit-color recovery — 4 December 2026
 
 Exact parent 8aeef8a [QA 47206627884](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/47206627884) passed API/fresh Linux/actual upload, platform/browser/archive workflows passed separately. Translation regressed to 6 automatic passes, 4 review, 2 errors; summary 2/6 structural passes. Actual color retry repeated green cable and corrupted a neighboring action; long archive retry copied only the first English paragraph after yellow box became red. Candidate retries only affected entries on color-only defects and reuses bounded raw paragraph-array retry for eligible single cores, preserving final validation and shared retry limits. 751 selected local tests; parent exact replay 11/11, candidate 9/11 exact with only the retry changed in each case; synthetic minimal correction completes both, not fresh inference. No gate changed. [Evidence](isolated-color-recovery-2026-12-04/README.md).
+
+
+## Continuation evidence — 2026-12-04: ordered source timing
+
+See [ordered source timing](timed-source-order-2026-12-04/README.md) for the actual rejected English summary experiment, the production timestamp admission correction, local verification and outstanding limitations. No release gate has been weakened or closed by this checkpoint.
