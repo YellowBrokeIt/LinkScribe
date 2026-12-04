@@ -1216,6 +1216,47 @@ def _explicit_color_objects(text, language):
     return found
 
 
+# Canonical singular noun forms; examples guide lexical choice, not syntax.
+_COLOR_OBJECT_GREEK_NOUNS = {
+    "cable": ("καλώδιο", "ο"), "folder": ("φάκελος", "ος"),
+    "box": ("κουτί", "ο"), "book": ("βιβλίο", "ο"),
+    "bag": ("τσάντα", "η"), "shirt": ("πουκάμισο", "ο"),
+    "car": ("αυτοκίνητο", "ο"), "pen": ("στυλό", "ο"),
+    "chair": ("καρέκλα", "η"),
+}
+_COLOR_GREEK_STEMS = {
+    "red": "κόκκιν", "green": "πράσιν", "yellow": "κίτριν",
+    "black": "μαύρ", "white": "άσπρ",
+}
+
+
+def _color_retry_lexicon(cores, source, target):
+    """Give bounded exact bilingual lexical anchors only for explicit pairs.
+
+    Never inject original prose into the system message or substitute output.
+    Ambiguous/coordinated colors and conflicting entries get no anchor.
+    """
+    if {source, target} != {"en", "el"}:
+        return ""
+    objects = {}
+    for core in cores:
+        for obj, colors in _explicit_color_objects(core, source).items():
+            objects.setdefault(obj, set()).update(colors)
+    pairs = [(obj, next(iter(colors))) for obj, colors in sorted(objects.items())
+             if len(colors) == 1]
+    if not pairs or len(pairs) > 6:
+        return ""
+    examples = []
+    for obj, color in pairs:
+        noun, ending = _COLOR_OBJECT_GREEK_NOUNS[obj]
+        adjective = "μπλε" if color == "blue" else _COLOR_GREEK_STEMS[color] + ending
+        english, greek = f"{color} {obj}", f"{adjective} {noun}"
+        examples.append(f"{english} = {greek}" if target == "el" else f"{greek} = {english}")
+    return ("Lexical anchors from the source (examples in singular nominative; inflect for the "
+            "actual case, number and grammar; do not copy the other language): "
+            + "; ".join(examples) + ". ")
+
+
 def _translation_color_conflicts(cores, translated, source, target):
     if {source, target} != {"en", "el"}:
         return []
@@ -1992,6 +2033,8 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                 task += ("Διατήρησε το ακριβές χρώμα κάθε αντικειμένου, χωρίς να αλλάζεις ή να ανταλλάσσεις χρώματα. "
                          if target == "el" else
                          "Preserve the exact color of each object; do not substitute or swap colors. ")
+            if color_recovery:
+                task += _color_retry_lexicon(cores, source, target)
             masked = _protect_translation_reference_codes(cores, whole_segments) if reference_hint else None
             amount_mask = (_protect_financial_amounts(cores, whole_segments, source, target)
                            if copied and not reference_hint and name_mask is None else None)
