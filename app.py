@@ -637,8 +637,10 @@ def _release_audio_models(*, recognizer_only: bool = False) -> None:
         gc.collect()
 
 
-def _shown_text(segment: dict[str, Any]) -> str:
-    text = str(segment["text"]).strip().replace("\r", " ").replace("\n", " ")
+def _shown_text(segment: dict[str, Any], *, single_line: bool = True) -> str:
+    text = str(segment["text"])
+    if single_line:
+        text = text.strip().replace("\r", " ").replace("\n", " ")
     speaker = str(segment.get("speaker") or "").strip()
     return f"{speaker}: {text}" if speaker else text
 
@@ -677,7 +679,7 @@ def _exports(record: dict[str, Any], *, requested: str | None = None,
     export_notes = []
 
     if wants("transcript.txt"):
-        contents["transcript.txt"] = ("\n".join(_shown_text(segment) for segment in segments) + "\n").encode("utf-8")
+        contents["transcript.txt"] = ("\n".join(_shown_text(segment, single_line=False) for segment in segments) + "\n").encode("utf-8")
 
     def add_subtitles(prefix, timed_segments):
         formats = [fmt for fmt in ("srt", "vtt") if wants(f"{prefix}.{fmt}")]
@@ -702,7 +704,7 @@ def _exports(record: dict[str, Any], *, requested: str | None = None,
     for lang, translated in record.get("translations", {}).items():
         if lang not in {"el", "en"}: continue
         if wants(f"translation_{lang}.txt"):
-            contents[f"translation_{lang}.txt"] = ("\n".join(_shown_text(s) for s in translated) + "\n").encode("utf-8")
+            contents[f"translation_{lang}.txt"] = ("\n".join(_shown_text(s, single_line=False) for s in translated) + "\n").encode("utf-8")
         add_subtitles(f"translation_{lang}", translated)
         if wants(f"translation_{lang}.json"):
             contents[f"translation_{lang}.json"] = json.dumps({"language":lang,"segments":translated},ensure_ascii=False,indent=2).encode("utf-8")
@@ -777,7 +779,7 @@ def _complete_job(job_id: str, record: dict[str, Any], stage: str = "Ready to do
     translations = record.get("translations", {})
     _set(job_id, status="done", stage=stage, title=record["title"], error="",
          language=record["language"], method=record["method"], segment_count=len(segments),
-         preview="\n".join(_shown_text(s) for s in segments)[:11000],
+         preview="\n".join(_shown_text(s, single_line=False) for s in segments)[:11000],
          extras={"translation_language": next(iter(translations), ""), "summary": bool(record.get("summary")),
                  "highlights": _valid_highlights(record) is not None,
                  "speakers": any(s.get("speaker") for s in segments)},
@@ -1564,7 +1566,7 @@ def _apply_library_edit(item_id: str, data: Any):
             # and legacy empty speaker labels. Normalize only actual user edits.
             item = dict(original)
             if text != original["text"]:
-                item["text"] = text.strip().replace("\r", " ").replace("\n", " ")
+                item["text"] = text.strip()
             if speaker != original.get("speaker", ""):
                 if speaker.strip():
                     item["speaker"] = speaker.strip()
