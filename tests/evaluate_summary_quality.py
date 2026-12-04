@@ -248,7 +248,8 @@ def regular_note_at_unfinished_limit(note):
 
 def expected_english_fact_schema(phase):
     properties = {"notes": {"type": "array", "minItems": 1, "maxItems": 3,
-                            "items": {"type": "string", "minLength": 1, "maxLength": 138}}}
+                            "items": {"type": "string", "minLength": 1, "maxLength": 138,
+                                      "pattern": "^.{1,137}[.!?]$"}}}
     if phase == "map":
         properties["chapter_title"] = {"type": "string", "minLength": 1, "maxLength": 120}
     return {"type": "object", "properties": properties,

@@ -60,6 +60,7 @@ def test_retained_actual_retry_still_fails_without_extra_calls(monkeypatch):
         system = prior['messages'][0]['content']
         assert NEW_GUIDANCE in system
         prior['messages'][0]['content'] = system.replace(NEW_GUIDANCE, OLD_GUIDANCE)
+        del prior['format']['properties']['notes']['items']['pattern']
         assert digest(prior) == OLD_RETRY_HASH
         assert [len(x) for x in ACTUAL_FACTS] == [109, 138, 138]
         return result(notes=ACTUAL_FACTS, chapter_title=ACTUAL_TITLE)

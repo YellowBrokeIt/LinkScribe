@@ -2835,7 +2835,8 @@ def _english_fact_note_schema(*, include_chapter: bool) -> dict[str, Any]:
     schema = _summary_note_schema(include_chapter=include_chapter)
     schema["properties"]["notes"] = {
         "type": "array", "minItems": 1, "maxItems": 3,
-        "items": {"type": "string", "minLength": 1, "maxLength": 138},
+        "items": {"type": "string", "minLength": 1, "maxLength": 138,
+                  "pattern": "^.{1,137}[.!?]$"},
     }
     return schema
 
