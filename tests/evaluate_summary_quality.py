@@ -361,6 +361,48 @@ def observed_greek_reduction_note(event):
     return " ".join(fact.strip() for fact in facts)
 
 
+def expected_greek_compact_synthesis_schema():
+    # Independently pin the bounded final-generation contract. The stored
+    # summary/chapters/exports and original semantic criteria are unchanged.
+    summary = {"type": "string", "minLength": 2, "maxLength": 420,
+               "pattern": r'^[^\r\n]{1,418}[.!?;;][»”\"’)]?$'}
+    point = {"type": "string", "minLength": 2, "maxLength": 160,
+             "pattern": r'^[^\r\n]{1,158}[.!?;;][»”\"’)]?$'}
+    return {"type": "object", "properties": {"summary": summary, "key_points": {
+        "type": "array", "minItems": 1, "maxItems": 8, "items": point}},
+        "required": ["summary", "key_points"], "additionalProperties": False}
+
+
+def compact_synthesis_contract(event):
+    request = event.get("request", {})
+    if (request.get("format") != expected_greek_compact_synthesis_schema()
+            or request.get("options", {}).get("num_predict") != 2048
+            or event.get("timeout_seconds") != 240):
+        return False
+    response = event.get("response_json")
+    # A transport/length failure remains failed application QA, but can still
+    # have a correctly formed request and preserve all source-input evidence.
+    if not isinstance(response, dict) or response.get("done") is not True or response.get("done_reason") == "length":
+        return True
+    try:
+        fields = json.loads(response["message"]["content"])
+        if (not isinstance(fields, dict) or set(fields) != {"summary", "key_points"}
+                or not isinstance(fields["key_points"], list)
+                or not 1 <= len(fields["key_points"]) <= 8):
+            return False
+        for value, maximum in [(fields["summary"], 420)] + [(point, 160) for point in fields["key_points"]]:
+            if not isinstance(value, str) or "\n" in value or "\r" in value:
+                return False
+            ending = value[:-1] if value and value[-1] in '»”"’)]' else value
+            if (not 2 <= len(ending) < maximum - 1 or ending[-1] not in ".!?;;"
+                    or ending[-2:] == ".." or ending[-2] == "…"):
+                return False
+            value.encode("utf-8")
+        return True
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+        return False
+
+
 def effective_summary_requests(case, requests, chunks=None):
     """Allow one documented intermediate recovery: Greek length or English prose cap.
 
@@ -525,6 +567,8 @@ def effective_summary_requests(case, requests, chunks=None):
                         return None
             except (IndexError, KeyError, TypeError, ValueError):
                 return None
+        if compact and phase == "synthesis" and not compact_synthesis_contract(event):
+            return None
         effective.append(event)
         if phase == "map":
             map_index += 1

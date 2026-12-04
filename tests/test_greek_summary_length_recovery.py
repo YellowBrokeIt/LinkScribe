@@ -116,7 +116,9 @@ def test_reduction_length_failure_gets_same_bounded_recovery(monkeypatch):
             import re
             return result(notes=[" ".join(re.findall(r"MARKER_\d+", request["messages"][-1]["content"])) + "."])
         assert phase == "synthesis"
-        return result(summary=request["messages"][-1]["content"], key_points=["Ενότητα."])
+        import re
+        markers = re.findall(r"MARKER_\d+", request["messages"][-1]["content"])
+        return result(summary=" ".join(markers) + ".", key_points=["Ενότητα."])
     summary = run_summary(monkeypatch, "el", segments, respond, events)
     assert all(f"MARKER_{i}" in summary["summary"] for i in range(5))
     assert evaluator.source_requests_preserve_source({"segments": segments, "source_language": "el"},
