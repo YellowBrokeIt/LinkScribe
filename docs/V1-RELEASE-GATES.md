@@ -1232,3 +1232,8 @@ See [ordered source timing](timed-source-order-2026-12-04/README.md) for the act
 ## Continuation evidence — 2026-12-04: backup chronology
 
 See [backup chronology admission](backup-chronology-2026-12-04/README.md) for exact-parent hosted outcomes (including live-source and language failures), the atomic backup validation correction and local verification. No release criteria weakened or closed.
+
+
+## Isolated raw translation and Greek summary label admission — 4 December 2026
+
+[Evidence](isolated-translation-summary-echo-2026-12-04/README.md): exact parent 3d224ea achieved six of six actual structural summary passes, but long Greek summary was an instruction label and omitted important facts. Candidate rejects that label and changes the Greek synthesis prompt; existing isolated translation retry now sends raw selected text and validates it independently. Parent actual translation still 7 automatic passes, 4 reviews, 1 error. Local selected tests and exact parent transport replays verified; no fresh candidate inference or semantic approval. No acceptance gate weakened or closed.

@@ -2046,6 +2046,7 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                     day_mask = None
             retry_user = messages[1]
             retry_numeric = numeric_guidance
+            retry_context = context_guidance
             paragraph_retry = None
             isolated_paragraph = None
             if ((near_copied or paragraph_recovery or color_only) and len(cores) == 1 and not (copied or repeated or reference_hint
@@ -2091,10 +2092,22 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                                     isolated_paragraph = (cores, previous[:], selected)
                     if isolated_paragraph is not None:
                         cores = [cores[isolated_paragraph[2]]]
-                        retry_user = {"role": "user", "content": f"Translate each text into {target_name}. Keep all content, never summarize. JSON input: {_translation_json(cores)}"}
-                        # Remove the raw multi-paragraph input contract, which
-                        # no longer describes the actual request.
-                        task = task[:task_before_paragraph]
+                        retry_segments = [{"text": cores[0]}]
+                        retry_context = (_translation_context_guidance(retry_segments, source, target)
+                                         + _translation_duration_role_guidance(retry_segments, source, target))
+                        weekday_hint = weekday_guidance(cores, source, target)
+                        entry_hint = _translation_entry_guidance(cores, source, target)
+                        # The isolated JSON retry actually echoed its English
+                        # value and changed 16:30 to 1:30 PM. Send the original
+                        # paragraph as raw source, keeping the strict array.
+                        retry_user = {"role": "user", "content": cores[0]}
+                        task = task[:task_before_paragraph] + (
+                            "Το μήνυμα χρήστη είναι μία παράγραφος του πρωτοτύπου, όχι JSON. "
+                            "Γράψε την πλήρη ελληνική μετάφραση ως το μοναδικό στοιχείο του πίνακα translations. "
+                            if target == "el" else
+                            "The user message is one source paragraph, not JSON. "
+                            "Write its complete English translation as the sole item in the translations array. "
+                        )
                     retry_numeric = _translation_numeric_guidance(cores, source, target)
                     schema = {**schema, "properties": {"translations": {
                         **schema["properties"]["translations"],
@@ -2130,7 +2143,7 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                 retry_user = {"role": "user", "content": f"Translate each text into {target_name}. Keep all content, never summarize. JSON input: {_translation_json(protected)}"}
             retry_messages = [
                 {"role": "system", "content": task + "Preserve names and technical terms. "
-                 + context_guidance + weekday_hint + entry_hint + retry_numeric + reference_hint
+                 + retry_context + weekday_hint + entry_hint + retry_numeric + reference_hint
                  + "Return only JSON with a translations array in exactly the supplied order. Do not omit or add entries."},
                 retry_user,
             ]
@@ -2138,6 +2151,10 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                 translated = request(retry_messages)
                 if isolated_paragraph is not None:
                     cores, previous, selected = isolated_paragraph
+                    # Check the recovered paragraph on its own: a healthy
+                    # neighbor must not conceal a copied or damaged response.
+                    _translation_result([{"text": cores[selected]}],
+                                        [{"text": translated[0]}], source, target)
                     previous[selected] = translated[0]
                     translated = previous
                 if paragraph_retry is not None:
@@ -2697,8 +2714,8 @@ def _greek_synthesis_prompt(*, has_closing_source: bool, has_speakers: bool) -> 
     # description. Use native, concise instructions, without reducing the
     # result schema, source budget, generation budget or inference deadline.
     system = (
-        "Σύνθεσε από όλες τις χρονολογικές σημειώσεις σύντομη πραγματολογική σύνοψη "
-        f"στο summary και έως {MAX_SUMMARY_KEY_POINTS} βασικά σημεία στο key_points. "
+        "Στο summary γράψε τι συνέβη και τι αποφασίστηκε, με βάση όλες τις χρονολογικές σημειώσεις. "
+        f"Στο key_points γράψε έως {MAX_SUMMARY_KEY_POINTS} βασικά σημεία. "
         "Στόχος λίγες σύντομες ολοκληρωμένες προτάσεις στη σύνοψη και μία πρόταση ανά σημείο, "
         "όχι κατά λέξη επανάληψη. Μην παραλείπεις ουσιώδεις όρους για λόγους συντομίας. "
         "Κάθε σημείο διακριτό, αυτοτελές και τεκμηριωμένο από το κείμενο. "
@@ -3110,7 +3127,10 @@ def _summary_instruction_placeholder(text: str) -> bool:
     normalized = " ".join(unicodedata.normalize("NFKC", text).casefold().split())
     # Known model instruction echoes are invalid in every generated text field,
     # not just the particular stage in which they were first observed.
-    return bool(_SUMMARY_INSTRUCTION_ECHO.fullmatch(normalized) or (
+    label = "".join(char for char in unicodedata.normalize("NFKD", normalized.rstrip(".!;;· "))
+                    if not unicodedata.combining(char))
+    return bool(label in {"συντομη πραγματολογικη συνοψη", "concise factual summary", "a concise factual summary"}
+                or _SUMMARY_INSTRUCTION_ECHO.fullmatch(normalized) or (
         normalized.startswith(("summarizing transcript excerpt factually",
                                "the task is to summarize a transcript excerpt factually"))
         and "permission limits" in normalized and "quantities" in normalized
