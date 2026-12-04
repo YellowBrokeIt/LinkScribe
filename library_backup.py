@@ -132,6 +132,14 @@ def _validate_timed_enhancements(segments: Any, translations: Any, summary: Any)
     Legacy speaker labels are retained unchanged, including translated labels.
     """
     _validate_segments(segments)
+    # Match source admission and highlights: equal starts and overlapping
+    # intervals are valid, but backwards starts cannot be silently reordered.
+    previous_start = -1
+    for segment in segments:
+        start = segment["start"]
+        if start < previous_start:
+            raise BackupError("Backup source timestamps are not in chronological order.")
+        previous_start = start
     if not isinstance(translations, dict):
         raise BackupError("Backup contains invalid enhancements.")
     for lang, items in translations.items():

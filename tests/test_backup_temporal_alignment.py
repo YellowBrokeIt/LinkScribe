@@ -109,3 +109,67 @@ def test_inconsistent_saved_record_cannot_be_offered_as_restorable_backup(isolat
     assert response.status_code == 409, response.text
     assert 'SQLite backup' in response.json()['detail']
     assert library.get(original['id']) == before
+
+
+@pytest.mark.parametrize('version', [1, 2])
+@pytest.mark.parametrize('with_enhancements', [False, True])
+def test_backwards_source_order_rejected_atomically(isolated, monkeypatch, version, with_enhancements):
+    good, bad = record('a' * 32), record('b' * 32)
+    bad['segments'].reverse()
+    if with_enhancements:
+        bad['translations']['en'].reverse()
+        bad['summary']['chapters'].reverse()
+    else:
+        bad['translations'] = {}
+        bad['summary'] = None
+    # Even internally matching translations/chapters cannot make a backwards
+    # transcript usable for chronological highlights.
+    with monkeypatch.context() as patch:
+        def unexpected_connection():
+            pytest.fail('A backwards source reached database access')
+        patch.setattr(library, '_connect', unexpected_connection)
+        with pytest.raises(backup.BackupError, match='chronological order'):
+            backup.restore_backup(archive([good, bad], version))
+    assert not isolated.exists()
+
+
+def test_legacy_backwards_record_not_advertised_as_valid_backup(isolated):
+    original = record('a' * 32)
+    original['segments'].reverse()
+    original['translations']['en'].reverse()
+    library.save(original['id'], original['source'], original['title'], original['language'],
+                 original['method'], original['segments'], original['translations'], original['summary'])
+    before = library.get(original['id'])
+    site = FastAPI()
+    site.get('/api/library/backup')(app.export_library_backup)
+    with TestClient(site) as client:
+        response = client.get('/api/library/backup')
+    assert response.status_code == 409, response.text
+    assert 'chronological order' in response.json()['detail']
+    assert 'SQLite backup' in response.json()['detail']
+    assert library.get(original['id']) == before
+
+
+@pytest.mark.parametrize('version', [1, 2])
+def test_ordered_overlaps_equal_starts_and_native_precision_roundtrip(isolated, version):
+    from source_highlights import select_highlights, validate_highlights
+
+    original = record('a' * 32)
+    original['segments'] = [
+        {'start': 1.0006, 'end': 5.5, 'text': 'Πρώτο.'},
+        {'start': 1.0006, 'end': 2.0, 'text': 'Δεύτερο.'},
+        {'start': 1.0007, 'end': 1.0008, 'text': 'Τρίτο.'},
+    ]
+    original['translations'] = {'en': [dict(segment, text=text) for segment, text in
+                                         zip(original['segments'], ['First.', 'Second.', 'Third.'])]}
+    original['summary']['chapters'] = [{'start': 1.0006, 'title': 'First'},
+                                       {'start': 1.0007, 'title': 'Third'}]
+    assert backup.restore_backup(archive([original], version))['imported'] == 1
+    saved = library.get(original['id'])
+    assert saved['segments'] == original['segments']
+    assert saved['translations'] == original['translations']
+    validate_highlights(select_highlights(saved['segments']), saved['segments'])
+    exported, count = backup.make_backup()
+    assert count == 1 and library.delete(original['id'])
+    assert backup.restore_backup(exported)['imported'] == 1
+    assert library.get(original['id']) == saved

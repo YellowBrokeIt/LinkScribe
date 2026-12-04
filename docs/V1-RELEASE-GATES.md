@@ -1227,3 +1227,8 @@ Exact parent 8aeef8a [QA 47206627884](https://github.com/YellowBrokeIt/LinkScrib
 ## Continuation evidence — 2026-12-04: ordered source timing
 
 See [ordered source timing](timed-source-order-2026-12-04/README.md) for the actual rejected English summary experiment, the production timestamp admission correction, local verification and outstanding limitations. No release gate has been weakened or closed by this checkpoint.
+
+
+## Continuation evidence — 2026-12-04: backup chronology
+
+See [backup chronology admission](backup-chronology-2026-12-04/README.md) for exact-parent hosted outcomes (including live-source and language failures), the atomic backup validation correction and local verification. No release criteria weakened or closed.
