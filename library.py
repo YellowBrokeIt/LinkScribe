@@ -115,6 +115,44 @@ def _read_processing_metadata(raw: Any) -> dict[str, Any]:
     return metadata
 
 
+def _decode_optional_json(raw: Any) -> Any:
+    """Reject JSON values that cannot be represented faithfully in UTF-8 exports."""
+    def reject_constant(_value: str) -> Any:
+        raise ValueError("Non-finite optional JSON number")
+
+    def finite_float(value: str) -> float:
+        number = float(value)
+        if not math.isfinite(number):
+            reject_constant(value)
+        return number
+
+    def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("Duplicate optional JSON object key")
+            result[key] = value
+        return result
+
+    def check_unicode(value: Any) -> None:
+        # Avoid serializing a second copy of the complete enhancement just to
+        # check Unicode. Escaped lone surrogates can survive json.loads().
+        if isinstance(value, str):
+            value.encode("utf-8")
+        elif isinstance(value, dict):
+            for key, item in value.items():
+                key.encode("utf-8")
+                check_unicode(item)
+        elif isinstance(value, list):
+            for item in value:
+                check_unicode(item)
+
+    decoded = json.loads(raw, parse_constant=reject_constant,
+                         parse_float=finite_float, object_pairs_hook=unique_object)
+    check_unicode(decoded)
+    return decoded
+
+
 def _row(row: sqlite3.Row) -> dict[str, Any]:
     data = dict(row)
     data["segments"] = json.loads(data["segments"])
@@ -126,7 +164,7 @@ def _row(row: sqlite3.Row) -> dict[str, Any]:
                                  ("summary", None, "summary")):
         raw = data[key]
         try:
-            data[key] = json.loads(raw) if key != "summary" or raw else None
+            data[key] = _decode_optional_json(raw) if key != "summary" or raw is not None else None
         except (ValueError, TypeError, RecursionError):
             data[key] = fallback
             warning = (f"Saved {label} could not be decoded; the original transcript "

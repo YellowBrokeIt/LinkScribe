@@ -51,15 +51,28 @@ def snapshot():
 
 
 @pytest.mark.parametrize("column", ["translations", "summary"])
-@pytest.mark.parametrize("damage", ["invalid-text", "invalid-blob", "syntax", "depth"])
+@pytest.mark.parametrize("damage", ["invalid-text", "invalid-blob", "syntax", "depth",
+                                     "surrogate-value", "surrogate-key", "nan", "infinity",
+                                     "overflow", "duplicate", "empty"])
 def test_source_and_healthy_enhancement_survive(tmp_path, monkeypatch, column, damage):
     seed(tmp_path, monkeypatch)
     with library._transaction() as conn:
         if damage == "invalid-text":
             conn.execute(f"UPDATE transcripts SET {column}=CAST(X'FF' AS TEXT) WHERE id=?", (ID,))
         else:
+            # Exercise invalid but Python-decodable values inside otherwise
+            # renderable enhancements, including fields unused by text export.
+            valid = TRANSLATIONS if column == "translations" else SUMMARY
+            encoded = json.dumps(valid, ensure_ascii=True)
             raw = {"invalid-blob": sqlite3.Binary(b"\xff"), "syntax": "{",
-                   "depth": "[" * 10000 + "]" * 10000}[damage]
+                   "depth": "[" * 10000 + "]" * 10000,
+                   "surrogate-value": encoded[:-1] + r', "extra": ["\ud800"]}',
+                   "surrogate-key": encoded[:-1] + r', "\udfff": "value"}',
+                   "nan": encoded[:-1] + ', "extra": NaN}',
+                   "infinity": encoded[:-1] + ', "extra": -Infinity}',
+                   "overflow": encoded[:-1] + ', "extra": 1e999}',
+                   "duplicate": encoded[:-1] + ', "extra": 1, "extra": 2}',
+                   "empty": ""}[damage]
             conn.execute(f"UPDATE transcripts SET {column}=? WHERE id=?", (raw, ID))
     before = snapshot()
     record = library.get(ID)
@@ -116,4 +129,40 @@ def test_healthy_optional_unicode_is_unchanged(tmp_path, monkeypatch, encoding):
     record = library.get(ID)
     assert record["translations"] == TRANSLATIONS and record["summary"] == SUMMARY
     assert record["processing_metadata"]["warnings"] == [WARN]
+    assert snapshot() == before
+
+
+@pytest.mark.parametrize("column,damage", [
+    ("translations", r'{"en": [{"start": 0, "end": 2, "text": "\ud800"}]}'),
+    ("summary", r'{"summary": "Greeting", "key_points": [], "chapters": [], "extra": NaN}'),
+])
+def test_invalid_values_do_not_break_detail_or_zip(tmp_path, monkeypatch, column, damage):
+    seed(tmp_path, monkeypatch)
+    with library._transaction() as conn:
+        conn.execute(f"UPDATE transcripts SET {column}=? WHERE id=?", (damage, ID))
+    before = snapshot()
+    with TestClient(app.app, raise_server_exceptions=False) as client:
+        detail = client.get(f"/api/library/{ID}")
+        assert detail.status_code == 200
+        assert detail.json()["segments"] == SEGMENTS
+        assert NOTICES[column] in detail.json()["processing_metadata"]["warnings"]
+        archive = client.get(f"/api/library/{ID}/download/zip")
+        assert archive.status_code == 200
+        with zipfile.ZipFile(io.BytesIO(archive.content)) as bundle:
+            assert bundle.testzip() is None
+            assert "Καλημέρα 🌍" in bundle.read("transcript.txt").decode()
+    assert snapshot() == before
+
+
+def test_absent_summary_and_escaped_unicode_remain_valid(tmp_path, monkeypatch):
+    seed(tmp_path, monkeypatch)
+    with library._transaction() as conn:
+        conn.execute("UPDATE transcripts SET translations=?,summary=NULL WHERE id=?",
+                     (json.dumps(TRANSLATIONS, ensure_ascii=True), ID))
+    before = snapshot()
+    with TestClient(app.app) as client:
+        record = client.get(f"/api/library/{ID}").json()
+        assert record["translations"] == TRANSLATIONS and record["summary"] is None
+        assert record["processing_metadata"]["warnings"] == [WARN]
+        assert client.get("/api/library/backup").status_code == 200
     assert snapshot() == before
