@@ -53,7 +53,8 @@ def snapshot():
 @pytest.mark.parametrize("column", ["translations", "summary"])
 @pytest.mark.parametrize("damage", ["invalid-text", "invalid-blob", "syntax", "depth",
                                      "surrogate-value", "surrogate-key", "nan", "infinity",
-                                     "overflow", "duplicate", "empty"])
+                                     "overflow", "duplicate", "empty", "wrong-root",
+                                     "wrong-child", "wrong-timing"])
 def test_source_and_healthy_enhancement_survive(tmp_path, monkeypatch, column, damage):
     seed(tmp_path, monkeypatch)
     with library._transaction() as conn:
@@ -72,14 +73,18 @@ def test_source_and_healthy_enhancement_survive(tmp_path, monkeypatch, column, d
                    "infinity": encoded[:-1] + ', "extra": -Infinity}',
                    "overflow": encoded[:-1] + ', "extra": 1e999}',
                    "duplicate": encoded[:-1] + ', "extra": 1, "extra": 2}',
-                   "empty": ""}[damage]
+                   "empty": "", "wrong-root": "[]",
+                   "wrong-child": '{"en":null}' if column == "translations" else '{"summary":"missing chapters"}',
+                   "wrong-timing": json.dumps({"en": [{**SEGMENTS[0], "start": 1}]} if column == "translations" else {**SUMMARY, "chapters": [{"start": 1, "title": "Wrong"}]})}[damage]
             conn.execute(f"UPDATE transcripts SET {column}=? WHERE id=?", (raw, ID))
     before = snapshot()
+    notice = NOTICES[column] if not damage.startswith("wrong-") else (
+        f"Saved {column} could not be decoded as a valid enhancement; the original transcript and stored data are retained.")
     record = library.get(ID)
     assert record["segments"] == SEGMENTS
     assert record["translations"] == ({} if column == "translations" else TRANSLATIONS)
     assert record["summary"] == (None if column == "summary" else SUMMARY)
-    assert record["processing_metadata"]["warnings"] == [WARN, NOTICES[column]]
+    assert record["processing_metadata"]["warnings"] == [WARN, notice]
     assert library.get(OTHER)["processing_metadata"]["warnings"] == [WARN]
     with batch_store.archive_snapshot(BATCH) as (_, read):
         assert read(ID) == record
@@ -97,7 +102,7 @@ def test_source_and_healthy_enhancement_survive(tmp_path, monkeypatch, column, d
         single = client.get(f"/api/library/{ID}/download/zip")
         with zipfile.ZipFile(io.BytesIO(single.content)) as archive:
             assert archive.testzip() is None
-            assert NOTICES[column] in json.loads(archive.read("transcript.json"))["processing_metadata"]["warnings"]
+            assert notice in json.loads(archive.read("transcript.json"))["processing_metadata"]["warnings"]
             assert ("translation_en.txt" in archive.namelist()) == (column != "translations")
             assert ("summary.json" in archive.namelist()) == (column != "summary")
         batch = client.get(f"/api/batches/{BATCH}/download")
@@ -105,7 +110,7 @@ def test_source_and_healthy_enhancement_survive(tmp_path, monkeypatch, column, d
             assert archive.testzip() is None
             report = json.loads(archive.read("batch-report.json"))
             assert report["failed"] == 0 and report["completed"] == 2
-            assert report["items"][0]["warnings"] == [WARN, NOTICES[column]]
+            assert report["items"][0]["warnings"] == [WARN, notice]
             assert report["items"][1]["warnings"] == [WARN]
             for i, identifier in enumerate((ID, OTHER), 1):
                 prefix = f"{i:02d}_{identifier[:8]}/"

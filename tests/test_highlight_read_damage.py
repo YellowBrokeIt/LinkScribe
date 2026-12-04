@@ -27,7 +27,7 @@ def put(highlights):
              highlights,processing_metadata,created_at,updated_at)
             VALUES ('a','source','τίτλος','el','local_audio_ai',?,?,?,?,?,?,1,1)""",
             (json.dumps(SEGMENTS, ensure_ascii=False), SEGMENTS[0]["text"],
-             '{"en":[]}', '{"summary":"saved"}', highlights,
+             json.dumps({"en": [{**SEGMENTS[0], "text": "Decision: we will wait."}]}), json.dumps({"summary": "saved", "key_points": [], "chapters": []}), highlights,
              json.dumps({"warnings": [WARN]}, ensure_ascii=False)))
 
 
@@ -46,8 +46,8 @@ def test_invalid_highlights_preserve_source(tmp_path, monkeypatch, bad):
     before = raw_snapshot()
     record = library.get('a')
     assert record['segments'] == SEGMENTS
-    assert record['translations'] == {'en': []}
-    assert record['summary'] == {'summary': 'saved'}
+    assert record['translations'] == {"en": [{**SEGMENTS[0], "text": "Decision: we will wait."}]}
+    assert record['summary'] == {"summary": "saved", "key_points": [], "chapters": []}
     assert record['highlights'] is None
     assert record['processing_metadata']['warnings'] == [WARN, RECOVERY]
     json.dumps(record, ensure_ascii=False).encode('utf-8')

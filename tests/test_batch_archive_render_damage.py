@@ -67,7 +67,7 @@ def test_archive_isolates_decode_and_render_damage(completed, column, damage, te
     before, journal = raw_rows(), batch_store.get(BID)
     actual = contents()
     report = json.loads(actual["batch-report.json"])
-    optional_decode_damage = column in {"translations", "summary"} and damage is None
+    optional_decode_damage = column in {"translations", "summary"}
     if optional_decode_damage:
         assert (report["completed"], report["failed"]) == (2, 0)
         recovered = report["items"][0]

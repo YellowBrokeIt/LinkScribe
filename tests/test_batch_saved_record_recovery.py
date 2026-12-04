@@ -86,12 +86,12 @@ def test_damaged_saved_item_does_not_stop_recovery(recovery, state, damage):
     run()
     stored = batch_store.get(BID)
     assert stored["status"] == "done"
-    optional_decode_damage = damage in {"translations", "summary"}
+    optional_decode_damage = damage in {"translations", "summary", "translation_shape", "summary_shape"}
     assert [j["status"] for j in stored["jobs"]] == ["done" if optional_decode_damage else "error", "done", "done"]
     if optional_decode_damage:
         assert stored["jobs"][0]["library_id"] == IDS[0]
         assert not stored["jobs"][0]["error"]
-        assert any(f"Saved {damage} could not be decoded" in warning
+        assert any(f"Saved {damage.replace('translation_shape', 'translations').replace('summary_shape', 'summary')} could not be decoded" in warning
                    for warning in app.jobs[IDS[0]].warnings)
         assert library.get(IDS[0])["segments"] == SEGMENTS
     else:

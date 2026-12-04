@@ -25,7 +25,7 @@ def saved(monkeypatch, tmp_path):
                   {**segments[1], "text": "Ο έλεγχος θα γίνει αύριο."}]
     summary = {"summary": "The review will happen tomorrow.",
                "key_points": ["The review is planned."],
-               "chapters": [{"start": 0, "title": "Review"}]}
+               "chapters": [{"start": segments[0]["start"], "title": "Review"}]}
     highlights = app.select_highlights(segments, source_language="en")
     job = app._new_job("uploaded:fixture.wav", "Export regression")
     app._write_exports(job.id, segments, "en", "saved", translations={"el": translated},

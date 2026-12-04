@@ -154,6 +154,10 @@ def _decode_optional_json(raw: Any) -> Any:
 
 
 def _row(row: sqlite3.Row) -> dict[str, Any]:
+    # Import lazily because the backup module also uses the library. Reuse its
+    # existing admission contract rather than invent a second timestamp schema.
+    from library_backup import BackupError, _validate_timed_enhancements
+
     data = dict(row)
     data["segments"] = json.loads(data["segments"])
     data["processing_metadata"] = _read_processing_metadata(data.get("processing_metadata"))
@@ -164,10 +168,16 @@ def _row(row: sqlite3.Row) -> dict[str, Any]:
                                  ("summary", None, "summary")):
         raw = data[key]
         try:
-            data[key] = _decode_optional_json(raw) if key != "summary" or raw is not None else None
-        except (ValueError, TypeError, RecursionError):
+            decoded = _decode_optional_json(raw) if key != "summary" or raw is not None else None
+            if key == "translations" and decoded != {}:
+                _validate_timed_enhancements(data["segments"], decoded, None)
+            elif key == "summary" and decoded not in (None, {}):
+                _validate_timed_enhancements(data["segments"], {}, decoded)
+            data[key] = decoded
+        except (ValueError, TypeError, RecursionError) as exc:
             data[key] = fallback
-            warning = (f"Saved {label} could not be decoded; the original transcript "
+            qualifier = " as a valid enhancement" if isinstance(exc, BackupError) else ""
+            warning = (f"Saved {label} could not be decoded{qualifier}; the original transcript "
                        "and stored data are retained.")
             warnings = data["processing_metadata"].setdefault("warnings", [])
             if warning not in warnings:

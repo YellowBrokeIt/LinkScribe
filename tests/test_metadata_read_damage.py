@@ -27,7 +27,7 @@ def seed(tmp_path, monkeypatch, encoding="UTF-8"):
                  processing_metadata,created_at,updated_at)
                 VALUES (?, 'source', 'τίτλος', 'el', 'local_audio_ai',?,?,?,?,?,1,1)""",
                 (identifier, json.dumps(SEGMENTS, ensure_ascii=False), SEGMENTS[0]["text"],
-                 '{"en":[]}', '{"summary":"saved"}', json.dumps(HEALTHY, ensure_ascii=False)))
+                 json.dumps({"en": [{**SEGMENTS[0], "text": "Decision: we will wait."}]}), json.dumps({"summary": "saved", "key_points": [], "chapters": []}), json.dumps(HEALTHY, ensure_ascii=False)))
             conn.execute("INSERT INTO batch_queue_items VALUES ('batch',?,?,'source','τίτλος','done','',?,1)",
                          (position, identifier, identifier))
 
@@ -63,7 +63,7 @@ def test_damaged_metadata_read_parity(tmp_path, monkeypatch, bad, expected):
     record = library.get("a")
     assert record["processing_metadata"] == expected
     assert record["segments"] == SEGMENTS
-    assert record["translations"] == {"en": []} and record["summary"] == {"summary": "saved"}
+    assert record["translations"] == {"en": [{**SEGMENTS[0], "text": "Decision: we will wait."}]} and record["summary"] == {"summary": "saved", "key_points": [], "chapters": []}
     json.dumps(record, ensure_ascii=False, allow_nan=False).encode("utf-8")
     with batch_store.archive_snapshot("batch") as (stored, read):
         assert [item["id"] for item in stored["jobs"]] == ["a", "b"]

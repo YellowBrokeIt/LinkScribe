@@ -34,7 +34,7 @@ def seed(tmp_path, monkeypatch, encoding="UTF-8"):
                  highlights,processing_metadata,created_at,updated_at)
                 VALUES (?, 'source', 'τίτλος', 'el', 'local_audio_ai',?,?,?,?,?,?,1,1)""",
                 (identifier, json.dumps(SEGMENTS, ensure_ascii=False), SEGMENTS[0]["text"],
-                 '{"en":[]}', '{"summary":"saved"}', json.dumps(valid_highlights(), ensure_ascii=False),
+                 json.dumps({"en": [{**SEGMENTS[0], "text": "Decision: we will wait."}]}), json.dumps({"summary": "saved", "key_points": [], "chapters": []}), json.dumps(valid_highlights(), ensure_ascii=False),
                  json.dumps({"warnings": [WARN]}, ensure_ascii=False)))
             conn.execute("INSERT INTO batch_queue_items VALUES ('batch',?,?,'source','τίτλος','done','',?,1)",
                          (position, identifier, identifier))
@@ -70,7 +70,7 @@ def test_batch_snapshot_matches_individual_read(tmp_path, monkeypatch, storage):
         record = read("a")
         assert record == expected
         assert record["segments"] == SEGMENTS
-        assert record["translations"] == {"en": []} and record["summary"] == {"summary": "saved"}
+        assert record["translations"] == {"en": [{**SEGMENTS[0], "text": "Decision: we will wait."}]} and record["summary"] == {"summary": "saved", "key_points": [], "chapters": []}
         damaged = storage in {"invalid-text", "invalid-blob", "deep-json", "stale"}
         assert record["processing_metadata"]["warnings"] == ([WARN, RECOVERY] if damaged else [WARN])
         assert record["highlights"] == (None if damaged or storage == "absent" else valid_highlights())
