@@ -2479,6 +2479,7 @@ def summarize_segments(segments: list[dict[str, Any]],
 
     notes: list[str] = []
     retained_contexts: set[str] = set()
+    selected_contexts: list[tuple[str, str, str]] = []
     chapters: list[dict[str, Any]] = []
     chapter_starts: set[float] = set()
     for group in chunks:
@@ -2499,7 +2500,17 @@ def summarize_segments(segments: list[dict[str, Any]],
                 # Exact enum membership was checked by intermediate(). Remove
                 # only the generated recording-offset wrapper, not the speaker
                 # annotation or any event time/duration in the selected speech.
+                raw_selection = note
                 note = _compact_selected_note_text(note)
+                # Bind the selected sentence(s) to a unique complete original
+                # segment. A surviving extractive note can later receive one
+                # verbatim qualification without another model request.
+                matches = [(raw_selection[len(_summary_prefix(part)):], part["text"])
+                           for part in group if raw_selection.startswith(_summary_prefix(part))
+                           and raw_selection[len(_summary_prefix(part)):] in part["text"]]
+                if len(matches) == 1:
+                    excerpt, original = matches[0]
+                    selected_contexts.append((note, excerpt, original))
         notes.append(note)
         start = group[0]["start"]
         # Multiple pieces of one source segment still have just one authentic
@@ -2542,6 +2553,8 @@ def summarize_segments(segments: list[dict[str, Any]],
             raise EnhancementError("Ollama could not fit all transcript notes into a bounded summary request.")
         notes = compressed
     synthesis_input, has_closing_source = _summary_synthesis_input(notes, chunks[-1])
+    if compact_mode and not has_closing_source:
+        synthesis_input = _supplement_compact_qualification(notes, selected_contexts)
     source_rule = ("chronological notes and the original closing transcript excerpt. "
                    "The closing excerpt repeats source material, not a separate event. "
                    "Use its exact statements to correct any conflicting notes, particularly "
@@ -2649,6 +2662,45 @@ def _summary_synthesis_input(notes: list[str], closing_group: list[dict[str, Any
     if len(candidate.encode("utf-8")) <= MAX_SUMMARY_INPUT_BYTES:
         return candidate, True
     return joined, False
+
+
+def _supplement_compact_qualification(notes: list[str],
+                                      selections: list[tuple[str, str, str]]) -> str:
+    """Spend spare final-input bytes on one exact omitted source qualification.
+
+    Greek compact maps select only one or two sentences, which can retain an
+    earlier decision but omit a later explicit negation by the same speaker.
+    Only an unambiguous surviving extractive note from a whole unquoted
+    segment qualifies. Add a complete later declarative sentence, newest
+    selection first. Keep every existing note, its position and attribution;
+    never cut source text, add inference or increase the input cap.
+    """
+    joined = "\n\n".join(notes)
+    available = MAX_SUMMARY_INPUT_BYTES - len(joined.encode("utf-8"))
+    label = "\n[Source qualification] "
+    if available <= len(label):
+        return joined
+    counts = Counter(item[0] for item in selections)
+    survivors = Counter(notes)
+    for note, excerpt, original in reversed(selections):
+        if (survivors[note] != 1 or counts[note] != 1
+                or not excerpt or original.count(excerpt) != 1
+                or re.search(r'[«»“”„‟"‘]', original)):
+            continue
+        tail = original[original.index(excerpt) + len(excerpt):]
+        for match in re.finditer(r"\S.*?[.!?;…](?=\s|$)", tail, re.DOTALL):
+            sentence = match.group()
+            normalized = unicodedata.normalize("NFC", sentence).casefold()
+            if (not sentence[0].isupper() or not sentence.endswith(".")
+                    or sentence.endswith("..") or sentence in joined
+                    or not re.search(r"(?<!\w)(?:δεν|δε|ούτε|χωρίς|μην|μη)(?!\w)", normalized)):
+                continue
+            addition = label + sentence
+            if len(addition.encode("utf-8")) <= available:
+                updated = list(notes)
+                updated[updated.index(note)] += addition
+                return "\n\n".join(updated)
+    return joined
 
 
 def _summary_source_chunks(segments: list[dict[str, Any]], *,

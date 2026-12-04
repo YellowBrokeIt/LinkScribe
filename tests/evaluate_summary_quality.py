@@ -646,6 +646,20 @@ def synthesis_inputs_preserved(chunks, effective):
         if len(maps) != cursor or any(event.get("phase") != "map" for event in maps):
             return False
         notes = [observed_note(event, group) for event, group in zip(maps, chunks)]
+        # Recover provenance only for exact enum selections, not generated notes.
+        selected = []
+        for note, event, group in zip(notes, maps, chunks):
+            spec = event["request"].get("format", {}).get("properties", {}).get("notes", {})
+            if "enum" not in spec:
+                continue
+            raw = json.loads(event["response_json"]["message"]["content"])["notes"]
+            matches = []
+            for part in group:
+                prefix = expected_source_request([{**part, "text": ""}])
+                if raw.startswith(prefix) and raw[len(prefix):] in part["text"]:
+                    matches.append((raw[len(prefix):], part["text"]))
+            if len(matches) == 1:
+                selected.append((note, *matches[0]))
         # Independently identify only the original context recovered from
         # truncated compact maps, not arbitrary notes containing quotation marks.
         retained = {note for note, event in zip(notes, maps)
@@ -696,10 +710,37 @@ def synthesis_inputs_preserved(chunks, effective):
         joined = "\n\n".join(notes)
         if len(joined.encode("utf-8")) > budget or len(effective) != cursor + 1:
             return False
+        whole_closing = False
         if any(part["text"].strip() for part in chunks[-1]):
             candidate = joined + "\n\n[Original closing transcript excerpt]\n" + expected_source_request(chunks[-1])
             if len(candidate.encode("utf-8")) <= budget:
                 joined = candidate
+                whole_closing = True
+        if not whole_closing and selected:
+            # Independently reconstruct the sole permitted additional source
+            # sentence from the retained maps, with exact UTF-8 accounting.
+            from collections import Counter
+            counts = Counter(entry[0] for entry in selected)
+            for note, excerpt, original in reversed(selected):
+                if (notes.count(note) != 1 or counts[note] != 1 or not excerpt
+                        or original.count(excerpt) != 1 or any(c in original for c in '«»“”„‟"‘')):
+                    continue
+                suffix = original.split(excerpt, 1)[1]
+                for sentence in re.findall(r"\S.*?[.!?;…](?=\s|$)", suffix, re.S):
+                    words = re.findall(r"\w+", unicodedata.normalize("NFC", sentence).casefold())
+                    if (not sentence[0].isupper() or not sentence.endswith(".")
+                            or sentence.endswith("..") or sentence in joined
+                            or not set(words).intersection({"δεν", "δε", "ούτε", "χωρίς", "μην", "μη"})):
+                        continue
+                    expanded = list(notes)
+                    expanded[notes.index(note)] = note + "\n[Source qualification] " + sentence
+                    candidate = "\n\n".join(expanded)
+                    if len(candidate.encode("utf-8")) <= budget:
+                        joined = candidate
+                        break
+                else:
+                    continue
+                break
         return effective[cursor].get("phase") == "synthesis" and user(effective[cursor]) == joined
     except (AttributeError, IndexError, KeyError, TypeError, ValueError):
         return False

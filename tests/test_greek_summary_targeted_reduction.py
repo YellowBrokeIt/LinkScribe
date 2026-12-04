@@ -61,9 +61,13 @@ def test_actual_reduction_failure_preserves_final_decisions(monkeypatch):
             # Synthetic reply only to the new, smaller request.
             return result(notes=['Ζητήθηκαν μεγαλύτερα γράμματα και έντυπα για καθιστή χρήση.'])
         assert phase == 'synthesis'
-        assert user == '\n\n'.join([' '.join(FIRST_REDUCTION_FACTS), quote,
+        expected = [' '.join(FIRST_REDUCTION_FACTS), quote,
             'Ζητήθηκαν μεγαλύτερα γράμματα και έντυπα για καθιστή χρήση.',
-            *(note.split('] ', 1)[1] for note in selected[7:])])
+            *(note.split('] ', 1)[1] for note in selected[7:])]
+        # Preserve every existing note. The spare bytes now carry one exact
+        # later qualification from the same source segment.
+        expected[-2] += '\n[Source qualification] Το όριο των €215 παρέμενε ίδιο και καμία πληρωμή δεν είχε αναφερθεί.'
+        assert user == '\n\n'.join(expected)
         return result(summary='Συνθετική δοκιμή.', key_points=['Όχι αξιολόγηση μοντέλου.'])
 
     summary = run_summary(monkeypatch, 'el', segments, respond, events)
