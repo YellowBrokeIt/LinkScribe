@@ -13,6 +13,7 @@ CHOICES = [0, 0, 9, 0, 0, None, 8, 9, 0, 5, 0]
 FIRST_REDUCTION = ('Η Κλειώ άνοιξε τη συνάντηση για το ψηφιακό φωτογραφικό αρχείο του αθλητικού συλλόγου. '
                    'Η Δανάη συγκέντρωσε άδειες χρήσης και στοιχεία επικοινωνίας. '
                    'Μερικές εικόνες δεν είχαν ασφαλή χρονολογία. Εγκρίθηκε ανώτατο όριο €215.')
+FIRST_REDUCTION_FACTS = ["Η Δανάη συγκέντρωνε άδειες χρήσης και στοιχεία επικοινωνίας.", "Εγκρίθηκε ανώτατο όριο €215."]
 FAILED_REDUCTION = ('Στις 540.5s, η ομάδα ζήτησε να διαβάσουν επισκέπτες το υλικό χωρίς να πλησιάζουν υπερβολικά '
                     'την οθόνη, προτείνοντας μεγαλύτερα γράμματα και έντυπα. Στις 630.5s, δύο εθελοντές '
                     'επιβεβαιώθηκαν για βοήθεια, ενώ τρεις άλλοι έ')
@@ -50,30 +51,29 @@ def test_actual_reduction_failure_preserves_final_decisions(monkeypatch):
             if len(reductions) == 1:
                 assert hashlib.sha256('\n\n'.join(selected[:5]).encode()).hexdigest() == FIRST_INPUT
                 assert user == '\n\n'.join(note.split('] ', 1)[1] for note in selected[:5])
-                # Counterfactual reuse of the historical successful reply;
-                # not an actual response to the changed request.
-                return result(notes=FIRST_REDUCTION)
+                # Synthetic structured reply, not actual inference.
+                return result(notes=FIRST_REDUCTION_FACTS)
             assert hashlib.sha256('\n\n'.join(selected[6:8] + selected[8:9]).encode()).hexdigest() == LATEST_FAILED_INPUT
-            assert user == '\n\n'.join(note.split('] ', 1)[1] for note in selected[6:8])
+            assert user == '\n\n'.join(note.split('] ', 1)[1] for note in selected[6:7])
             system = request['messages'][0]['content']
             assert 'δεν είναι χρόνοι συμβάντων' in system
             assert 'Κράτησε πραγματικές ημερομηνίες, ώρες και αποδόσεις λόγου' in system
             # Synthetic reply only to the new, smaller request.
-            return result(notes='Ζητήθηκε καλύτερη πρόσβαση. Δύο εθελοντές επιβεβαιώθηκαν, τρεις εκκρεμούν.')
+            return result(notes=['Ζητήθηκαν μεγαλύτερα γράμματα και έντυπα για καθιστή χρήση.'])
         assert phase == 'synthesis'
-        assert user == '\n\n'.join([FIRST_REDUCTION, quote,
-            'Ζητήθηκε καλύτερη πρόσβαση. Δύο εθελοντές επιβεβαιώθηκαν, τρεις εκκρεμούν.',
-            *(note.split('] ', 1)[1] for note in selected[8:])])
+        assert user == '\n\n'.join([' '.join(FIRST_REDUCTION_FACTS), quote,
+            'Ζητήθηκαν μεγαλύτερα γράμματα και έντυπα για καθιστή χρήση.',
+            *(note.split('] ', 1)[1] for note in selected[7:])])
         return result(summary='Συνθετική δοκιμή.', key_points=['Όχι αξιολόγηση μοντέλου.'])
 
     summary = run_summary(monkeypatch, 'el', segments, respond, events)
-    assert [len(text.encode()) for text in reductions] == [1105, 684]
+    assert [len(text.encode()) for text in reductions] == [1105, 367]
     assert segments == original
     assert [chapter['start'] for chapter in summary['chapters']] == [group[0]['start'] for group in chunks]
     assert evaluator.source_requests_preserve_source(case, chunks, events)
     effective = evaluator.effective_summary_requests(case, events, chunks)
     assert evaluator.synthesis_inputs_preserved(chunks, effective)
-    for suffix in selected[8:]:
+    for suffix in selected[7:]:
         changed = deepcopy(effective)
         changed[-1]['request']['messages'][-1]['content'] = changed[-1]['request']['messages'][-1]['content'].replace(suffix.split('] ', 1)[1], '')
         assert not evaluator.synthesis_inputs_preserved(chunks, changed)

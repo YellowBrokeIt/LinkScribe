@@ -84,7 +84,7 @@ def test_bounded_recovery_preserves_full_source_and_exact_synthesis(monkeypatch)
                 chosen.append(note)
             return result(notes=note, chapter_title="Φωτογραφικό αρχείο")
         if phase == "reduce":
-            return result(notes="Συνοπτική σημείωση.")
+            return result(notes=["Συνοπτική σημείωση."])
         return result(summary="Συνοπτική δοκιμή.", key_points=["Δοκιμή."])
 
     summary = run_summary(monkeypatch, "el", segments, respond, events)

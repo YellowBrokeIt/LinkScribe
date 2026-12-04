@@ -50,7 +50,7 @@ def test_truncated_quoted_map_retains_full_original_context(monkeypatch):
             # The latest actual reducer also stopped at the character cap.
             if quote in user:
                 return result(notes=OBSERVED_REDUCTION)
-            return result(notes='Άλλες σημειώσεις.')
+            return result(notes=['Άλλες σημειώσεις.'])
         return result(summary='Συνθετική δοκιμή, όχι αξιολόγηση μοντέλου.', key_points=['Το παράδειγμα δεν ήταν απόφαση.'])
 
     summary = run_summary(monkeypatch, 'el', segments, respond, events)
