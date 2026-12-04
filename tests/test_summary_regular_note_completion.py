@@ -39,9 +39,11 @@ def test_capped_map_never_reaches_synthesis(monkeypatch):
     monkeypatch.setattr(e, '_ollama', respond)
     source = [{'start': i * 10, 'text': 'Original source. ' * 135} for i in range(3)]
     original = deepcopy(source)
-    with pytest.raises(e.EnhancementError, match='possibly truncated summary notes'):
+    with pytest.raises(e.EnhancementError, match='valid structured summary notes'):
         e.summarize_segments(source, 'en')
-    assert len(calls) == 1
+    assert len(calls) == 2
+    assert calls[0]['messages'][1] == calls[1]['messages'][1]
+    assert calls[1]['response_schema']['properties']['notes']['type'] == 'array'
     assert source == original
 
 
