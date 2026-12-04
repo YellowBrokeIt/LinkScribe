@@ -372,13 +372,14 @@ def source_requests_preserve_source(case, chunks, requests):
     return bool(chunks) and source_coverage(case, chunks) and actual == expected
 
 
-def synthesis_inputs_preserved(chunks, effective):
+def synthesis_inputs_preserved(chunks, effective, *, source_language=None):
     """Independently replay note grouping and the optional verbatim closing excerpt."""
     if not chunks or effective is None:
         return False
     if len(chunks) == 1:
         return [event.get("phase") for event in effective] == ["direct"]
     budget = 3200
+    english_recovered = set()
 
     def observed_note(event, group=None):
         response = event["response_json"]
@@ -393,7 +394,19 @@ def synthesis_inputs_preserved(chunks, effective):
             # Independently reject the ordinary-schema false-success case.
             ending = note.rstrip().rstrip('»”"’)]』」】）').rstrip()
             if not ending or ending[-1] not in '.!?;…;。！？؟؛।॥':
-                raise ValueError("Truncated regular generated note.")
+                # A single bounded original English map may replace this
+                # incomplete note. Independently prove full source identity.
+                if (source_language != "en" or group is None or english_recovered
+                        or spec.get("maxLength") != 420 or "enum" in spec):
+                    raise ValueError("Truncated regular generated note.")
+                indices = [part["source_index"] for chunk in chunks for part in chunk]
+                context = expected_source_request(group)
+                if (len(context.encode("utf-8")) > 1900 or user(event) != context
+                        or not any(char.isalnum() for char in note)
+                        or any(indices.count(part["source_index"]) != 1 for part in group)):
+                    raise ValueError("Incomplete original English map context.")
+                english_recovered.add(context)
+                return context
         if spec.get("maxLength") == 220 and compact_note_at_unfinished_limit(note):
             # Independently derive the only permitted replacement. Check that
             # none of these original segments was split between source groups.
@@ -430,7 +443,7 @@ def synthesis_inputs_preserved(chunks, effective):
         notes = [observed_note(event, group) for event, group in zip(maps, chunks)]
         # Independently identify only the original context recovered from
         # truncated compact maps, not arbitrary notes containing quotation marks.
-        retained = {note for note, event in zip(notes, maps)
+        retained = english_recovered | {note for note, event in zip(notes, maps)
                     if event["request"].get("format", {}).get("properties", {}).get("notes", {}).get("maxLength") == 220
                     and compact_note_at_unfinished_limit(json.loads(event["response_json"]["message"]["content"])["notes"])}
         for _ in range(12):
@@ -508,7 +521,7 @@ def inspect_case(case, record, requests, payloads, source_chunks):
               "chapter_order": [item["start"] for item in chapters] == sorted(item["start"] for item in chapters),
               "chapters_match_actual_chunk_starts": [item["start"] for item in chapters] == chapter_starts,
               "valid_summary_phase_sequence": phase_sequence,
-              "synthesis_inputs_preserved": synthesis_inputs_preserved(source_chunks, effective),
+              "synthesis_inputs_preserved": synthesis_inputs_preserved(source_chunks, effective, source_language=case.get("source_language")),
               "transcript_txt_preserved": payloads.get("transcript.txt") == text.encode("utf-8"),
               "transcript_json_preserved": json.loads(payloads["transcript.json"])["segments"] == case["segments"],
               "summary_json_preserved": json.loads(payloads.get("summary.json", b"null")) == summary,

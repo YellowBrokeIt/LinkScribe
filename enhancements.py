@@ -2350,7 +2350,19 @@ def summarize_segments(segments: list[dict[str, Any]],
             retained_contexts.add(retained_context)
             note = retained_context
         else:
-            note = _summary_note(response, MAX_SUMMARY_NOTE_BYTES)
+            try:
+                note = _summary_note(response, MAX_SUMMARY_NOTE_BYTES)
+            except _RegularSummaryNoteTruncated:
+                # Preserve one complete, bounded original English map instead
+                # of forwarding a generated clause cut at the schema ceiling.
+                # No new inference, no invented time, no partial source segment.
+                excerpt = _summary_excerpt(group)
+                if (source != "en" or retained_contexts
+                        or len(excerpt.encode("utf-8")) > MAX_ENGLISH_RETAINED_MAP_BYTES
+                        or not all(part["text"] == segments[part["source_index"]]["text"] for part in group)):
+                    raise
+                retained_contexts.add(excerpt)
+                note = excerpt
             if compact_mode and choices:
                 # Exact enum membership was checked by intermediate(). Remove
                 # only the generated recording-offset wrapper, not the speaker
@@ -2410,6 +2422,10 @@ def summarize_segments(segments: list[dict[str, Any]],
         "strictly based on all supplied " + source_rule
         + grounding + "Return only JSON matching the supplied schema."
     )
+    if source == "en" and retained_contexts:
+        synthesis_system += (" Some supplied material is verbatim original transcript, not generated notes. "
+                             "Recording offsets in brackets are not event dates or times. "
+                             "Preserve the surrounding context and speaker attribution.")
     if source == "el":
         synthesis_system = _greek_synthesis_prompt(
             has_closing_source=has_closing_source,
@@ -2427,6 +2443,8 @@ def summarize_segments(segments: list[dict[str, Any]],
 MAX_SUMMARY_INPUT_BYTES = 3200
 GREEK_SUMMARY_MAP_TARGET_BYTES = 2200
 MAX_SUMMARY_NOTE_CHARS = 420
+# Separate bound for a single verbatim source group, not a generated note.
+MAX_ENGLISH_RETAINED_MAP_BYTES = 1900
 MAX_COMPACT_SUMMARY_NOTE_CHARS = 220
 MAX_COMPACT_SUMMARY_TITLE_CHARS = 60
 # Four bytes per Unicode code point is a conservative UTF-8 upper bound.
@@ -2799,6 +2817,10 @@ def _summary_call(system: str, text: str,
     return response
 
 
+class _RegularSummaryNoteTruncated(EnhancementError):
+    """A complete JSON response contains a note cut at its character ceiling."""
+
+
 def _summary_note(response: Any, maximum: int) -> str:
     text = response.get("notes") if isinstance(response, dict) else None
     if not isinstance(text, str) or not text.strip():
@@ -2823,7 +2845,7 @@ def _summary_note(response: Any, maximum: int) -> str:
     if (len(text) == MAX_SUMMARY_NOTE_CHARS
             and not text.rstrip().rstrip('»”"’)]』」】）').rstrip().endswith(
                 ('.', '!', '?', ';', '…', ';', '。', '！', '？', '؟', '؛', '।', '॥'))):
-        raise EnhancementError(
+        raise _RegularSummaryNoteTruncated(
             "Ollama returned possibly truncated summary notes at the character limit. "
             "Try a different model."
         )
