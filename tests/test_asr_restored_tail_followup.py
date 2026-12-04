@@ -62,3 +62,31 @@ def test_false_restored_policy_evidence_fails(restored_pair, failure):
     if failure == "missing_tail":
         assert {check["name"] for check in result["checks"] if not check["passed"]} == {
             "late_dialogue_could_have_gone_worse"}
+
+
+def test_bounded_projection_does_not_waive_frozen_raw_timing_limit(restored_pair):
+    report, record = restored_pair
+    fixture = report['fixtures'][0]
+    evidence = fixture['verification']
+    tail = dict(start=733.98, end=735.98, text='You', words=None)
+    evidence['raw_segment_constructions'].append(tail)
+    evidence['events'].append(dict(kind='asr_segment_created', segment=tail, job_id=fixture['job_id'],
+                                   pid=report['initial_server_pid'], at='2026-11-28T00:01:00+00:00'))
+    next(e for e in evidence['events'] if e['kind'] == 'recognition_done')['segment_count'] += 1
+    record['segments'].append(dict(start=733.98, end=734.145, text='You'))
+    evidence.update(raw_segment_constructions_match_saved_text_and_times=False,
+                    bounded_segment_projection_matches_saved_text_and_times=True)
+    result = checker.audit_report(report, record, expected_app_sha256='frozen-app')
+    assert {c['name'] for c in result['checks'] if not c['passed']} == {'raw_segments_valid'}
+    assert result['status'] == 'fail'
+    # Within the historical raw tolerance the exact bounded projection passes.
+    tail['end'] = 734.9
+    assert checker.audit_report(report, record, expected_app_sha256='frozen-app')['status'] == 'pass'
+    # A changed text, end, or false evidence flag cannot be accepted.
+    for key, value in [('text', 'invented'), ('end', 734.146), ('start', 733.97)]:
+        original = record['segments'][-1][key]
+        record['segments'][-1][key] = value
+        assert checker.audit_report(report, record, expected_app_sha256='frozen-app')['status'] == 'fail'
+        record['segments'][-1][key] = original
+    evidence['bounded_segment_projection_matches_saved_text_and_times'] = False
+    assert checker.audit_report(report, record, expected_app_sha256='frozen-app')['status'] == 'fail'

@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 
 import check_asr_dailymotion_tail_followup as frozen
+from smoke_real_links import expected_saved_segments
 
 
 def audit_report(report, record, *, expected_app_sha256):
@@ -27,6 +28,29 @@ def audit_report(report, record, *, expected_app_sha256):
     requested = requests[0].get("resolved_options", {}) if len(requests) == 1 else {}
     effective = infos[0].get("info", {}).get("transcription_options", {}) if len(infos) == 1 else {}
     checks = result["checks"]
+    # The historical checker expects unclipped millisecond timestamps and a
+    # raw end <= duration + 1. The maintained app bounds ends by decoded PCM.
+    # Preserve the frozen raw-timing limit, all other checks and anchors.
+    # Reconstruct the exact bounded projection instead of trusting a flag.
+    if "bounded_segment_projection_matches_saved_text_and_times" in evidence:
+        try:
+            projected = expected_saved_segments(evidence.get("raw_segment_constructions", []), frozen.DURATION)
+            saved = [{key: item[key] for key in ("start", "end", "text")} for item in record["segments"]]
+            matches = (projected == saved and record.get("id") == selected[0].get("job_id")
+                       and record.get("source") == frozen.URL and record.get("method") == "local_audio_ai")
+        except (AssertionError, KeyError, TypeError, ValueError, OverflowError):
+            matches = False
+        replacements = {
+            "raw_matches_actual_saved_record": matches,
+            "normal_persistence_and_exports_passed": all(evidence.get(key) is True for key in (
+                "sqlite_matches_saved_segments", "bounded_segment_projection_matches_saved_text_and_times",
+                "export_text_order_preserved", "input_audio_cleaned")),
+        }
+        for check in checks:
+            if check["name"] in replacements:
+                check["passed"] = replacements[check["name"]]
+                check["name"] += "_bounded_projection"
+
     checks.append({"name": "expected_current_app_source", "passed": bool(expected_app_sha256)
                    and report.get("source_sha256_before", {}).get("app.py") == expected_app_sha256})
     checks.append({"name": "restored_ordinary_decoder_policy", "passed": all(

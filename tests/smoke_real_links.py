@@ -380,6 +380,30 @@ def transcription_evidence(events):
             "post_vad_duration_seconds": info["duration_after_vad"]}
 
 
+def expected_saved_segments(raw, duration):
+    """Independent projection of ordinary ASR evidence onto physical media bounds."""
+    assert type(duration) in (int, float) and math.isfinite(duration) and duration > 0
+    native, rounded = [], []
+    for item in raw:
+        text = item["text"]
+        assert isinstance(text, str)
+        text = text.strip()
+        if not text:
+            continue
+        start, end = item["start"], item["end"]
+        assert all(type(value) in (int, float) and math.isfinite(value) for value in (start, end))
+        assert 0 <= start < duration and start < end
+        assert not native or native[-1]["start"] <= start
+        end = min(end, duration)
+        native.append(dict(start=start, end=end, text=text))
+        a, b = round(start, 3), min(round(end, 3), duration)
+        rounded.append(dict(start=a, end=b, text=text) if a < b else native[-1].copy())
+    if any(a["start"] > b["start"] for a, b in zip(rounded, rounded[1:])):
+        rounded = native
+    assert rounded and all(0 <= item["start"] < item["end"] <= duration for item in rounded)
+    return rounded
+
+
 def nonspeech_evidence(events, kind):
     """Separate proven zero-PCM rejection from actual nonzero-noise inference."""
     if kind == "white_noise":
@@ -822,11 +846,12 @@ def run(args):
         assert any(e["kind"] == "acquisition_done" and e["audio_streams"] > 0 for e in evidence), evidence
         observations = transcription_evidence(evidence)
         assert any(e["kind"] == "recognition_done" and e["segment_count"] == len(segments) for e in evidence), evidence
-        constructed = [{"start": round(float(segment["start"]), 3),
-                        "end": round(float(segment["end"]), 3), "text": segment["text"].strip()}
-                       for segment in observations["raw_segment_constructions"] if segment["text"].strip()]
-        assert constructed == [{key: segment[key] for key in ("start", "end", "text")} for segment in segments], \
-            "Raw model segment constructions do not match the normal saved text/times."
+        raw = observations["raw_segment_constructions"]
+        constructed = expected_saved_segments(raw, observations["decoded_duration_seconds"])
+        saved = [{key: segment[key] for key in ("start", "end", "text")} for segment in segments]
+        assert constructed == saved, "Bounded model segment projection does not match the saved text/times."
+        raw_exact = [{"start": round(float(item["start"]), 3), "end": round(float(item["end"]), 3),
+                      "text": item["text"].strip()} for item in raw if item["text"].strip()] == saved
         successful_records[identifier] = record
         export_payloads[identifier] = payloads
         return {"id": identifier, "title": record["title"], "language": record["language"],
@@ -837,7 +862,8 @@ def run(args):
                 "exports": {code: {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
                             for code, data in payloads.items()},
                 "sqlite_matches_saved_segments": True, "input_audio_cleaned": True,
-                "raw_segment_constructions_match_saved_text_and_times": True,
+                "raw_segment_constructions_match_saved_text_and_times": raw_exact,
+                "bounded_segment_projection_matches_saved_text_and_times": True,
                 "export_text_order_preserved": True, "subtitle_time_accuracy": "not_evaluated"}
 
     try:

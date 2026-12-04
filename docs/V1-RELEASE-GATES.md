@@ -1247,3 +1247,8 @@ See [backup chronology admission](backup-chronology-2026-12-04/README.md) for ex
 ## ASGI dependency compatibility recovery — 4 December 2026
 
 [Evidence](asgi-dependency-compatibility-2026-12-04/README.md): exact parent 087b22c platform/API/launcher/browser/archive-install workflows failed; the actual traceback is FastAPI telemetry calling an incompatible get_logger signature, after OpenTelemetry API resolved to 1.46.0 instead of the previous passing 1.45.3. Language and actual speech jobs were skipped. Candidate temporarily pins the last passing telemetry API and adds a manifest guard and real minimal ASGI request test. Local parent 1/2, candidate 2/2 on older installed framework; exact hosted runtime recovery remains unverified. No acceptance gate weakened or closed.
+
+
+## Bounded live-source evidence recovery — 4 December 2026
+
+[Evidence](bounded-live-source-evidence-2026-12-04/README.md): exact ea1a294 hosted API/installation/browser/actual upload recovered; language and live-source suites failed. Actual Dailymotion ASR saved 83 segments, with one correctly clamped raw end. The obsolete raw-equality assertion blocked batch exercise. Candidate independently verifies bounded projection and retains the original frozen raw timing tolerance and all anchor checks; actual parent raw timing remains a failure. 43 focused tests passed; broad local 436 passed and one missing-dependency failure. No gate changed or closed.
