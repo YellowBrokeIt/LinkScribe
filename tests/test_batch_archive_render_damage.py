@@ -67,11 +67,33 @@ def test_archive_isolates_decode_and_render_damage(completed, column, damage, te
     before, journal = raw_rows(), batch_store.get(BID)
     actual = contents()
     report = json.loads(actual["batch-report.json"])
-    assert (report["completed"], report["failed"]) == (2, 1)
-    failed = report["items"][0]
-    assert failed["status"] == "error" and failed["library_id"] == IDS[0]
-    assert "could not be read" in failed["error"] and "not changed" in failed["error"]
-    assert not any(name.startswith("01_") for name in actual)
+    optional_decode_damage = column in {"translations", "summary"} and damage is None
+    if optional_decode_damage:
+        assert (report["completed"], report["failed"]) == (2, 0)
+        recovered = report["items"][0]
+        assert recovered["status"] == "done" and recovered["library_id"] == IDS[0]
+        assert any(f"Saved {column} could not be decoded" in warning for warning in recovered["warnings"])
+        if terminal == "error":
+            assert recovered["journal_status"] == "working"
+        prefix = f"01_{IDS[0][:8]}/"
+        assert actual[prefix + "transcript.txt"] == baseline[prefix + "transcript.txt"]
+        assert actual[prefix + "transcript.srt"] == baseline[prefix + "transcript.srt"]
+        assert actual[prefix + "transcript.vtt"] == baseline[prefix + "transcript.vtt"]
+        withheld = "translation_" if column == "translations" else "summary."
+        assert not any(name.startswith(prefix + withheld) for name in actual)
+        healthy_enhancement = "summary.json" if column == "translations" else "translation_en.json"
+        assert actual[prefix + healthy_enhancement] == baseline[prefix + healthy_enhancement]
+        original_json = json.loads(baseline[prefix + "transcript.json"])
+        recovered_json = json.loads(actual[prefix + "transcript.json"])
+        assert recovered_json["segments"] == original_json["segments"]
+        assert any(f"Saved {column} could not be decoded" in warning
+                   for warning in recovered_json["processing_metadata"]["warnings"])
+    else:
+        assert (report["completed"], report["failed"]) == (2, 1)
+        failed = report["items"][0]
+        assert failed["status"] == "error" and failed["library_id"] == IDS[0]
+        assert "could not be read" in failed["error"] and "not changed" in failed["error"]
+        assert not any(name.startswith("01_") for name in actual)
     healthy = {name: data for name, data in baseline.items() if name.startswith("02_")}
     assert len(healthy) == 10
     assert {name: data for name, data in actual.items() if name.startswith("02_")} == healthy

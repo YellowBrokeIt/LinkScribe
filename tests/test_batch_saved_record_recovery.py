@@ -86,12 +86,20 @@ def test_damaged_saved_item_does_not_stop_recovery(recovery, state, damage):
     run()
     stored = batch_store.get(BID)
     assert stored["status"] == "done"
-    assert [j["status"] for j in stored["jobs"]] == ["error", "done", "done"]
-    assert "library record was not changed" in stored["jobs"][0]["error"]
+    optional_decode_damage = damage in {"translations", "summary"}
+    assert [j["status"] for j in stored["jobs"]] == ["done" if optional_decode_damage else "error", "done", "done"]
+    if optional_decode_damage:
+        assert stored["jobs"][0]["library_id"] == IDS[0]
+        assert not stored["jobs"][0]["error"]
+        assert any(f"Saved {damage} could not be decoded" in warning
+                   for warning in app.jobs[IDS[0]].warnings)
+        assert library.get(IDS[0])["segments"] == SEGMENTS
+    else:
+        assert "library record was not changed" in stored["jobs"][0]["error"]
     assert processed == [IDS[2]]
     assert raw_record(IDS[0]) == before and raw_record(IDS[1]) == intact
     assert library.get(IDS[2])["segments"] == SEGMENTS
-    assert app.batches[BID].completed == 3 and app.batches[BID].failed == 1
+    assert app.batches[BID].completed == 3 and app.batches[BID].failed == (0 if optional_decode_damage else 1)
     assert all(j.finished_at > 0 for j in app.jobs.values())
     assert all(not list(j.workdir.glob("audio.*")) for j in app.jobs.values())
 

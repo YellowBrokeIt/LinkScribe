@@ -99,7 +99,7 @@ def test_corrupt_json_in_one_saved_item_does_not_hide_other_batch_exports(comple
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    # Simulate damaged mandatory JSON on disk, not a provider/model failure.
+    # Simulate damaged stored JSON on disk, not a provider/model failure.
     with library._transaction() as conn:
         conn.execute(f'UPDATE transcripts SET {column}=? WHERE id=?', ('{', identifier))
         before = [tuple(row) for row in conn.execute('SELECT * FROM transcripts ORDER BY id')]
@@ -112,15 +112,25 @@ def test_corrupt_json_in_one_saved_item_does_not_hide_other_batch_exports(comple
     with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
         assert archive.testzip() is None
         report = json.loads(archive.read('batch-report.json'))
-        assert report['completed'] == 2 and report['failed'] == 1
-        failed = report['items'][0 if identifier == FIRST else 1]
+        optional_decode_damage = column != 'segments'
+        assert report['completed'] == 2 and report['failed'] == (0 if optional_decode_damage else 1)
+        affected = report['items'][0 if identifier == FIRST else 1]
         kept = report['items'][1 if identifier == FIRST else 0]
-        assert failed['status'] == 'error' and failed['library_id'] == identifier
-        assert 'could not be read' in failed['error'] and 'not changed' in failed['error']
+        assert affected['library_id'] == identifier
+        if optional_decode_damage:
+            assert affected['status'] == 'done'
+            assert any(f'Saved {column} could not be decoded' in warning for warning in affected['warnings'])
+            damaged_prefix = '01_11111111' if identifier == FIRST else '02_22222222'
+            assert 'Αρχικό κείμενο' in archive.read(f'{damaged_prefix}/transcript.txt').decode('utf-8')
+            withheld = 'translation_' if column == 'translations' else 'summary.'
+            assert not any(name.startswith(f'{damaged_prefix}/{withheld}') for name in archive.namelist())
+        else:
+            assert affected['status'] == 'error'
+            assert 'could not be read' in affected['error'] and 'not changed' in affected['error']
         assert kept['status'] == 'done' and kept['warnings'] == ['Αρχική προειδοποίηση']
         prefix = '02_22222222' if identifier == FIRST else '01_11111111'
         assert 'Αρχικό κείμενο' in archive.read(f'{prefix}/transcript.txt').decode('utf-8')
-        assert len([name for name in archive.namelist() if name.endswith('/transcript.txt')]) == 1
+        assert len([name for name in archive.namelist() if name.endswith('/transcript.txt')]) == (2 if optional_decode_damage else 1)
     assert batch_store.get(BATCH) == journal_before
     with library._transaction() as conn:
         assert [tuple(row) for row in conn.execute('SELECT * FROM transcripts ORDER BY id')] == before

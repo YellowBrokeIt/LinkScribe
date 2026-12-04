@@ -118,9 +118,22 @@ def _read_processing_metadata(raw: Any) -> dict[str, Any]:
 def _row(row: sqlite3.Row) -> dict[str, Any]:
     data = dict(row)
     data["segments"] = json.loads(data["segments"])
-    data["translations"] = json.loads(data["translations"])
-    data["summary"] = json.loads(data["summary"]) if data["summary"] else None
     data["processing_metadata"] = _read_processing_metadata(data.get("processing_metadata"))
+    # Decode optional enhancements independently. A broken saved translation or
+    # summary must not make intact source text or the other enhancement vanish.
+    # This is a read-only recovery view; strict backups still inspect raw rows.
+    for key, fallback, label in (("translations", {}, "translations"),
+                                 ("summary", None, "summary")):
+        raw = data[key]
+        try:
+            data[key] = json.loads(raw) if key != "summary" or raw else None
+        except (ValueError, TypeError, RecursionError):
+            data[key] = fallback
+            warning = (f"Saved {label} could not be decoded; the original transcript "
+                       "and stored data are retained.")
+            warnings = data["processing_metadata"].setdefault("warnings", [])
+            if warning not in warnings:
+                warnings.append(warning)
     try:
         data["highlights"] = json.loads(data["highlights"]) if data.get("highlights") else None
         if data["highlights"] is not None:
@@ -231,12 +244,13 @@ def set_highlights(identifier: str, highlights: dict[str, Any]) -> bool:
 
 
 def _select_record(connection: sqlite3.Connection, identifier: str) -> sqlite3.Row | None:
-    # Fetch optional highlights and provenance as bytes so malformed SQLite
+    # Fetch optional derived data and provenance as bytes so malformed SQLite
     # TEXT cannot prevent the original transcript from being decoded. Keep the
     # core columns and strict raw backup reader unchanged. Both ordinary
     # reads and batch exports use the caller's existing connection/snapshot.
     return connection.execute("""SELECT id,source,title,language,method,segments,plain_text,
-        translations,summary,CAST(highlights AS BLOB) AS highlights,
+        CAST(translations AS BLOB) AS translations,CAST(summary AS BLOB) AS summary,
+        CAST(highlights AS BLOB) AS highlights,
         CAST(processing_metadata AS BLOB) AS processing_metadata,
         created_at,updated_at FROM transcripts WHERE id=?""", (identifier,)).fetchone()
 
