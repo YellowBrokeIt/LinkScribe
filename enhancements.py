@@ -1849,10 +1849,12 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
     translations: list[list[str]] = [[] for _segment in segments]
     lengths = [0] * len(segments)
     batch: list[tuple[int, str, str, str]] = []
-    context_guidance = (
-        _translation_context_guidance(segments, source, target)
-        + _translation_duration_role_guidance(segments, source, target)
-    )
+    def request_context(cores: list[str]) -> str:
+        # Contextual examples describe only the source actually sent in this
+        # request. Long recordings may contain unrelated topics in later cores.
+        request_segments = [{"text": core} for core in cores]
+        return (_translation_context_guidance(request_segments, source, target)
+                + _translation_duration_role_guidance(request_segments, source, target))
 
     # At most one extra inference for the entire translation phase. A copied
     # prose batch, near-copy, unsupported repetition, corrupted reference code,
@@ -1865,6 +1867,7 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
             return
         cores = [core for _index, _leading, core, _trailing in batch]
         encoded = _translation_json(cores)
+        context_guidance = request_context(cores)
         numeric_guidance = _translation_numeric_guidance(cores, source, target)
         weekday_hint = weekday_guidance(cores, source, target)
         entry_hint = _translation_entry_guidance(cores, source, target)
@@ -2046,7 +2049,7 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                     day_mask = None
             retry_user = messages[1]
             retry_numeric = numeric_guidance
-            retry_context = context_guidance
+            retry_context = request_context(cores)
             paragraph_retry = None
             isolated_paragraph = None
             if ((near_copied or paragraph_recovery or color_only) and len(cores) == 1 and not (copied or repeated or reference_hint
@@ -2092,9 +2095,7 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                                     isolated_paragraph = (cores, previous[:], selected)
                     if isolated_paragraph is not None:
                         cores = [cores[isolated_paragraph[2]]]
-                        retry_segments = [{"text": cores[0]}]
-                        retry_context = (_translation_context_guidance(retry_segments, source, target)
-                                         + _translation_duration_role_guidance(retry_segments, source, target))
+                        retry_context = request_context(cores)
                         weekday_hint = weekday_guidance(cores, source, target)
                         entry_hint = _translation_entry_guidance(cores, source, target)
                         # The isolated JSON retry actually echoed its English
