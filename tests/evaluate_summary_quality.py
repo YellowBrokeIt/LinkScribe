@@ -338,6 +338,8 @@ def effective_summary_requests(case, requests, chunks=None):
         if phase == "map":
             properties["chapter_title"] = {"type": "string", "minLength": 1,
                                           "maxLength": 60 if compact else 120}
+        if compact and phase == "reduce":
+            properties["notes"]["pattern"] = "^.{1,219}[.!?;…]$"
         if compact and choices_for(phase):
             properties["notes"]["enum"] = choices_for(phase)
         return {"type": "object", "properties": properties,
@@ -449,6 +451,8 @@ def effective_summary_requests(case, requests, chunks=None):
                     if not isinstance(value, str) or not value.strip() or len(value) > spec["maxLength"]:
                         return None
                     if "enum" in spec and value not in spec["enum"]:
+                        return None
+                    if "pattern" in spec and not re.fullmatch(spec["pattern"], value):
                         return None
                     value.encode("utf-8")
                 if compact_note_at_unfinished_limit(fields["notes"]):

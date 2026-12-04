@@ -2824,6 +2824,10 @@ def _summary_note_schema(*, include_chapter: bool = False, compact: bool = False
         "notes": {"type": "string", "minLength": 1, "maxLength": (
             MAX_COMPACT_SUMMARY_NOTE_CHARS if compact else MAX_SUMMARY_NOTE_CHARS)},
     }
+    if compact and not include_chapter:
+        # Only generated reductions, never exact-source map selections, need
+        # a sentence-ending grammar. The byte and generation caps stay fixed.
+        properties["notes"]["pattern"] = "^.{1,219}[.!?;…]$"
     if include_chapter:
         properties["chapter_title"] = {"type": "string", "minLength": 1, "maxLength": (
             MAX_COMPACT_SUMMARY_TITLE_CHARS if compact else 120)}
@@ -2913,6 +2917,8 @@ def _validate_compact_summary_response(response: Any, *, include_chapter: bool) 
             raise EnhancementError("Ollama returned invalid Unicode in summary notes.") from exc
         _require_summary_content(note)
         raise _CompactSummaryNoteTruncated("Ollama returned possibly truncated compact summary notes at the character limit.")
+    if not include_chapter and not re.fullmatch(r"^.{1,219}[.!?;…]$", note):
+        raise EnhancementError("Ollama did not return complete compact summary reduction notes.")
 
 
 def _summary_call(system: str, text: str,
