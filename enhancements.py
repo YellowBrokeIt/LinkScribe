@@ -907,6 +907,34 @@ def _restore_financial_amounts(translated, ledger):
     return restored
 
 
+def _short_copied_clause(text: str, source: str) -> bool:
+    """Recognize a narrow class of short, unquoted grammatical clauses.
+
+    An unchanged three-to-five-word clause can be hidden by translated
+    neighboring entries. Require ordinary source-script words and explicit
+    grammatical cues; leave names, labels, code, quotations and mixed-script
+    entries to existing checks. This is not a general language detector.
+    """
+    normalized = " ".join(unicodedata.normalize("NFKC", text).split())
+    if not re.fullmatch(r"[^\W\d_]+(?: [^\W\d_]+){2,4}[.!?;…]?", normalized):
+        return False
+    words = list(_translation_letter_runs(normalized))
+    script = "LATIN " if source == "en" else "GREEK "
+    if (not 3 <= len(words) <= 5
+            or not all(word.islower() for word in words[1:])
+            or not all(unicodedata.name(char, "").startswith(script)
+                       for word in words for char in word if char.isalpha())):
+        return False
+    first, second, *_ = [word.casefold() for word in words]
+    if source == "en":
+        return (first in {"i", "you", "he", "she", "it", "we", "they", "this", "that"}
+                and second in {"am", "is", "are", "was", "were", "have", "has", "had",
+                               "will", "can", "could", "should", "would", "must", "do", "does", "did"})
+    return (first == "δεν" or (first in {"αυτό", "αυτή", "αυτά", "εγώ", "εσύ", "εμείς", "εσείς",
+                                            "εκείνος", "εκείνη", "εκείνοι"}
+                               and second in {"είμαι", "είσαι", "είναι", "ήταν", "είμαστε", "είστε", "θα", "δεν"}))
+
+
 def _copied_translation_batch(cores: list[str], translated: list[str],
                               source: str | None, target: str) -> bool:
     """Detect copied prose, not unchanged names, numbers or isolated terms.
@@ -926,16 +954,19 @@ def _copied_translation_batch(cores: list[str], translated: list[str],
         return False
     # Require several ordinary lowercase words, rather than a list of names,
     # acronyms or opaque identifiers that can legitimately stay unchanged.
-    return sum(len(run) >= 2 and run.islower()
-               and all(unicodedata.name(char, "").startswith(script)
-                       for char in run if char.isalpha()) for run in runs) >= 6
+    if sum(len(run) >= 2 and run.islower()
+           and all(unicodedata.name(char, "").startswith(script)
+                   for char in run if char.isalpha()) for run in runs) >= 6:
+        return True
+    return any(_short_copied_clause(core, source) for core in cores)
 
 
 def _partial_copied_translation_indices(cores, translated, source, target):
     """Find unchanged source-language prose amid otherwise changed entries.
 
-    Use the established conservative copy criterion per entry; short terms,
-    names and already-target-language passages are not recovery candidates.
+    Use the conservative copy criterion per entry, including short clauses
+    with explicit grammatical cues. Names, isolated terms and already-target-
+    language passages are not recovery candidates.
     Entirely unchanged batches retain their existing handling.
     """
     if len(cores) != len(translated) or all(
