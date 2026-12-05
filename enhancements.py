@@ -1420,6 +1420,11 @@ def _translation_context_guidance(segments: list[dict[str, Any]], source: str | 
                 "itself naturally. Keep distinct personal names complete and consistent; do not shorten "
                 "one to a shared prefix of another. Preserve each person's role and relationship. "
             )
+        for name, peer in _unambiguous_greek_name_pairs("\n".join(segment["text"] for segment in segments)):
+            guidance.append(
+                f"Preserve the Greek personal name {name.capitalize()} as a distinct name; "
+                f"do not substitute {peer.capitalize()}. "
+            )
         has_video_recording = any(
             any(term in text for term in ("βιντεοσκοπ", "καταγραφ", "γυρισ"))
             and re.search(r"\b(?:βιντεο|κλιπ)\w*\b", text)
@@ -1509,6 +1514,25 @@ _GREEK_NAME_ENGLISH_ALTERNATIVES = {
 }
 
 
+def _unambiguous_greek_name_pairs(text: str) -> list[tuple[str, str]]:
+    """Recognize one of a known confusable pair without assuming all names are marked.
+
+    If the other name occurs anywhere in the source (even without an article,
+    in genitive form, or in Latin spelling), leave it to the existing paired
+    checks. Never infer identity from a translated word alone.
+    """
+    forms = set(_greek_article_name_forms(text))
+    words = set(re.findall(r"\w+", _normalized_duration_text(text)))
+    pairs = []
+    for name, peer, peer_forms in (
+        ("eleni", "elena", {"ελενα", "ελενασ", "elena"}),
+        ("elena", "eleni", {"ελενη", "ελενησ", "ελενι", "ελενισ", "eleni", "elene", "helen"}),
+    ):
+        if name in forms and not words.intersection(peer_forms):
+            pairs.append((name, peer))
+    return pairs
+
+
 def _check_translation_greek_name_roles(
     segments: list[dict[str, Any]], results: list[dict[str, Any]],
     source: str | None, target: str,
@@ -1524,6 +1548,10 @@ def _check_translation_greek_name_roles(
     """
     if source != "el" or target != "en" or len(segments) != len(results):
         return
+    # The long-library recording introduced Elena although only Eleni was
+    # named in the Greek source. A pair need not both be present in the input
+    # to detect this particular observed substitution.
+    lone_pairs = _unambiguous_greek_name_pairs("\n".join(item["text"] for item in segments))
     transcript_forms: list[str] = []
     transcript_words: set[str] = set()
     segment_name_data: list[tuple[list[str], set[str]]] = []
@@ -1535,6 +1563,13 @@ def _check_translation_greek_name_roles(
             if re.search(rf"\bthe\s+{re.escape(form)}\b", target_text):
                 raise EnhancementError(
                     "The translation rendered a Greek personal-name article as English 'the'. "
+                    "It was not saved as a completed translation; the original transcript remains available."
+                )
+        for name, peer in lone_pairs:
+            accepted = {name, *_GREEK_NAME_ENGLISH_ALTERNATIVES.get(name, ())}
+            if name in forms and peer in target_words and not accepted.intersection(target_words):
+                raise EnhancementError(
+                    "The translation substituted a different Greek personal name. "
                     "It was not saved as a completed translation; the original transcript remains available."
                 )
         if forms:
