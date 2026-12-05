@@ -28,6 +28,15 @@ CASES = [
     ('https://www.dailymotion.com/video/xbvubxi',
      'ERROR: [dailymotion] xbvubxi: No video formats found!; please report this issue on  https://github.com/yt-dlp/yt-dlp/issues?q= , filling out the appropriate issue template. Confirm you are on the latest version using  yt-dlp -U',
      'Dailymotion returned no downloadable video formats'),
+    ('https://www.youtube.com/watch?v=HOfdboHvshg',
+     'ERROR: [youtube] HOfdboHvshg: Sign in to confirm you’re not a bot. This helps protect our community. Use --cookies-from-browser or --cookies for the authentication.',
+     'YouTube requires sign-in verification'),
+    ('https://www.youtube.com/watch?v=R6MlUcmOul8',
+     'ERROR: [youtube] R6MlUcmOul8: Failed to extract any player response; please report this issue on  https://github.com/yt-dlp/yt-dlp/issues?q= .',
+     'YouTube did not return an extractable player response'),
+    ('https://player.vimeo.com/video/19934655',
+     'ERROR: [vimeo] 19934655: Unable to download webpage: HTTP Error 401: Unauthorized (caused by <HTTPError 401: Unauthorized>)',
+     'Vimeo denied access to this video route'),
 ]
 
 

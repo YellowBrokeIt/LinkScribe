@@ -375,6 +375,13 @@ def _provider_download_message(source: Source, exc: Exception) -> str:
     alternative = "You can upload media you are allowed to use instead."
     if source.provider == "youtube" and reason.startswith("video unavailable."):
         return f"YouTube reported that this video is unavailable to the downloader. {alternative}"
+    if source.provider == "youtube" and reason.startswith(("sign in to confirm you’re not a bot.", "sign in to confirm you're not a bot.")):
+        return f"YouTube requires sign-in verification for this video request. LinkScribe does not use account credentials. {alternative}"
+    if source.provider == "youtube" and reason.startswith("failed to extract any player response;"):
+        return ("YouTube did not return an extractable player response. The source or extractor may be "
+                f"temporarily unavailable; check the public video and yt-dlp version. {alternative}")
+    if source.provider == "vimeo" and reason.startswith("unable to download webpage: http error 401: unauthorized"):
+        return f"Vimeo denied access to this video route (HTTP 401). LinkScribe does not use account credentials. {alternative}"
     if source.provider == "vimeo" and reason.startswith("the web client only works when logged-in."):
         return f"Vimeo requires sign-in for this video route. LinkScribe does not use account credentials. {alternative}"
     if source.provider == "dailymotion" and reason.startswith("no video formats found!"):
