@@ -721,6 +721,22 @@ def synthesis_inputs_preserved(chunks, effective):
         retained = {note for note, event in zip(notes, maps)
                     if event["request"].get("format", {}).get("properties", {}).get("notes", {}).get("maxLength") == 220
                     and compact_note_at_unfinished_limit(json.loads(event["response_json"]["message"]["content"])["notes"])}
+        # Independently identify whole exact selections with two different
+        # explicit amounts and a negative qualification. Generated notes and
+        # ambiguous or quoted source material do not qualify.
+        for note, excerpt, original in selected:
+            if (notes.count(note) != 1 or sum(entry[0] == note for entry in selected) != 1
+                    or not excerpt or original.count(excerpt) != 1
+                    or not excerpt.endswith(".") or excerpt.endswith("..")
+                    or any(char in original for char in '«»“”„‟"‘')):
+                continue
+            amounts = set()
+            for match in re.finditer(r"(?<![\w€$£])([€$£])[ \u00a0\u202f]{0,3}([0-9]+)(?:[.,]([0-9]{1,2}))?(?!\w|[.,][0-9])", excerpt):
+                unit, whole, fraction = match.groups()
+                amounts.add((unit, int(whole), (fraction or "").ljust(2, "0")))
+            words = re.findall(r"\w+", unicodedata.normalize("NFC", excerpt).casefold())
+            if len(amounts) >= 2 and set(words).intersection({"δεν", "δε", "ούτε", "χωρίς", "μην", "μη"}):
+                retained.add(note)
         for _ in range(12):
             joined = "\n\n".join(notes)
             if len(joined.encode("utf-8")) <= budget:

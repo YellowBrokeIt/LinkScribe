@@ -2641,6 +2641,19 @@ def summarize_segments(segments: list[dict[str, Any]],
             chapters.append({"start": start, "title": title})
             chapter_starts.add(start)
 
+    # A qualified source statement with two different explicit amounts can
+    # be corrupted even by a structurally valid compact reduction. Keep such
+    # exact selections intact, just as with recovered quotation context.
+    # The existing overall input and progress limits still apply.
+    if compact_mode:
+        counts = Counter(notes)
+        bindings = Counter(item[0] for item in selected_contexts)
+        retained_contexts.update(
+            note for note, excerpt, original in selected_contexts
+            if counts[note] == bindings[note] == 1
+            and _qualified_financial_source_note(excerpt, original)
+        )
+
     reduction_rounds = 0
     while len("\n\n".join(notes).encode("utf-8")) > MAX_SUMMARY_INPUT_BYTES:
         if reduction_rounds >= 12:
@@ -3078,6 +3091,20 @@ def _compact_map_choices(group: list[dict[str, Any]],
             combined.append(pair)
     return tuple(combined)
 
+
+
+def _qualified_financial_source_note(excerpt: str, original: str) -> bool:
+    """Protect a complete, unambiguous exact selection with contrasted amounts."""
+    if (not excerpt or original.count(excerpt) != 1
+            or re.search(r'[«»“”„‟"‘]', original)
+            or not excerpt.endswith(".") or excerpt.endswith("..")):
+        return False
+    amounts = {(unit, int(whole), fraction.ljust(2, "0"))
+               for unit, whole, fraction in re.findall(
+                   r"(?<![\w€$£])([€$£])[ \u00a0\u202f]{0,3}([0-9]+)(?:[.,]([0-9]{1,2}))?(?!\w|[.,][0-9])", excerpt)}
+    return (len(amounts) >= 2 and bool(re.search(
+        r"(?<!\w)(?:δεν|δε|ούτε|χωρίς|μην|μη)(?!\w)",
+        unicodedata.normalize("NFC", excerpt).casefold())))
 
 
 def _compact_selected_note_text(note: str) -> str:
