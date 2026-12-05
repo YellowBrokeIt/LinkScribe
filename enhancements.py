@@ -1347,6 +1347,7 @@ def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, 
                                      [item["text"] for item in results], source, target)
     _check_translation_duration_roles(segments, results, source, target)
     _check_translation_video_recording_roles(segments, results, source, target)
+    _check_translation_original_recording(segments, results, source, target)
     _check_translation_greek_name_roles(segments, results, source, target)
     _check_translation_weekdays([item["text"] for item in segments],
                                 [item["text"] for item in results], source, target)
@@ -1368,6 +1369,50 @@ _GREEK_NAME_TRANSLITERATION = str.maketrans({
 })
 
 
+# Match only explicit adjacent original-recording/transcript expressions.
+# Recording a meeting and the written record are distinct artifacts, even
+# when the source mentions both in the same contrast. Never infer an artifact
+# from a bare "record", "copy", or academic transcript.
+_ORIGINAL_RECORDING_TERMS = {
+    "en": (re.compile(r"\boriginal\s+(?:(?:audio|video)\s+)?recordings?\b"),
+           re.compile(r"\boriginal\s+(?:transcripts?|transcriptions?)\b"),
+           re.compile(r"\b(?:transcripts?|transcriptions?)\b")),
+    "el": (re.compile(r"\b(?:αρχικ|πρωτοτυπ)\w*\s+(?:ηχογραφ|εγγραφ|βιντεοσκοπ|ηχητικ)\w*\b"),
+           re.compile(r"\b(?:αρχικ|πρωτοτυπ)\w*\s+απομαγνητοφων\w*\b"),
+           re.compile(r"\bαπομαγνητοφων\w*\b")),
+}
+
+
+def _explicit_original_recording(text: str, language: str) -> bool:
+    recording, original_transcript, transcript = _ORIGINAL_RECORDING_TERMS[language]
+    normalized = _normalized_duration_text(text)
+    return bool(recording.search(normalized) and transcript.search(normalized)
+                and not original_transcript.search(normalized))
+
+
+def _check_translation_original_recording(segments: list[dict[str, Any]],
+                                          results: list[dict[str, Any]],
+                                          source: str | None, target: str) -> None:
+    """Reject explicit replacement of the original recording by a transcript.
+
+    This is segment-local, and only the positive conflicting phrase is
+    evidence of substitution. A paraphrase or omitted noun is not treated
+    as proof; when both artifacts are explicitly original, do not guess.
+    """
+    if {source, target} != {"en", "el"}:
+        return
+    recording, original_transcript, _ = _ORIGINAL_RECORDING_TERMS[target]
+    for before, after in zip(segments, results):
+        if not _explicit_original_recording(before["text"], source):
+            continue
+        normalized = _normalized_duration_text(after["text"])
+        if original_transcript.search(normalized) and not recording.search(normalized):
+            raise EnhancementError(
+                "The translation changed the original recording into a written transcript. "
+                "It was not saved as a completed translation; the original transcript remains available."
+            )
+
+
 def _translation_context_guidance(segments: list[dict[str, Any]], source: str | None,
                                   target: str) -> str:
     """Add narrow bilingual terminology notes only when the source context warrants them.
@@ -1383,6 +1428,12 @@ def _translation_context_guidance(segments: list[dict[str, Any]], source: str | 
         for segment in segments
     ]
     guidance: list[str] = []
+    if any(_explicit_original_recording(segment["text"], source) for segment in segments):
+        guidance.append(
+            "Original-recording distinction: the original recording is the recorded audio or video "
+            "(αρχική ηχογράφηση / αρχική εγγραφή), not the written transcript "
+            "(απομαγνητοφωνημένο κείμενο). Preserve which artifact each action or negation refers to. "
+        )
     if source == "en" and target == "el":
         has_video_recording = any(
             re.search(r"\b(?:record|records|recorded|recording|film|films|filmed)\b", text)
