@@ -583,3 +583,22 @@ The Independent LinkScribe QA workflow runs the full corpus against the actual l
 ## GitHub Pages
 
 The `gh-pages` branch is a **separate UI demonstration**, not the Python backend. The real application and all its features run on your own computer/instance.
+
+### Prepare local speech models for offline use
+
+After installing the Linux dependency bundle, run the following from the extracted
+LinkScribe directory while connected to the internet:
+
+```bash
+.venv/bin/python distribution/prepare_speech.py --size small
+.venv/bin/python distribution/prepare_speech.py --size small --check-only
+```
+
+This uses Faster-Whisper's normal model cache and access rules. Choose the
+same model in the UI (Tiny, Base, Small or Large-v3 Turbo); each model must
+be prepared separately. Keep the same cache location and user account for
+later launches. For local uploaded audio with the cached model, use
+`HF_HUB_OFFLINE=1 bash start_linux.sh`. The check validates required nonempty
+cache files, not model accuracy or cryptographic authenticity. Link acquisition,
+Ollama enhancements and optional speaker models have separate requirements;
+they are not provisioned by this command.

@@ -102,6 +102,21 @@ jobs:
                   finally:
                       launcher._stop_owned_child(process)
           PY
+      - name: Prepare public Tiny model and exercise offline packaged speech
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v espeak-ng || (sudo apt-get update && sudo apt-get install -y espeak-ng)
+          base="$RUNNER_TEMP/linkscribe-package"
+          cd "$base/extracted/LinkScribe"
+          export HF_HOME="$RUNNER_TEMP/linkscribe-package-speech-cache"
+          .venv/bin/python distribution/prepare_speech.py --size tiny > "$base/speech-cache-prepare.txt"
+          export HF_HUB_OFFLINE=1
+          .venv/bin/python distribution/prepare_speech.py --size tiny --check-only > "$base/speech-cache-check.txt"
+          du -s --block-size=1 "$HF_HOME" > "$base/speech-cache-bytes.txt"
+          espeak-ng -v en -s 125 -a 170 -w "$base/spoken.wav" 'Hello. This is an independent speech recognition test. I am speaking these words for the LinkScribe app.'
+          PYTHONPATH="$PWD" /usr/bin/time -v -o "$base/speech-workflow-time.txt" .venv/bin/python "$GITHUB_WORKSPACE/tests/smoke_packaged_speech.py" "$base/spoken.wav" > "$base/speech-verification.json"
+          cat "$base/speech-verification.json" "$base/speech-cache-bytes.txt" "$base/speech-workflow-time.txt"
       - name: Preserve candidate and verification evidence
         if: always()
         uses: actions/upload-artifact@v4

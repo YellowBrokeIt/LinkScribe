@@ -21,7 +21,7 @@ RUNTIME = (
     'requirements.txt', 'requirements-speakers.txt', 'requirements-speakers-free.txt',
     'launch.sh', 'start_linux.sh', 'static/index.html', 'README.md',
     'models/hy-mt3-1.8b.Modelfile', 'models/hy-mt3-7b.Modelfile',
-    'distribution/linux_bundle.py',
+    'distribution/linux_bundle.py', 'distribution/prepare_speech.py',
 )
 MANIFEST = 'bundle-manifest.json'
 WHEEL_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.+!-]*\.whl\Z')
