@@ -2661,11 +2661,17 @@ def summarize_segments(segments: list[dict[str, Any]],
                 count = _compact_reduction_prefix(group, current_size - MAX_SUMMARY_INPUT_BYTES)
                 group, untouched = group[:count], group[count:]
             reduction_input = "\n\n".join(group)
-            response, _ = intermediate(
-                reduce_task + note_grounding + compact_notes + json_rule,
-                reduction_input,
-            )
-            note = _summary_note(response, MAX_SUMMARY_REDUCED_NOTE_BYTES)
+            try:
+                response, _ = intermediate(
+                    reduce_task + note_grounding + compact_notes + json_rule,
+                    reduction_input,
+                )
+                note = _summary_note(response, MAX_SUMMARY_REDUCED_NOTE_BYTES)
+            except _CompactReductionFactAtLimit:
+                # Discard both generated facts. When every input note is an
+                # independently bound exact-source selection, retain complete
+                # original numeric evidence rather than a cap-saturated reply.
+                note = _recover_compact_reduction(group, selected_contexts)
             compressed.append(note)
             compressed.extend(untouched)
             current_size += len(note.encode("utf-8")) - len(reduction_input.encode("utf-8"))
@@ -3134,6 +3140,55 @@ def _summary_note_schema(*, include_chapter: bool = False, compact: bool = False
             "required": list(properties), "additionalProperties": False}
 
 
+class _CompactReductionFactAtLimit(EnhancementError):
+    """A structured reducer returned a fact at its suspicious length ceiling."""
+
+
+def _recover_compact_reduction(group: list[str],
+                               selections: list[tuple[str, str, str]]) -> str:
+    """Bounded extractive fallback; never consume the failed generated facts.
+
+    All inputs must be unique whole-source map selections. Retain every
+    digit-bearing selection, then additional whole selections if they fit.
+    Count digits in speech, not speaker labels. This is a lossy reduction,
+    not a semantic guarantee. Keep original order and attribution, and do
+    not increase the two-fact reducer's effective character budget.
+    """
+    error = "Ollama did not return complete compact summary reduction facts."
+    if len(group) < 2 or len(set(group)) != len(group):
+        raise EnhancementError(error)
+    required = set()
+    for i, note in enumerate(group):
+        matches = [(excerpt, original) for selected, excerpt, original in selections if selected == note]
+        if len(matches) != 1:
+            raise EnhancementError(error)
+        excerpt, original = matches[0]
+        if (not excerpt or original.count(excerpt) != 1 or not note.endswith(excerpt)
+                or not excerpt.endswith((".", "!", "?", ";"))
+                or excerpt.endswith("..") or re.search(r'[«»“”„‟"‘]', original)
+                or "\n" in note or "\r" in note):
+            raise EnhancementError(error)
+        if any(char.isdecimal() for char in excerpt):
+            required.add(i)
+    if not required:
+        raise EnhancementError(error)
+
+    def render(indices):
+        return " ".join(note for i, note in enumerate(group) if i in indices)
+
+    def fits(indices):
+        value = render(indices)
+        return (len(indices) <= 2 and len(value) <= 199
+                and len(value.encode("utf-8")) < len("\n\n".join(group).encode("utf-8")))
+
+    if not fits(required):
+        raise EnhancementError(error)
+    for i in range(len(group)):
+        if i not in required and fits(required | {i}):
+            required.add(i)
+    return _summary_note({"notes": render(required)}, MAX_SUMMARY_REDUCED_NOTE_BYTES)
+
+
 def _greek_reduction_fact_note(response: Any) -> dict[str, Any]:
     if not isinstance(response, dict) or set(response) != {"notes"}:
         raise EnhancementError("Ollama did not return valid compact summary reduction facts.")
@@ -3143,13 +3198,18 @@ def _greek_reduction_fact_note(response: Any) -> dict[str, Any]:
     keys = set()
     for fact in facts:
         if (not isinstance(fact, str) or not re.fullmatch(r"[^\n\r…]{1,99}[.!?;]", fact)
-                or ".." in fact or len(fact) == 100):
+                or ".." in fact):
             raise EnhancementError("Ollama did not return complete compact summary reduction facts.")
         _summary_note({"notes": fact}, MAX_SUMMARY_NOTE_BYTES)
         key = " ".join(re.sub(r"[^\w]+", " ", unicodedata.normalize("NFKC", fact).casefold()).split())
         if key in keys:
             raise EnhancementError("Ollama returned duplicate compact summary reduction facts.")
         keys.add(key)
+    if any(len(fact) == 100 for fact in facts):
+        # Only the observed two-fact cap case may use source-bound recovery.
+        if len(facts) == 2 and sum(len(fact) == 100 for fact in facts) == 1:
+            raise _CompactReductionFactAtLimit("Ollama did not return complete compact summary reduction facts.")
+        raise EnhancementError("Ollama did not return complete compact summary reduction facts.")
     return {"notes": " ".join(fact.strip() for fact in facts)}
 
 

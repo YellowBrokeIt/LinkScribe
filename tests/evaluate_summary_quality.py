@@ -333,6 +333,46 @@ def expected_greek_reduction_prompt():
     )
 
 
+class CompactReductionFactAtLimit(ValueError):
+    """The actual generated facts must be discarded, not treated as notes."""
+
+
+def expected_compact_reduction_recovery(group, selected):
+    # Independently derive complete numeric-source selections. Only a strictly
+    # smaller, bounded replacement of the failed two-fact response is allowed.
+    if len(group) < 2 or len(set(group)) != len(group):
+        raise ValueError("Ambiguous reduction source.")
+    required = []
+    for index, note in enumerate(group):
+        matches = [(excerpt, original) for value, excerpt, original in selected if value == note]
+        if len(matches) != 1:
+            raise ValueError("Non-extractive reduction source.")
+        excerpt, original = matches[0]
+        if (not excerpt or original.count(excerpt) != 1 or not note.endswith(excerpt)
+                or excerpt[-1] not in ".!?;" or excerpt.endswith("..")
+                or any(c in original for c in '«»“”„‟"‘') or any(c in note for c in "\r\n")):
+            raise ValueError("Incomplete reduction source.")
+        if re.search(r"\d", excerpt):
+            required.append(index)
+    if not required:
+        raise ValueError("No numeric source evidence to preserve.")
+
+    def candidate(indices):
+        return " ".join(group[index] for index in sorted(indices))
+
+    def allowed(indices):
+        value = candidate(indices)
+        return (len(indices) <= 2 and len(value) < 200
+                and len(value.encode()) < len("\n\n".join(group).encode()))
+
+    if not allowed(required):
+        raise ValueError("Numeric source evidence does not fit.")
+    for index in range(len(group)):
+        if index not in required and allowed(required + [index]):
+            required.append(index)
+    return candidate(required)
+
+
 def observed_greek_reduction_note(event):
     request, response = event["request"], event["response_json"]
     messages = request["messages"]
@@ -350,7 +390,7 @@ def observed_greek_reduction_note(event):
         raise ValueError("Invalid Greek reduction fact list.")
     keys = []
     for fact in facts:
-        if (not isinstance(fact, str) or not 2 <= len(fact) < 100
+        if (not isinstance(fact, str) or not 2 <= len(fact) <= 100
                 or not re.fullmatch(r"[^\n\r…]{1,99}[.!?;]", fact)
                 or ".." in fact or not any(c.isalnum() for c in fact)):
             raise ValueError("Incomplete Greek reduction fact.")
@@ -358,6 +398,10 @@ def observed_greek_reduction_note(event):
         keys.append(" ".join(re.sub(r"[^\w]+", " ", unicodedata.normalize("NFKC", fact).casefold()).split()))
     if len(set(keys)) != len(keys):
         raise ValueError("Duplicate Greek reduction facts.")
+    if any(len(fact) == 100 for fact in facts):
+        if len(facts) == 2 and sum(len(fact) == 100 for fact in facts) == 1:
+            raise CompactReductionFactAtLimit("Rejected generated reduction at cap.")
+        raise ValueError("Incomplete Greek reduction fact.")
     return " ".join(fact.strip() for fact in facts)
 
 
@@ -505,6 +549,10 @@ def effective_summary_requests(case, requests, chunks=None):
         elif compact and phase == "reduce":
             try:
                 observed_greek_reduction_note(event)
+            except CompactReductionFactAtLimit:
+                # Preserve raw failure evidence. Exact-source recovery is
+                # independently reconstructed by synthesis_inputs_preserved.
+                pass
             except (KeyError, TypeError, ValueError, AttributeError, IndexError):
                 return None
         elif (isinstance(request.get("format"), dict)
@@ -701,7 +749,10 @@ def synthesis_inputs_preserved(chunks, effective):
                 event = effective[cursor]
                 if event.get("phase") != "reduce" or user(event) != "\n\n".join(group):
                     return False
-                reduced.append(observed_note(event))
+                try:
+                    reduced.append(observed_note(event))
+                except CompactReductionFactAtLimit:
+                    reduced.append(expected_compact_reduction_recovery(group, selected))
                 reduced.extend(untouched)
                 cursor += 1
             if len("\n\n".join(reduced).encode("utf-8")) >= len(joined.encode("utf-8")):
