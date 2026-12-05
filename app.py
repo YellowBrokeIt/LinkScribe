@@ -41,6 +41,7 @@ import library
 import batch_store
 import library_backup
 import diagnostics
+from desktop_launcher import installation_id
 import asr_timing
 from sources import Source, parse_source
 from runtime_check import runtime_details, yt_dlp_js_options
@@ -1247,7 +1248,8 @@ def index():
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "service": "LinkScribe", "js_runtime": runtime_details()}
+    return {"status": "ok", "service": "LinkScribe", "js_runtime": runtime_details(),
+            "installation_id": installation_id(ROOT)}
 
 
 @app.get("/api/diagnostics")

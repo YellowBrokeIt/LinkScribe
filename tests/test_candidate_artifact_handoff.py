@@ -118,7 +118,7 @@ def test_exact_id_download_layout_reaches_archive_validator(tmp_path):
         'args = p.parse_args(sys.argv[2:])\n'
         'result = namespace["extract_candidate"](args.artifact_dir, '
         'Path(os.environ["TEST_DESTINATION"]), args.expected_commit, args.repository)\n'
-        'assert result["members"] == 5\n', encoding='utf-8')
+        'assert result["members"] == 7\n', encoding='utf-8')
     step = next(s for s in jobs()['install-source-archive']['steps']
                 if s.get('name') == 'Verify provenance and install from the downloaded archive')
     env = {**os.environ, 'RUNNER_TEMP': str(tmp_path), 'CANDIDATE_COMMIT': COMMIT,

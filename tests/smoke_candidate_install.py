@@ -82,7 +82,8 @@ def extract_candidate(artifact_dir: Path, destination: Path,
                 files.add(name)
         required = {"LinkScribe/start_linux.sh", "LinkScribe/requirements.txt",
                     "LinkScribe/app.py", "LinkScribe/asr_timing.py",
-                    "LinkScribe/static/index.html"}
+                    "LinkScribe/static/index.html", "LinkScribe/launch.sh",
+                    "LinkScribe/desktop_launcher.py"}
         if not required.issubset(files):
             raise ValueError("Candidate archive is missing required application files.")
         if any(parent.as_posix() in files
@@ -114,6 +115,33 @@ def stop_launcher(process: subprocess.Popen) -> None:
     except subprocess.TimeoutExpired:
         os.killpg(process.pid, signal.SIGKILL)
         process.wait(timeout=10)
+
+
+def verify_desktop_reuse(root: Path, environment: dict, output: Path, log) -> None:
+    """Run the actual extracted desktop launcher without opening a GUI in CI."""
+    with tempfile.TemporaryDirectory(prefix="linkscribe-browser-capture-") as temporary:
+        capture = Path(temporary)
+        marker = capture / "url.txt"
+        browser = capture / "google-chrome"
+        browser.write_text('#!/bin/sh\nset -eu\nprintf "%s" "$1" > "$LINKSCRIBE_QA_BROWSER_MARKER"\n',
+                           encoding="utf-8")
+        browser.chmod(0o755)
+        env = {**environment, "PATH": str(capture) + os.pathsep + environment["PATH"],
+               "LINKSCRIBE_QA_BROWSER_MARKER": str(marker)}
+        if (root / "server.log").exists():
+            raise AssertionError("Unexpected desktop child log before reuse check.")
+        subprocess.run(["bash", "launch.sh"], cwd=root, env=env, check=True,
+                       timeout=20, stdout=log, stderr=subprocess.STDOUT)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            if marker.exists() and marker.read_text(encoding="utf-8") == BASE_URL:
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError("Desktop launcher did not request the verified local browser URL.")
+        if (root / "server.log").exists():
+            raise AssertionError("Desktop launcher started another server rather than reusing the owned one.")
+        (output / "desktop-launch-url.txt").write_text(BASE_URL + "\n", encoding="utf-8")
 
 
 def run(args: argparse.Namespace) -> int:
@@ -173,6 +201,13 @@ def run(args: argparse.Namespace) -> int:
                         raise AssertionError(f"Unexpected health response: {health!r}")
                     report["health"] = health
                     report["checks"].append("actual start_linux.sh, fresh venv and /health")
+                    expected_installation = hashlib.sha256(os.fsencode(os.path.normcase(str(root.resolve())))).hexdigest()
+                    if health.get("installation_id") != expected_installation:
+                        raise AssertionError("Installed health response does not identify this extracted root.")
+                    verify_desktop_reuse(root, environment, output, log)
+                    if process.poll() is not None:
+                        raise RuntimeError("The original server stopped during desktop reuse.")
+                    report["checks"].append("actual desktop launcher reuses exact installed service")
                     with opener.open(BASE_URL + "/api/diagnostics", timeout=15) as response:
                         diagnostics = json.load(response)
                     if diagnostics.get("app") != "LinkScribe" or "libraries" not in diagnostics:
