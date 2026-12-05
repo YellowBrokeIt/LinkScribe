@@ -2809,15 +2809,18 @@ def summarize_segments(segments: list[dict[str, Any]],
 
         try:
             response = request()
-            if source == "en" and not fact_mode:
+            if source in {"en", "el"} and not (fact_mode or compact_mode):
                 _summary_note(response, MAX_SUMMARY_NOTE_BYTES)
         except _RegularSummaryNoteTruncated:
-            if source != "en" or fact_mode:
-                raise
             # A normal JSON stop at the prose cap can still cut off a fact.
-            # Retry once with independently bounded complete facts instead of
-            # another long prose field, and use that shape for later notes.
-            fact_mode = True
+            # Use the same single Greek recovery as an explicit token-limit
+            # failure, rather than passing or retrying the incomplete prose.
+            if source == "el" and not compact_mode:
+                compact_mode = True
+            elif source == "en" and not fact_mode:
+                fact_mode = True
+            else:
+                raise
             response = request()
         except _OllamaResponseLimit:
             if source != "el" or compact_mode:
