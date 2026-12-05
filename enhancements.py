@@ -1936,6 +1936,35 @@ def _isolatable_duration_entries(cores, translated, whole_segments, required, so
     return affected
 
 
+def _duration_sentence_parts(core: str, source: str):
+    """Split only unambiguous complete declarative sentences for a duration retry.
+
+    Keep every source character and the original separators. Quotes, questions,
+    abbreviations, paragraph boundaries and unsupported shapes retain the old
+    retry. The ordinary serialized byte/item limits apply to the extra entries.
+    """
+    if source not in {"en", "el"} or re.search(r'[\r\n\x27"“”«»‘’!?;;…]', core):
+        return None
+    pieces = re.split(r"(?<=\.)([ \t]+)", core)
+    parts, separators = pieces[::2], pieces[1::2]
+    if not 2 <= len(parts) <= MAX_TRANSLATION_BATCH_ITEMS:
+        return None
+    for part in parts:
+        if (not part or not part[0].isupper() or not part.endswith(".")
+                or re.search(r"(?<!\d)\.|\.(?!\d)", part[:-1])
+                or len(re.findall(r"[^\W\d_]+", part)) < 2):
+            return None
+        last = re.search(r"([\w.]+)$", part)
+        token = last.group(1) if last else ""
+        if (token.casefold() in _TRANSLATION_ABBREVIATIONS
+                or (len(token.rstrip(".")) == 1 and token.rstrip(".").isupper())):
+            return None
+    if (not any(_duration_pairs(_normalized_duration_text(part), source) for part in parts)
+            or len(_translation_json(parts).encode("utf-8")) > MAX_JSON_TRANSLATION_INPUT_BYTES):
+        return None
+    return parts, separators
+
+
 def _check_duration_recovery(translated, required, target):
     """A retry must explicitly restore each detected elapsed relation, not just its number."""
     for index, pairs in required.items():
@@ -2262,7 +2291,28 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
             retry_context = request_context(cores)
             paragraph_retry = None
             isolated_paragraph = None
-            if duration_indices and len(cores) == 1:
+            duration_sentence_retry = (_duration_sentence_parts(cores[0], source)
+                                       if duration_only and len(cores) == 1
+                                       and duration_recovery and whole_segments[0] else None)
+            if duration_sentence_retry is not None:
+                # The actual isolated retry returned one incomplete sentence,
+                # losing a separate pending action. Require an independently
+                # checked output entry for each unambiguous source sentence.
+                original_duration_core = cores[0]
+                cores, sentence_separators = duration_sentence_retry
+                retry_user = {"role": "user", "content": original_duration_core}
+                task += (
+                    f"Το μήνυμα χρήστη περιέχει ακριβώς {len(cores)} προτάσεις, όχι JSON. "
+                    "Μετάφρασε κάθε πλήρη πρόταση ως ξεχωριστό στοιχείο του πίνακα translations, με την ίδια σειρά. "
+                    if target == "el" else
+                    f"The user message contains exactly {len(cores)} source sentences, not JSON. "
+                    "Translate each complete sentence as a separate item in the translations array, in the same order. "
+                )
+                schema = {**schema, "properties": {"translations": {
+                    **schema["properties"]["translations"],
+                    "minItems": len(cores), "maxItems": len(cores),
+                }}}
+            elif duration_indices and len(cores) == 1:
                 # Avoid the JSON-copy failure in the observed full retry.
                 # The output remains a strict one-item JSON array.
                 retry_user = {"role": "user", "content": cores[0]}
@@ -2369,6 +2419,17 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
             ]
             try:
                 translated = request(retry_messages)
+                if duration_sentence_retry is not None:
+                    for i, (before, after) in enumerate(zip(cores, translated)):
+                        _translation_result([{"text": before}], [{"text": after}], source, target)
+                        pairs = _duration_pairs(_normalized_duration_text(before), source)
+                        _check_duration_recovery(translated, {i: pairs}, target)
+                    if _repeated_translation_batch(cores, translated, source, target):
+                        raise _repeated_translation_error()
+                    joined = translated[0].strip()
+                    for separator, part in zip(sentence_separators, translated[1:]):
+                        joined += separator + part.strip()
+                    cores, translated = [original_duration_core], [joined]
                 if isolated_paragraph is not None:
                     cores, previous, selected = isolated_paragraph
                     # Check the recovered paragraph on its own: a healthy

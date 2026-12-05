@@ -32,15 +32,16 @@ def install(monkeypatch, replies):
 
 
 def test_actual_full_batch_copy_is_replaced_by_isolated_raw_duration_retry(monkeypatch):
-    calls = install(monkeypatch, [INITIAL, [CORRECTED]])
+    first, second = CORRECTED.split('. ', 1)
+    calls = install(monkeypatch, [INITIAL, [first + '.', second]])
     original = segments(SOURCE)
     before = deepcopy(original)
     assert ai.translate_segments(original, 'el', 'en') == segments([INITIAL[0], CORRECTED])
     assert original == before and len(calls) == 2
     assert calls[1]['messages'][1]['content'] == SOURCE[1]
     assert 'Original-recording distinction' not in calls[1]['messages'][0]['content']
-    assert calls[1]['response_schema']['properties']['translations']['minItems'] == 1
-    assert calls[1]['response_schema']['properties']['translations']['maxItems'] == 1
+    assert calls[1]['response_schema']['properties']['translations']['minItems'] == 2
+    assert calls[1]['response_schema']['properties']['translations']['maxItems'] == 2
 
 
 @pytest.mark.parametrize('bad', [[*SOURCE], [SOURCE[1]], [INITIAL[1]],
