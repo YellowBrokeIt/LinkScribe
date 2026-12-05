@@ -17,10 +17,10 @@ URL = 'http://127.0.0.1:8765'
 FORMATS = ('txt', 'srt', 'vtt', 'json', 'zip')
 
 
-def upload_request(sample: Path) -> urllib.request.Request:
+def upload_request(sample: Path, model: str = 'tiny') -> urllib.request.Request:
     boundary = uuid.uuid4().hex
     body = bytearray()
-    for key, value in {'consent': 'true', 'model': 'tiny', 'language': 'en'}.items():
+    for key, value in {'consent': 'true', 'model': model, 'language': 'en'}.items():
         body.extend(f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'.encode())
     body.extend(f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="spoken.wav"\r\nContent-Type: audio/wav\r\n\r\n'.encode())
     body.extend(sample.read_bytes())
@@ -48,19 +48,27 @@ def exercise(sample: Path, launcher, root: Path) -> dict:
             assert archive.namelist() and archive.testzip() is None
         return exports
 
-    assert not launcher.probe(root), 'Expected a free port'
-    first = launcher.ensure_server(root)
-    assert first is not None, 'Expected an owned server'
-    try:
-        job = json.loads(read(upload_request(sample)))['id']
+    def transcribe(model):
+        job = json.loads(read(upload_request(sample, model)))['id']
         deadline = time.monotonic() + 240
         while time.monotonic() < deadline:
             current = json.loads(read(f'/api/jobs/{job}'))
             if current['status'] in ('done', 'error'):
-                break
+                return current
             time.sleep(1)
-        else:
-            raise AssertionError('Packaged speech transcription timed out')
+        raise AssertionError(f'Packaged speech transcription timed out ({model})')
+
+    assert not launcher.probe(root), 'Expected a free port'
+    first = launcher.ensure_server(root)
+    assert first is not None, 'Expected an owned server'
+    try:
+        # Only Tiny was provisioned in the isolated cache. A missing Base
+        # model must fail clearly without saving a partial library record.
+        missing = transcribe('base')
+        assert missing['status'] == 'error' and not missing['library_id'], missing
+        assert 'speech model (base) is not cached for offline use' in missing['error'], missing
+        assert json.loads(read('/api/library')) == {'items': [], 'next_cursor': None}
+        current = transcribe('tiny')
         assert current['status'] == 'done', current
         item = current['library_id']
         record = json.loads(read(f'/api/library/{item}'))
@@ -78,7 +86,8 @@ def exercise(sample: Path, launcher, root: Path) -> dict:
         assert all(before[fmt] == after[fmt] for fmt in FORMATS if fmt != 'zip')
     finally:
         launcher._stop_owned_child(second)
-    return {'upload': True, 'restart': True, 'formats': list(FORMATS),
+    return {'upload': True, 'restart': True, 'missing_model_recovery': True,
+            'missing_model_error': missing['error'], 'formats': list(FORMATS),
             'language': record['language'], 'segments': len(record['segments']),
             'transcript': after['txt'].decode('utf-8')}
 

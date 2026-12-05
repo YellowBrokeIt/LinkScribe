@@ -110,6 +110,8 @@ jobs:
           base="$RUNNER_TEMP/linkscribe-package"
           cd "$base/extracted/LinkScribe"
           export HF_HOME="$RUNNER_TEMP/linkscribe-package-speech-cache"
+          export HF_HUB_CACHE="$HF_HOME/hub"
+          test ! -e "$HF_HOME"
           .venv/bin/python distribution/prepare_speech.py --size tiny > "$base/speech-cache-prepare.txt"
           export HF_HUB_OFFLINE=1
           .venv/bin/python distribution/prepare_speech.py --size tiny --check-only > "$base/speech-cache-check.txt"

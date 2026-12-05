@@ -473,7 +473,19 @@ def _whisper_model(size: str):
     device = os.getenv("LINKSCRIBE_DEVICE", "cpu").lower()
     if device not in {"cpu", "cuda"}:
         device = "cpu"
-    return WhisperModel(size, device=device, compute_type="int8" if device == "cpu" else "float16")
+    compute_type = "int8" if device == "cpu" else "float16"
+    # Match the Hub's documented truth values. In explicit offline mode,
+    # request the local snapshot directly instead of attempting a Hub lookup.
+    if os.getenv("HF_HUB_OFFLINE", "").upper() in {"1", "ON", "YES", "TRUE"}:
+        from huggingface_hub.errors import LocalEntryNotFoundError
+        try:
+            return WhisperModel(size, device=device, compute_type=compute_type, local_files_only=True)
+        except LocalEntryNotFoundError as exc:
+            raise ReadableError(
+                f"The selected speech model ({size}) is not cached for offline use. "
+                "Prepare it online first, or select an already cached model and upload again."
+            ) from exc
+    return WhisperModel(size, device=device, compute_type=compute_type)
 
 
 def _bounded_asr_interval(start: Any, end: Any, duration: float) -> tuple[float, float]:
