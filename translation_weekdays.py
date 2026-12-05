@@ -1,0 +1,169 @@
+"""Conservative named-weekday substitution checks for English/Greek.
+
+This is not a date parser or semantic validator. Only an explicit temporal
+weekday replaced by a different explicit weekday is actionable. Ambiguous
+Greek ordinals and personal names are deliberately not inferred from spelling.
+"""
+from __future__ import annotations
+
+import re
+import unicodedata
+
+_EN = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+_EL = ("Δευτέρα", "Τρίτη", "Τετάρτη", "Πέμπτη", "Παρασκευή", "Σάββατο", "Κυριακή")
+
+
+def _fold(text: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFKD", text).casefold()
+                   if not unicodedata.combining(c))
+
+
+_FORMS = {
+    "en": {word: i for i, day in enumerate(_EN) for word in (day.lower(), day.lower() + "s")},
+    "el": {word: i for i, forms in enumerate((
+        "δευτερα δευτερας δευτερες δευτερων",
+        "τριτη τριτης τριτες τριτων",
+        "τεταρτη τεταρτης τεταρτες τεταρτων",
+        "πεμπτη πεμπτης πεμπτες πεμπτων",
+        "παρασκευη παρασκευης παρασκευες παρασκευων",
+        "σαββατο σαββατου σαββατα σαββατων",
+        "κυριακη κυριακης κυριακες κυριακων",
+    )) for word in map(_fold, forms.split())},
+}
+_WORD = re.compile(r"[^\W\d_]+")
+_EN_BEFORE = re.compile(r"\b(?:on|by|until|till|before|after|from|through|since|next|last|this|every|each)\s+(?:the\s+)?$")
+_EN_AFTER = re.compile(r"^\s+(?:morning|afternoon|evening|night|meeting|appointment|session|deadline|schedule)\b")
+_EL_STRONG_BEFORE = re.compile(r"\b(?:μεχρι|εωσ|ωσ|πριν|μετα|απο|για|καθε)\s+(?:(?:την?|το|τισ|τα)\s+)?$|\b(?:την?|το)\s+(?:επομενη|προηγουμενη|περασμενη|επομενο|περασμενο)\s+$")
+_EL_CALENDAR_BEFORE = re.compile(r"\bκαθε\s+$|\b(?:την?|το)\s+(?:επομενη|προηγουμενη|περασμενη|επομενο|περασμενο)\s+$")
+_EL_GENITIVE_BEFORE = re.compile(r"(?:\b(?:συναντηση|συναντησησ|συνεδρια|ραντεβου|ημερομηνια|προθεσμια|πρωι|απογευμα|βραδυ|ωρα)\s+|\d{1,2}:\d{2}\s+)(?:τησ|του)\s+$")
+_EL_ARTICLE = re.compile(r"\b(?:την?|το|τισ|τα)\s+$")
+_EL_AFTER = re.compile(r"^(?:\s*[,.;!?·…:]|\s*$|\s+(?:και|η|αλλα|ενω|πριν|μετα|στισ|στη|στην|το\s+πρωι|το\s+απογευμα|το\s+βραδυ)\b)")
+# A lowercase ordinal followed by a noun (e.g. "την τρίτη εβδομάδα")
+# is not a weekday. Require a date-like ending even after a preposition.
+_EL_ORDINAL_NOUN = re.compile(r"^\s+[^\W\d_]+")
+
+
+def _inventory(text: str, language: str) -> tuple[set[int], set[int]]:
+    """Return (high-confidence temporal names, all lexical possibilities)."""
+    explicit, possible = set(), set()
+    text = unicodedata.normalize("NFC", text)
+    forms = _FORMS[language]
+    for match in _WORD.finditer(text):
+        word = match.group()
+        day = forms.get(_fold(word))
+        if day is None:
+            continue
+        possible.add(day)
+        before = _fold(text[max(0, match.start() - 96):match.start()])
+        after = _fold(text[match.end():match.end() + 96])
+        if language == "en":
+            if _EN_BEFORE.search(before) or _EN_AFTER.match(after):
+                explicit.add(day)
+            continue
+        if _EL_GENITIVE_BEFORE.search(before):
+            # "meeting of Thursday" is strong temporal context; require
+            # genitive weekday spelling, not a bare personal name.
+            if day not in (4, 6) and _fold(word).endswith(("σ", "ου")):
+                explicit.add(day)
+            continue
+        ending = bool(_EL_AFTER.match(after)) or not _EL_ORDINAL_NOUN.match(after)
+        if _EL_CALENDAR_BEFORE.search(before) and ending and word[0].isupper():
+            explicit.add(day)
+        elif _EL_STRONG_BEFORE.search(before) and ending:
+            # Skip possible personal names and ordinals in weaker contexts.
+            if day not in (4, 6) and word[0].isupper():
+                explicit.add(day)
+        elif day not in (4, 6) and word[0].isupper() and _EL_ARTICLE.search(before) and ending:
+            explicit.add(day)
+    return explicit, possible
+
+
+def weekday_guidance(texts: list[str], source: str | None, target: str) -> str:
+    if {source, target} != {"en", "el"}:
+        return ""
+    days = set().union(*(_inventory(text, source)[0] for text in texts))
+    if not days:
+        return ""
+    mapping = ", ".join(f"{_EN[i]} = {_EL[i]}" for i in sorted(days))
+    return (f"Preserve explicitly named weekdays ({mapping}), including in corrected or "
+            "tentative schedules. Never substitute a different weekday. ")
+
+
+def weekday_substituted(original: str, translated: str, source: str | None, target: str) -> bool:
+    if {source, target} != {"en", "el"}:
+        return False
+    source_explicit, source_possible = _inventory(original, source)
+    target_explicit, target_possible = _inventory(translated, target)
+    # Require evidence of both a missing explicit source day and a genuinely
+    # new explicit target day. Relative paraphrases, ambiguous names, and
+    # repeated same-day mentions are not rejected by this narrow guard.
+    return bool(source_explicit - target_possible and target_explicit - source_possible)
+
+
+def weekday_recovery_preserved(original: str, translated: str, source: str, target: str) -> bool:
+    """After an observed substitution, require the original named days back."""
+    return not (_inventory(original, source)[0] - _inventory(translated, target)[1])
+
+
+_DAY_MARKER = re.compile(r"\[\[LSDAY_[A-Z]\]\]")
+_EL_GENITIVE_END = re.compile(r"^(?:\s*[,.;!?·…:]|\s*$|\s+(?:θα|ηταν|εγινε|γινεται|και|αλλα)\b)")
+
+
+def protect_genitive_weekdays(cores, whole_segments, source, target):
+    """Protect unambiguous Greek genitive weekday occurrences on one retry.
+
+    Decline mixed or uncertain lexical forms, fragment boundaries and marker
+    collisions. English restoration needs no Greek grammatical inflection.
+    Caller enforces the existing serialized input budget.
+    """
+    if (source, target) != ("el", "en") or len(cores) != len(whole_segments):
+        return None
+    if any("lsday" in text.casefold() or "[[" in text or "]]" in text
+           or unicodedata.normalize("NFC", text) != text for text in cores):
+        return None
+    protected, ledger = [], []
+    count = 0
+    for text, whole in zip(cores, whole_segments):
+        parts, entries, end = [], [], 0
+        for match in _WORD.finditer(text):
+            word = _fold(match.group())
+            day = _FORMS["el"].get(word)
+            if day is None:
+                continue
+            before = _fold(text[max(0, match.start() - 96):match.start()])
+            after = _fold(text[match.end():match.end() + 96])
+            near_fragment_edge = not whole and (match.start() < 16 or len(text) - match.end() < 8)
+            if (near_fragment_edge or count >= 26 or day in (4, 6) or not match.group()[0].isupper()
+                    or not word.endswith(("σ", "ου")) or not _EL_GENITIVE_BEFORE.search(before)
+                    or not _EL_GENITIVE_END.match(after)):
+                return None
+            marker = "[[LSDAY_" + chr(ord("A") + count) + "]]"
+            count += 1
+            parts.extend((text[end:match.start()], marker))
+            entries.append((marker, _EN[day]))
+            end = match.end()
+        parts.append(text[end:])
+        protected.append("".join(parts))
+        ledger.append(entries)
+    return (protected, ledger) if count else None
+
+
+def restore_genitive_weekdays(translated, ledger):
+    """Restore only exact ordered marker occurrences; reject extraneous days."""
+    error = "The translation did not preserve protected named weekday markers. The original transcript remains available."
+    if len(translated) != len(ledger):
+        raise ValueError(error)
+    restored = []
+    for text, entries in zip(translated, ledger):
+        if (_DAY_MARKER.findall(text) != [marker for marker, _ in entries]
+                or re.search(r"\w\[\[LSDAY_|\[\[LSDAY_[A-Z]\]\]\w", text)):
+            raise ValueError(error)
+        prose = _DAY_MARKER.sub("", text)
+        if ("lsday" in prose.casefold() or "[[" in prose or "]]" in prose
+                or _inventory(prose, "en")[1]
+                or (entries and not any(c.isalpha() for c in prose))):
+            raise ValueError(error)
+        for marker, day in entries:
+            text = text.replace(marker, day)
+        restored.append(text)
+    return restored

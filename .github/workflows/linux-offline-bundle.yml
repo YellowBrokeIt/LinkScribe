@@ -1,0 +1,135 @@
+name: Linux offline dependency bundle candidate
+
+on:
+  push:
+    branches: ['review/linux-offline-bundle-8683ca3']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Build exact-source wheel bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+          mkdir -p "$RUNNER_TEMP/linkscribe-wheels" "$RUNNER_TEMP/linkscribe-package"
+          python -m pip download --only-binary=:all: -r requirements.txt -d "$RUNNER_TEMP/linkscribe-wheels"
+          python distribution/linux_bundle.py build --wheelhouse "$RUNNER_TEMP/linkscribe-wheels" --output "$RUNNER_TEMP/linkscribe-package/LinkScribe-linux-py311-x86_64.zip" > "$RUNNER_TEMP/linkscribe-package/build-manifest.json"
+          cd "$RUNNER_TEMP/linkscribe-package"
+          sha256sum LinkScribe-linux-py311-x86_64.zip > SHA256SUMS
+      - name: Install exact archive with local wheels and verify actual application
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="$RUNNER_TEMP/linkscribe-package"
+          cd "$base"
+          sha256sum -c SHA256SUMS
+          mkdir extracted
+          python "$GITHUB_WORKSPACE/distribution/linux_bundle.py" extract --archive LinkScribe-linux-py311-x86_64.zip --destination extracted/LinkScribe
+          cd extracted/LinkScribe
+          export PIP_INDEX_URL=http://127.0.0.1:1/offline
+          export PIP_DISABLE_PIP_VERSION_CHECK=1
+          /usr/bin/time -v -o "$base/install-time.txt" python distribution/linux_bundle.py install
+          .venv/bin/python - <<'PY' > "$base/app-verification.json"
+          import json, pathlib, urllib.request
+          import desktop_launcher as launcher
+          root = pathlib.Path.cwd()
+          process = launcher.ensure_server(root)
+          assert process is not None, 'Expected a fresh server owned by this test'
+          try:
+              opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+              with opener.open('http://127.0.0.1:8765/health', timeout=10) as response:
+                  health = json.load(response)
+              assert health['status'] == 'ok' and health['installation_id'] == launcher.installation_id(root)
+              with opener.open('http://127.0.0.1:8765/', timeout=10) as response:
+                  assert b'<title>LinkScribe' in response.read()
+              with opener.open('http://127.0.0.1:8765/api/library', timeout=10) as response:
+                  assert json.load(response) == {'items': [], 'next_cursor': None}
+              assert launcher.ensure_server(root) is None
+              print(json.dumps({'health': health, 'homepage': True, 'empty_library': True, 'same_installation_reuse': True}))
+          finally:
+              launcher._stop_owned_child(process)
+          PY
+          du -s --block-size=1 .venv > "$base/installed-venv-disk-bytes.txt"
+          stat -c '%s' "$base/LinkScribe-linux-py311-x86_64.zip" > "$base/archive-bytes.txt"
+          cat "$base/SHA256SUMS" "$base/archive-bytes.txt" "$base/installed-venv-disk-bytes.txt" "$base/install-time.txt" "$base/app-verification.json"
+      - name: Exercise actual packaged shell entry points
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="$RUNNER_TEMP/linkscribe-package"
+          cd "$base/extracted/LinkScribe"
+          # The foreground script must not touch the installed dependency set.
+          # The desktop script reuses this actual server and opens a test browser shim.
+          .venv/bin/python - <<'PY'
+          import json, os, pathlib, subprocess, tempfile, time
+          import desktop_launcher as launcher
+          root = pathlib.Path.cwd()
+          with tempfile.TemporaryDirectory() as temp:
+              shim = pathlib.Path(temp)
+              marker = shim / 'browser-url'
+              browser = shim / 'google-chrome'
+              browser.write_text('#!/bin/sh\necho "$1" > "$BROWSER_MARKER.tmp"\nmv "$BROWSER_MARKER.tmp" "$BROWSER_MARKER"\n')
+              browser.chmod(0o755)
+              env = dict(os.environ, PATH=str(shim) + os.pathsep + os.environ['PATH'],
+                         BROWSER_MARKER=str(marker), PIP_INDEX_URL='http://127.0.0.1:1/offline')
+              assert not launcher.probe(root), 'Expected a free port before foreground startup'
+              with (root / 'foreground.log').open('wb') as log:
+                  process = subprocess.Popen(['bash', 'start_linux.sh'], cwd=root, env=env, stdout=log, stderr=subprocess.STDOUT)
+                  try:
+                      deadline = time.monotonic() + 30
+                      while not launcher.probe(root):
+                          assert process.poll() is None, 'Foreground launcher exited early'
+                          assert time.monotonic() < deadline, 'Foreground launcher did not become ready'
+                          time.sleep(0.25)
+                      subprocess.run(['bash', 'launch.sh'], cwd=root, env=env, check=True, timeout=30)
+                      deadline = time.monotonic() + 5
+                      while not marker.exists() and time.monotonic() < deadline:
+                          time.sleep(0.1)
+                      assert marker.read_text().strip() == 'http://127.0.0.1:8765'
+                      assert process.poll() is None
+                      print(json.dumps({'foreground_shell': True, 'desktop_shell_reuse': True, 'browser_command_capture': True}))
+                  finally:
+                      launcher._stop_owned_child(process)
+          PY
+      - name: Prepare public Tiny model and exercise offline packaged speech
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v espeak-ng || (sudo apt-get update && sudo apt-get install -y espeak-ng)
+          base="$RUNNER_TEMP/linkscribe-package"
+          cd "$base/extracted/LinkScribe"
+          export HF_HOME="$RUNNER_TEMP/linkscribe-package-speech-cache"
+          export HF_HUB_CACHE="$HF_HOME/hub"
+          test ! -e "$HF_HOME"
+          .venv/bin/python distribution/prepare_speech.py --size tiny > "$base/speech-cache-prepare.txt"
+          export HF_HUB_OFFLINE=1
+          .venv/bin/python distribution/prepare_speech.py --size tiny --check-only > "$base/speech-cache-check.txt"
+          du -s --block-size=1 "$HF_HOME" > "$base/speech-cache-bytes.txt"
+          espeak-ng -v en -s 125 -a 170 -w "$base/spoken.wav" 'Hello. This is an independent speech recognition test. I am speaking these words for the LinkScribe app.'
+          PYTHONPATH="$PWD" /usr/bin/time -v -o "$base/speech-workflow-time.txt" .venv/bin/python "$GITHUB_WORKSPACE/tests/smoke_packaged_speech.py" "$base/spoken.wav" > "$base/speech-verification.json"
+          cat "$base/speech-verification.json" "$base/speech-cache-bytes.txt" "$base/speech-workflow-time.txt"
+      - name: Preserve candidate and verification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linkscribe-linux-offline-candidate-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/linkscribe-package/*.zip
+            ${{ runner.temp }}/linkscribe-package/*.json
+            ${{ runner.temp }}/linkscribe-package/*.txt
+            ${{ runner.temp }}/linkscribe-package/SHA256SUMS
+            ${{ runner.temp }}/linkscribe-package/extracted/LinkScribe/server.log
+            ${{ runner.temp }}/linkscribe-package/extracted/LinkScribe/foreground.log
+          if-no-files-found: warn
+          retention-days: 7

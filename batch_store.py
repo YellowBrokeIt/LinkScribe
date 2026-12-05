@@ -1,0 +1,192 @@
+"""Crash-recoverable local batch journal.
+
+Only public, canonical video URLs and validated transcription settings are stored.
+The journal lives in the same SQLite database as the transcript library.
+Browser backups export transcripts only, not batch work. No media is stored here.
+"""
+from __future__ import annotations
+
+from contextlib import contextmanager
+import json
+import sqlite3
+import time
+from typing import Any, Iterator
+
+import library
+
+REMOVED_ERROR = "Transcript was removed from the library after processing."
+UNREADABLE_OPTIONS = "Saved batch settings could not be read; completed transcripts remain available."
+
+# Read options as bytes so invalid SQLite TEXT cannot abort the parent query.
+_BATCH_COLUMNS = "id, CAST(options AS BLOB) AS options, status, created_at, updated_at"
+
+
+@contextmanager
+def _db() -> Iterator[sqlite3.Connection]:
+    conn = library._connect()
+    try:
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute("""CREATE TABLE IF NOT EXISTS batch_queue (
+            id TEXT PRIMARY KEY,
+            options TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'queued',
+            created_at REAL NOT NULL,
+            updated_at REAL NOT NULL
+        )""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS batch_queue_items (
+            batch_id TEXT NOT NULL REFERENCES batch_queue(id) ON DELETE CASCADE,
+            position INTEGER NOT NULL,
+            job_id TEXT NOT NULL UNIQUE,
+            source TEXT NOT NULL,
+            title TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'queued',
+            error TEXT NOT NULL DEFAULT '',
+            library_id TEXT NOT NULL DEFAULT '',
+            updated_at REAL NOT NULL,
+            PRIMARY KEY(batch_id, position)
+        )""")
+        with conn:
+            yield conn
+    finally:
+        conn.close()
+
+
+def create(batch_id: str, items: list[dict[str, str]], options: dict[str, Any]) -> None:
+    """Commit all job metadata atomically, before putting work in the thread pool."""
+    now = time.time()
+    with _db() as conn:
+        conn.execute("INSERT INTO batch_queue(id,options,status,created_at,updated_at) VALUES (?,?,?,?,?)",
+                     (batch_id, json.dumps(options, separators=(",", ":")), "queued", now, now))
+        conn.executemany("""INSERT INTO batch_queue_items
+            (batch_id,position,job_id,source,title,status,error,library_id,updated_at)
+            VALUES(?,?,?,?,?,?,?,?,?)""", [
+            (batch_id, index, item["id"], item["source"], item["title"], "queued", "", "", now)
+            for index, item in enumerate(items)
+        ])
+
+
+def mark_batch(batch_id: str, status: str) -> None:
+    assert status in {"queued", "working", "done", "error"}
+    with _db() as conn:
+        cursor = conn.execute("UPDATE batch_queue SET status=?,updated_at=? WHERE id=?",
+                              (status, time.time(), batch_id))
+        if cursor.rowcount != 1:
+            raise KeyError(f"Missing batch: {batch_id}")
+
+
+def claim_item(job_id: str) -> dict[str, Any] | None:
+    """Start a pending item, or return its terminal journal state unchanged."""
+    with _db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT status,error FROM batch_queue_items WHERE job_id=?",
+                           (job_id,)).fetchone()
+        if row is None:
+            raise KeyError(f"Missing batch job: {job_id}")
+        if row["status"] in {"done", "error"}:
+            return dict(row)
+        conn.execute("UPDATE batch_queue_items SET status='working',error='',library_id='',updated_at=? WHERE job_id=?",
+                     (time.time(), job_id))
+        return None
+
+
+def mark_item(job_id: str, status: str, title: str = "", error: str = "", library_id: str = "") -> str:
+    assert status in {"queued", "working", "done", "error"}
+    with _db() as conn:
+        # Serialize the saved-record check with edits and deletion. A late
+        # worker must not acknowledge a transcript that no longer exists.
+        conn.execute("BEGIN IMMEDIATE")
+        if status == "done":
+            saved = conn.execute("SELECT title FROM transcripts WHERE id=?", (library_id,)).fetchone()
+            if saved is not None:
+                title = saved["title"]  # Preserve an edit made just after transcript commit.
+            else:
+                status, error, library_id = "error", REMOVED_ERROR, ""
+                title = ""  # Preserve the latest journal title.
+        if status == "error":
+            previous = conn.execute("SELECT error FROM batch_queue_items WHERE job_id=?", (job_id,)).fetchone()
+            if previous is not None and previous["error"] == REMOVED_ERROR:
+                error, library_id, title = REMOVED_ERROR, "", ""
+        cursor = conn.execute("""UPDATE batch_queue_items
+            SET status=?,title=CASE WHEN ?!='' THEN ? ELSE title END,
+                error=?,library_id=?,updated_at=? WHERE job_id=?""",
+                (status, title, title, error, library_id, time.time(), job_id))
+        if cursor.rowcount != 1:
+            raise KeyError(f"Missing batch job: {job_id}")
+        return status
+
+
+def delete_library_record(identifier: str) -> bool:
+    """Delete a transcript and record its removal in the same transaction.
+
+    The journal may still say 'working' if deletion happens just after the
+    transcript is saved. A durable terminal status closes that recovery gap.
+    """
+    with _db() as conn:
+        deleted = conn.execute("DELETE FROM transcripts WHERE id=?", (identifier,))
+        if not deleted.rowcount:
+            return False
+        conn.execute("""UPDATE batch_queue_items SET status='error', error=?,
+                     library_id='', updated_at=? WHERE job_id=?""",
+                     (REMOVED_ERROR,
+                      time.time(), identifier))
+        return True
+
+
+def _read_batch(conn: sqlite3.Connection, batch: sqlite3.Row) -> dict[str, Any]:
+    children = conn.execute("""SELECT job_id id, position, source, title, status,
+                     error, library_id FROM batch_queue_items
+                     WHERE batch_id=? ORDER BY position""", (batch["id"],)).fetchall()
+    try:
+        options = json.loads(batch["options"])
+        if not isinstance(options, dict):
+            options = None
+    except (ValueError, TypeError, RecursionError):
+        options = None
+    # Never substitute default settings for a damaged journal. Recovery must
+    # fail closed for this batch, while history and completed exports remain readable.
+    return {**dict(batch), "options": options,
+            "jobs": [dict(row) for row in children]}
+
+
+def get(batch_id: str) -> dict[str, Any] | None:
+    with _db() as conn:
+        # A SELECT alone does not begin a transaction with sqlite3's default
+        # transaction control. Pin the parent and children to one WAL snapshot.
+        conn.execute("BEGIN")
+        batch = conn.execute(f"SELECT {_BATCH_COLUMNS} FROM batch_queue WHERE id=?", (batch_id,)).fetchone()
+        return _read_batch(conn, batch) if batch is not None else None
+
+
+def unfinished() -> list[dict[str, Any]]:
+    with _db() as conn:
+        conn.execute("BEGIN")
+        rows = conn.execute(f"""SELECT {_BATCH_COLUMNS} FROM batch_queue WHERE status IN ('queued','working')
+                                 ORDER BY created_at""").fetchall()
+        return [_read_batch(conn, row) for row in rows]
+
+
+def recent(limit: int = 50) -> list[dict[str, Any]]:
+    with _db() as conn:
+        conn.execute("BEGIN")
+        rows = conn.execute(f"""SELECT {_BATCH_COLUMNS} FROM batch_queue ORDER BY created_at DESC
+                               LIMIT ?""", (min(max(limit, 1), 100),)).fetchall()
+        return [_read_batch(conn, row) for row in rows]
+
+
+@contextmanager
+def archive_snapshot(batch_id: str):
+    """Keep journal and streamed transcript reads in one WAL snapshot.
+
+    The reader is valid only inside this context. Read one record at a time
+    instead of retaining every transcript in a potentially large batch.
+    """
+    with _db() as conn:
+        conn.execute("BEGIN")
+        batch = conn.execute(f"SELECT {_BATCH_COLUMNS} FROM batch_queue WHERE id=?", (batch_id,)).fetchone()
+        stored = _read_batch(conn, batch) if batch is not None else None
+
+        def get_record(identifier: str) -> dict[str, Any] | None:
+            row = library._select_record(conn, identifier)
+            return library._row(row) if row is not None else None
+
+        yield stored, get_record

@@ -1,0 +1,17 @@
+# Non-destructive title edits — 1 December 2026
+
+Exact parent `59bffacbd3911cfd07cb5858f25d41edd21595dd`, draft PR #2. Source artifact 15452231607 outer SHA-256 `1e94d263c61182b7bf9d3a06ead05afb3322dec412eb0c9bc9bf267654278a8a`; inner source ZIP `2514116c8c2dce96b9b824407c54e583db44b2f8defdb9c0e38db2046f30cf68`, matching the manifest. Parent app, library and UI hashes verified against GitHub.
+
+## Defect and fix
+
+Four new regression cases failed on the parent. Changing a title alone erased all translations, summaries and source highlights, and flattened unchanged multiline source segments. Editing a different segment also flattened untouched paragraphs. The new transactional edit path checks the complete stored source: a title-only or unchanged-source save changes only title/revision, preserving all other stored fields and exports. The existing optimistic revision and atomic batch-title update remain. Actual source/speaker edits still invalidate stale enhancements; unchanged fields are not normalized. UI now distinguishes retained from invalidated work and keeps highlight-source navigation functional after a save.
+
+## Verification
+
+154 selected tests passed against the recovered exact parent source with these changes (one existing speaker integration control deselected because faster-whisper is unavailable locally). Four new tests cover exact persisted record preservation, actual translation/summary/highlight downloads and ZIP contents, stale revision, real text/speaker edits and direct storage renames. Python files compile and the inline JavaScript passes node --check. Browser QA now explicitly tests title-only preservation and source navigation, then normal edit invalidation. Local Chromium 144 launched but the administrator policy blocked navigation to 127.0.0.1:8765; no browser pass claimed and no bypass attempted. Exact new hosted browser and installation results are pending.
+
+Locally tested Git blobs: app.py be235d7980b3386941677700de9ed5a1192ae996; library.py cb114e5e41ac42ca2b079de9a520b833d8546f3b; static/index.html e831141b88491e583fe5cb022b146b8830896ca2; tests/test_library_title_only_edit.py dc674559841da0a309c4ba5c68f71e8a36da5650; tests/smoke_browser.py ea078ad599c758f06e5a412cb18b10ad3b70083e.
+
+## Actual parent hosted evidence
+
+Parent cross-platform [tests](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/46574856458), [browser](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/46574847144) and [candidate installation](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/46574847152) completed successfully. [Independent QA 46574847166](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/46574847166) failed. Language artifact 15454280447 SHA-256 `e12f3a3226a9a7d9bb073d0bb94aee98ff504c55cac99bc75897bc8e73b84ada` matches the published digest. Actual translation evaluation: six automatic passes, two review flags and four errors (elapsed-duration, personal-name collision and two long numeric cases); actual summary: four of six structural passes, with Greek quotation/correction and long Greek archive failing. The smoke integration passed execution/persistence only, semantic quality unreviewed. Translation JSON SHA-256 `96150f144c245fefdcbd050a3707f22687d256849fbb5787f8e6266bee5772f1`, summary JSON `a39521df2676dc995476157f5bc74ce77d4e51f5f2c296a4e3576b1b762bc4a1`. No additional expensive run manually dispatched. ASR, bilingual meaning, providers, broader speaker and whole-machine resource gates remain open. No acceptance criterion changed.

@@ -5,10 +5,15 @@ This is intentionally single-user: never expose the existing app publicly.
 """
 from __future__ import annotations
 import json
+import math
 import sqlite3
+import unicodedata
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+
+from source_highlights import validate_highlights
 
 DB_FILE = Path(__file__).resolve().parent / "data" / "library.sqlite3"
 
@@ -16,31 +21,176 @@ DB_FILE = Path(__file__).resolve().parent / "data" / "library.sqlite3"
 def _connect():
     DB_FILE.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(DB_FILE, timeout=30)
-    connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA busy_timeout=30000")
-    connection.execute("PRAGMA journal_mode=WAL")
-    connection.execute("""CREATE TABLE IF NOT EXISTS transcripts (
-      id TEXT PRIMARY KEY,
-      source TEXT NOT NULL,
-      title TEXT NOT NULL,
-      language TEXT NOT NULL,
-      method TEXT NOT NULL,
-      segments TEXT NOT NULL,
-      plain_text TEXT NOT NULL,
-      translations TEXT NOT NULL DEFAULT '{}',
-      summary TEXT,
-      created_at REAL NOT NULL,
-      updated_at REAL NOT NULL
-    )""")
-    connection.execute("CREATE INDEX IF NOT EXISTS idx_transcripts_created ON transcripts(created_at DESC)")
+    try:
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA busy_timeout=30000")
+        connection.execute("PRAGMA journal_mode=WAL")
+        connection.execute("""CREATE TABLE IF NOT EXISTS transcripts (
+          id TEXT PRIMARY KEY,
+          source TEXT NOT NULL,
+          title TEXT NOT NULL,
+          language TEXT NOT NULL,
+          method TEXT NOT NULL,
+          segments TEXT NOT NULL,
+          plain_text TEXT NOT NULL,
+          translations TEXT NOT NULL DEFAULT '{}',
+          summary TEXT,
+          highlights TEXT,
+          processing_metadata TEXT NOT NULL DEFAULT '{}',
+          created_at REAL NOT NULL,
+          updated_at REAL NOT NULL
+        )""")
+        if "processing_metadata" not in {row[1] for row in connection.execute("PRAGMA table_info(transcripts)")}:
+            try:
+                connection.execute("ALTER TABLE transcripts ADD COLUMN processing_metadata TEXT NOT NULL DEFAULT '{}'")
+            except sqlite3.OperationalError:
+                # Another local connection may have completed this additive migration.
+                if "processing_metadata" not in {row[1] for row in connection.execute("PRAGMA table_info(transcripts)")}:
+                    raise
+        if "highlights" not in {row[1] for row in connection.execute("PRAGMA table_info(transcripts)")}:
+            try:
+                connection.execute("ALTER TABLE transcripts ADD COLUMN highlights TEXT")
+            except sqlite3.OperationalError:
+                if "highlights" not in {row[1] for row in connection.execute("PRAGMA table_info(transcripts)")}:
+                    raise
+        connection.execute("CREATE INDEX IF NOT EXISTS idx_transcripts_created ON transcripts(created_at DESC)")
+    except BaseException:
+        connection.close()
+        raise
     return connection
 
 
+@contextmanager
+def _transaction():
+    """Commit or roll back, then release the connection even on errors."""
+    connection = _connect()
+    try:
+        with connection:
+            yield connection
+    finally:
+        connection.close()
+
+
+def _read_processing_metadata(raw: Any) -> dict[str, Any]:
+    """Recover a JSON-safe read view without changing saved provenance."""
+    notice = "Saved processing metadata could not be fully read; the library record was not changed."
+    try:
+        metadata = json.loads(raw)
+        if not isinstance(metadata, dict):
+            raise ValueError("Invalid metadata object")
+    except (ValueError, TypeError, RecursionError):
+        return {"warnings": [notice]}
+
+    valid = []
+    damaged = False
+    warnings = metadata.get("warnings", [])
+    if not isinstance(warnings, list):
+        damaged = True
+    else:
+        for warning in warnings:
+            if not isinstance(warning, str):
+                damaged = True
+                continue
+            try:
+                warning.encode("utf-8")
+            except UnicodeError:
+                damaged = True
+            else:
+                valid.append(warning)
+    if damaged:
+        metadata["warnings"] = valid
+    try:
+        _processing_metadata_json(metadata)
+    except ValueError:
+        # Do not expose malformed or prohibited provenance. Preserve readable
+        # warnings if they are independently valid; the raw row is untouched.
+        metadata = {"warnings": valid}
+        try:
+            _processing_metadata_json(metadata)
+        except ValueError:
+            metadata = {"warnings": []}
+        damaged = True
+    if damaged and notice not in metadata["warnings"]:
+        metadata["warnings"].append(notice)
+    return metadata
+
+
+def _decode_optional_json(raw: Any) -> Any:
+    """Reject JSON values that cannot be represented faithfully in UTF-8 exports."""
+    def reject_constant(_value: str) -> Any:
+        raise ValueError("Non-finite optional JSON number")
+
+    def finite_float(value: str) -> float:
+        number = float(value)
+        if not math.isfinite(number):
+            reject_constant(value)
+        return number
+
+    def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("Duplicate optional JSON object key")
+            result[key] = value
+        return result
+
+    def check_unicode(value: Any) -> None:
+        # Avoid serializing a second copy of the complete enhancement just to
+        # check Unicode. Escaped lone surrogates can survive json.loads().
+        if isinstance(value, str):
+            value.encode("utf-8")
+        elif isinstance(value, dict):
+            for key, item in value.items():
+                key.encode("utf-8")
+                check_unicode(item)
+        elif isinstance(value, list):
+            for item in value:
+                check_unicode(item)
+
+    decoded = json.loads(raw, parse_constant=reject_constant,
+                         parse_float=finite_float, object_pairs_hook=unique_object)
+    check_unicode(decoded)
+    return decoded
+
+
 def _row(row: sqlite3.Row) -> dict[str, Any]:
+    # Import lazily because the backup module also uses the library. Reuse its
+    # existing admission contract rather than invent a second timestamp schema.
+    from library_backup import BackupError, _validate_timed_enhancements
+
     data = dict(row)
     data["segments"] = json.loads(data["segments"])
-    data["translations"] = json.loads(data["translations"])
-    data["summary"] = json.loads(data["summary"]) if data["summary"] else None
+    data["processing_metadata"] = _read_processing_metadata(data.get("processing_metadata"))
+    # Decode optional enhancements independently. A broken saved translation or
+    # summary must not make intact source text or the other enhancement vanish.
+    # This is a read-only recovery view; strict backups still inspect raw rows.
+    for key, fallback, label in (("translations", {}, "translations"),
+                                 ("summary", None, "summary")):
+        raw = data[key]
+        try:
+            decoded = _decode_optional_json(raw) if key != "summary" or raw is not None else None
+            if key == "translations" and decoded != {}:
+                _validate_timed_enhancements(data["segments"], decoded, None)
+            elif key == "summary" and decoded not in (None, {}):
+                _validate_timed_enhancements(data["segments"], {}, decoded)
+            data[key] = decoded
+        except (ValueError, TypeError, RecursionError) as exc:
+            data[key] = fallback
+            qualifier = " as a valid enhancement" if isinstance(exc, BackupError) else ""
+            warning = (f"Saved {label} could not be decoded{qualifier}; the original transcript "
+                       "and stored data are retained.")
+            warnings = data["processing_metadata"].setdefault("warnings", [])
+            if warning not in warnings:
+                warnings.append(warning)
+    try:
+        data["highlights"] = json.loads(data["highlights"]) if data.get("highlights") else None
+        if data["highlights"] is not None:
+            validate_highlights(data["highlights"], data["segments"])
+    except (ValueError, RecursionError):
+        data["highlights"] = None
+        warning = "Saved source highlights were damaged or no longer matched the transcript. Create them again; the original transcript is retained."
+        warnings = data["processing_metadata"].get("warnings", [])
+        data["processing_metadata"]["warnings"] = (warnings if isinstance(warnings, list) else []) + [warning]
     return data
 
 
@@ -48,51 +198,280 @@ def _plain(segments: list[dict[str, Any]]) -> str:
     return "\n".join(str(s.get("text", "")).strip().replace("\n", " ") for s in segments)
 
 
+def _processing_metadata_json(value: Any) -> str:
+    """Bound configuration provenance; never accept audio, vectors or credentials."""
+    if value is None:
+        value = {}
+    if not isinstance(value, dict):
+        raise ValueError("Processing metadata must be an object.")
+    nodes = 0
+    forbidden = {"audio", "embeddings", "embedding", "waveform", "voiceprint", "samples",
+                 "token", "hf_token", "api_key", "authorization"}
+
+    def visit(item, depth=0):
+        nonlocal nodes
+        nodes += 1
+        if depth > 8 or nodes > 1024:
+            raise ValueError("Processing metadata is too deeply nested or complex.")
+        if item is None or isinstance(item, bool):
+            return
+        if isinstance(item, (int, float)):
+            try:
+                if not math.isfinite(item):
+                    raise ValueError("Processing metadata contains a non-finite number.")
+            except OverflowError as exc:
+                raise ValueError("Processing metadata contains an oversized number.") from exc
+        elif isinstance(item, str):
+            if len(item) > 4096:
+                raise ValueError("Processing metadata contains an oversized string.")
+            item.encode("utf-8")
+        elif isinstance(item, dict):
+            if len(item) > 64:
+                raise ValueError("Processing metadata contains too many fields.")
+            for key, entry in item.items():
+                if not isinstance(key, str) or len(key) > 80 or key.lower() in forbidden:
+                    raise ValueError("Processing metadata contains a prohibited field.")
+                key.encode("utf-8")
+                visit(entry, depth + 1)
+        elif isinstance(item, list):
+            if len(item) > 100:
+                raise ValueError("Processing metadata contains an oversized list.")
+            for entry in item:
+                visit(entry, depth + 1)
+        else:
+            raise ValueError("Processing metadata contains an unsupported value.")
+
+    # A successful edit adds one fixed boolean marker. Reserve its exact
+    # overhead separately so previously valid provenance remains editable.
+    # No nested marker or arbitrary value receives this allowance.
+    bounded = ({key: entry for key, entry in value.items() if key != "user_edited"}
+               if value.get("user_edited") is True else value)
+    try:
+        visit(bounded)
+        encoded = json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        bounded_encoded = (encoded if bounded is value else
+                           json.dumps(bounded, ensure_ascii=False, allow_nan=False, separators=(",", ":")))
+        if len(bounded_encoded.encode("utf-8")) > 32768:
+            raise ValueError("Processing metadata exceeds 32 KiB.")
+    except (UnicodeError, RecursionError) as exc:
+        raise ValueError("Processing metadata is not valid bounded Unicode JSON.") from exc
+    return encoded
+
+
 def save(identifier: str, source: str, title: str, language: str, method: str,
          segments: list[dict[str, Any]], translations: dict[str, Any] | None = None,
-         summary: dict[str, Any] | None = None) -> None:
+         summary: dict[str, Any] | None = None, processing_metadata: dict[str, Any] | None = None,
+         highlights: dict[str, Any] | None = None) -> None:
     now = time.time()
-    with _connect() as connection:
+    metadata_json = _processing_metadata_json(processing_metadata)
+    if highlights is not None:
+        validate_highlights(highlights, segments)
+    with _transaction() as connection:
         connection.execute("""INSERT INTO transcripts
-          (id,source,title,language,method,segments,plain_text,translations,summary,created_at,updated_at)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+          (id,source,title,language,method,segments,plain_text,translations,summary,processing_metadata,highlights,created_at,updated_at)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
           (identifier, source, title, language, method,
            json.dumps(segments, ensure_ascii=False), _plain(segments),
            json.dumps(translations or {}, ensure_ascii=False),
-           json.dumps(summary, ensure_ascii=False) if summary else None, now, now))
+           json.dumps(summary, ensure_ascii=False) if summary else None, metadata_json,
+           json.dumps(highlights, ensure_ascii=False, allow_nan=False) if highlights is not None else None, now, now))
+
+
+def set_highlights(identifier: str, highlights: dict[str, Any]) -> bool:
+    """Bind derived excerpts to the current source atomically, preserving edits."""
+    with _transaction() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute("SELECT segments,updated_at FROM transcripts WHERE id=?", (identifier,)).fetchone()
+        if row is None:
+            return False
+        validate_highlights(highlights, json.loads(row["segments"]))
+        connection.execute("UPDATE transcripts SET highlights=?, updated_at=? WHERE id=?",
+                           (json.dumps(highlights, ensure_ascii=False, allow_nan=False),
+                            _next_revision(row["updated_at"]), identifier))
+    return True
+
+
+def _select_record(connection: sqlite3.Connection, identifier: str) -> sqlite3.Row | None:
+    # Fetch optional derived data and provenance as bytes so malformed SQLite
+    # TEXT cannot prevent the original transcript from being decoded. Keep the
+    # core columns and strict raw backup reader unchanged. Both ordinary
+    # reads and batch exports use the caller's existing connection/snapshot.
+    return connection.execute("""SELECT id,source,title,language,method,segments,plain_text,
+        CAST(translations AS BLOB) AS translations,CAST(summary AS BLOB) AS summary,
+        CAST(highlights AS BLOB) AS highlights,
+        CAST(processing_metadata AS BLOB) AS processing_metadata,
+        created_at,updated_at FROM transcripts WHERE id=?""", (identifier,)).fetchone()
 
 
 def get(identifier: str) -> dict[str, Any] | None:
-    with _connect() as connection:
-        row = connection.execute("SELECT * FROM transcripts WHERE id=?", (identifier,)).fetchone()
+    with _transaction() as connection:
+        row = _select_record(connection, identifier)
     return _row(row) if row else None
 
 
-def list_items(query: str = "", limit: int = 50) -> list[dict[str, Any]]:
+def get_processing_warnings(identifiers: list[str]) -> dict[str, list[str]]:
+    """Read saved warnings without loading transcript text or rebuilding exports."""
+    identifiers = list(dict.fromkeys(identifier for identifier in identifiers if identifier))
+    if not identifiers:
+        return {}
+    result = {}
+    connection = _connect()
+    try:
+        # Decode malformed SQLite TEXT per row rather than aborting fetchall.
+        connection.text_factory = lambda raw: raw.decode("utf-8", errors="surrogateescape")
+        notice = "Saved processing warnings could not be fully read; the library record was not changed."
+        # Keep every chunk in the same WAL read snapshot. Closing the
+        # connection ends the read transaction even if decoding fails.
+        connection.execute("BEGIN")
+        # Recent batch history can contain up to 1,000 items; keep each query
+        # below the parameter limit of older supported SQLite builds.
+        for offset in range(0, len(identifiers), 500):
+            selected = identifiers[offset:offset + 500]
+            rows = connection.execute(
+                "SELECT id,processing_metadata FROM transcripts WHERE id IN (" +
+                ",".join("?" for _ in selected) + ")", selected).fetchall()
+            for row in rows:
+                try:
+                    raw = row["processing_metadata"] or "{}"
+                    if isinstance(raw, str):
+                        raw.encode("utf-8")
+                    elif not isinstance(raw, bytes):
+                        raise ValueError("Invalid metadata type")
+                    metadata = json.loads(raw)
+                    if not isinstance(metadata, dict):
+                        raise ValueError("Invalid metadata object")
+                    warnings = metadata.get("warnings", [])
+                    if not isinstance(warnings, list) or len(warnings) > 100:
+                        raise ValueError("Invalid warnings list")
+                except (ValueError, RecursionError):
+                    result[row["id"]] = [notice]
+                    continue
+                valid = []
+                damaged = False
+                for warning in warnings:
+                    if not isinstance(warning, str) or not warning.strip():
+                        continue
+                    try:
+                        _processing_metadata_json({"warnings": [warning]})
+                    except ValueError:
+                        damaged = True
+                    else:
+                        valid.append(warning)
+                # Preserve the legacy blank/nonstring filtering, but enforce
+                # the same provenance bounds as the individual record reader.
+                metadata["warnings"] = valid
+                try:
+                    _processing_metadata_json(metadata)
+                except ValueError:
+                    damaged = True
+                    try:
+                        _processing_metadata_json({"warnings": valid})
+                    except ValueError:
+                        valid = []
+                if damaged:
+                    valid.append(notice)
+                result[row["id"]] = list(dict.fromkeys(valid))
+    finally:
+        connection.close()
+    return result
+
+
+def _search_key(value: str) -> str:
+    """Canonical, Unicode caseless search without changing stored text."""
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFD", value).casefold())
+
+
+def list_page(query: str = "", limit: int = 50, *, before: tuple[float, str] | None = None) -> dict[str, Any]:
+    """Seek through a stable descending order, including equal creation times."""
     limit = min(max(int(limit), 1), 100)
-    with _connect() as connection:
+    clauses = []
+    parameters = []
+    with _transaction() as connection:
         if query:
-            escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-            term = "%" + escaped + "%"
-            rows = connection.execute("""SELECT id,source,title,language,method,substr(plain_text,1,180) preview,
-                 created_at,updated_at FROM transcripts WHERE title LIKE ? ESCAPE '\\' OR
-                 plain_text LIKE ? ESCAPE '\\' ORDER BY created_at DESC LIMIT ?""", (term,term,limit)).fetchall()
+            # SQLite LIKE folds ASCII only; preserve literal Unicode search.
+            connection.create_function("linkscribe_search_key", 1, _search_key, deterministic=True)
+            term = _search_key(query)
+            clauses.append("(instr(linkscribe_search_key(title), ?) > 0 OR instr(linkscribe_search_key(plain_text), ?) > 0)")
+            parameters.extend((term, term))
+        if before is not None:
+            clauses.append("(created_at, id) < (?, ?)")
+            parameters.extend(before)
+        where = " WHERE " + " AND ".join(clauses) if clauses else ""
+        rows = connection.execute("""SELECT id,source,title,language,method,substr(plain_text,1,180) preview,
+                created_at,updated_at FROM transcripts""" + where +
+                " ORDER BY created_at DESC, id DESC LIMIT ?", (*parameters, limit + 1)).fetchall()
+    items = [dict(row) for row in rows[:limit]]
+    cursor = None
+    if len(rows) > limit:
+        cursor = {"created_at": items[-1]["created_at"], "id": items[-1]["id"]}
+    return {"items": items, "next_cursor": cursor}
+
+
+def list_items(query: str = "", limit: int = 50) -> list[dict[str, Any]]:
+    return list_page(query, limit)["items"]
+
+
+class EditConflict(ValueError):
+    """A saved transcript changed since the editor's snapshot."""
+
+
+def _next_revision(previous: float) -> float:
+    """Advance the persisted optimistic-lock token even if wall time retreats."""
+    now = time.time()
+    if now <= previous:
+        now = math.nextafter(previous, math.inf)
+    if not math.isfinite(now):
+        raise EditConflict("The saved transcript revision cannot advance safely.")
+    return now
+
+
+def update_revision(identifier: str, title: str, segments: list[dict[str, Any]],
+                    *, expected_updated_at: float | None = None) -> float | None:
+    # Caller validates IDs, segment count, timestamps, and text constraints.
+    with _transaction() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        existing = connection.execute("SELECT segments,updated_at FROM transcripts WHERE id=?", (identifier,)).fetchone()
+        if existing is None:
+            return None
+        if expected_updated_at is not None and existing["updated_at"] != expected_updated_at:
+            raise EditConflict("The saved transcript changed. Reload it before saving again.")
+        now = _next_revision(existing["updated_at"])
+        if json.loads(existing["segments"]) == segments:
+            # Renaming or saving unchanged source must not discard derived work.
+            cursor = connection.execute("UPDATE transcripts SET title=?, updated_at=? WHERE id=?",
+                                        (title, now, identifier))
         else:
-            rows = connection.execute("""SELECT id,source,title,language,method,substr(plain_text,1,180) preview,
-                created_at,updated_at FROM transcripts ORDER BY created_at DESC LIMIT ?""", (limit,)).fetchall()
-    return [dict(row) for row in rows]
+            # Source changes invalidate derived data, so require intact raw
+            # provenance rather than saving the lossy interactive read view.
+            raw = connection.execute("SELECT CAST(processing_metadata AS BLOB) FROM transcripts WHERE id=?",
+                                     (identifier,)).fetchone()[0]
+            try:
+                metadata = json.loads(raw)
+                if not isinstance(metadata, dict):
+                    raise ValueError("Invalid metadata object")
+                _processing_metadata_json(metadata)
+                metadata.pop("translation", None)
+                metadata.pop("summary", None)
+                metadata["user_edited"] = True
+                metadata_json = _processing_metadata_json(metadata)
+            except (ValueError, TypeError, RecursionError):
+                raise EditConflict("Saved processing metadata is damaged; source edits were not saved. "
+                                   "The original record is retained.") from None
+            cursor = connection.execute("""UPDATE transcripts SET title=?, segments=?, plain_text=?,
+                translations='{}', summary=NULL, highlights=NULL, processing_metadata=?, updated_at=? WHERE id=?""",
+                (title, json.dumps(segments,ensure_ascii=False), _plain(segments),
+                 metadata_json, now, identifier))
+        if connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='batch_queue_items'").fetchone():
+            connection.execute("UPDATE batch_queue_items SET title=?,updated_at=? WHERE library_id=? OR job_id=?",
+                               (title, now, identifier, identifier))
+        return now if cursor.rowcount > 0 else None
 
 
 def update(identifier: str, title: str, segments: list[dict[str, Any]]) -> bool:
-    # Caller validates IDs, segment count, timestamps, and text constraints.
-    with _connect() as connection:
-        cursor = connection.execute("""UPDATE transcripts SET title=?, segments=?, plain_text=?,
-            translations='{}', summary=NULL, updated_at=? WHERE id=?""",
-            (title, json.dumps(segments,ensure_ascii=False), _plain(segments), time.time(), identifier))
-        return cursor.rowcount > 0
+    return update_revision(identifier, title, segments) is not None
 
 
 def delete(identifier: str) -> bool:
-    with _connect() as connection:
+    with _transaction() as connection:
         result = connection.execute("DELETE FROM transcripts WHERE id=?", (identifier,))
         return result.rowcount > 0

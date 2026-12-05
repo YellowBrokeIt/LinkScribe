@@ -1,0 +1,23 @@
+# Translation retry neighbor admission — 2026-12-05
+
+Parent: d9c24d9308b93265973fdcf77705e584c7831d6d; draft PR #2. Source artifact 15926429554 outer ZIP SHA256 9792a13248df5f63d6321db333337022b1a0782db7510b245de1ae0b5f76de79; inner candidate ZIP SHA256 bdd64cce4c45beefba3c042e6b63b23a4778235f9b8317f076693eb83d0d3cb6; exact manifest and parent enhancements.py SHA256 e86857748ab3671761a11aeabe4f0ce6e487a2ba81a620f31018a5644e7342f3 match the independent evaluation.
+
+## Actual independent QA
+
+[Parent run 47506669831](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/47506669831): both API Python versions, fresh Linux installation, and real file upload/Whisper/SQLite/exports passed; cross-platform, browser and candidate archive workflows 47506669838, 47506669801, 47506669812 passed. Actual translation completed all twelve cases: 9 automatic passes, 3 review, zero errors; the job succeeded but semantic quality is explicitly unreviewed. Summary still running at checkpoint creation; no summary result claimed. Translation artifact 15927921629, outer ZIP SHA256 820698edf593902bf4f06757f55dbf97810e243b01a8ec10f5c5e336dea828a8; evaluation JSON SHA256 2b5ef3491b4b3e24cd887864bf308265e9a36051fb62017a844eb692939e0497.
+
+Actual first transcript-terminology response introduced 12 into the unrelated first entry and inverted elapsed duration in the second. Its existing full-batch retry restored both statements and the pending translation. The new previous sentence-only retry path was not exercised because the neighbor failed admission. The actual objects-and-times response changed blue cable to green; the existing isolated color retry corrected it, with correct unchanged time in the neighbor. These are separate actual observations, not an observed combined failure.
+
+Semantic release blockers persist: the conditional-publication output changes Giannis to Antonios and loses the approval relation; the long English-to-Greek output changes recorded interviews into letters and replacement batteries into inappropriate terminology, and corrupts publication conditions; the long Greek-to-English output again substitutes Elena for Eleni at B-19 and varies the spelling of Stavros. Automatic indicator passes do not certify meaning.
+
+## Implementation and verification
+
+Color-only multi-entry and partial-copy recovery previously retained nonselected responses without validating them. A counterfactual combination of the observed defects exhausted the only retry on the color or copied entry while leaving an invalid numeric/time/unit neighbor, even though a full retry could have recovered both. The candidate runs the existing final translation checks on the retained group before routing a selective retry. If admission fails, it retries the original batch once instead; no additional calls or relaxed final validation. Healthy neighbors and legitimate unchanged names accompanying translated prose can still be retained. No model, source, resource bounds, provider restrictions or release gate changed.
+
+Eight new focused tests: parent 2 pass/6 fail; candidate 8/8 pass. Combined focused color/copy/neighbor suite 50/50; selected translation and summary regressions 988/988. The new mixed failures and corrected replies are synthetic, based on the separate actual observations above. Exact offline transport replay across all 12 actual parent translation cases: parent 43/43 and candidate 43/43 identical requests, deadlines and saved outputs, including control/unload. No new model execution for this candidate. Tested Git blobs enhancements.py dcaa9f3e057713fcec0c5afa0387ca4083c8fdbd and tests/test_translation_retry_neighbor_admission.py 2bce15d125abbcfd0348ea88f67c88362d321bf9. Full local suite not claimed.
+
+## Continuation and limitations
+
+A full-batch retry may cost more than an isolated one, and can damage a previously usable neighbor; existing final checks still apply and semantic errors can evade them. A wholly unchanged retained group may conservatively cause a full retry. The actual corpus replay does not exercise the new fallback because its first responses did not contain the combined defects. Fresh candidate inference and semantic review are open.
+
+Retain this tested candidate on a separate review branch while the parent's exact-head summary job is active. No redundant manual hosted run, version bump, gate change or release. Once the parent run completes, inspect its actual artifact and the latest development branch and PR head; promote this direct child with an expected-head non-force update only if the parent is still current, or rebase/retest the specific changes if another engineering run advanced the branch. Do not overwrite another run.
