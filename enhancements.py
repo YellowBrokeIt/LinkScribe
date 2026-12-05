@@ -1309,6 +1309,48 @@ def _check_translation_color_objects(cores, translated, source, target):
         )
 
 
+# Explicit metalinguistic yes/no literals are not ordinary negation.  A model
+# can invert a quoted answer even while every number and name stays intact.
+# Compare only recognized literal-answer contexts, not all yes/no words.
+_LITERAL_ANSWER_PATTERNS = {
+    "en": {"word": r"word", "answer": r"(?:answer|reply|respond)\s+only"},
+    "el": {"word": r"λεξη", "answer": (r"(?:απαντησε|απαντηστε|απαντησει|απαντησουν|"
+                                          r"απαντησετε|απαντα|απαντατε)\s+μονο")},
+}
+_LITERAL_ANSWER_VALUES = {"en": {"yes": "yes", "no": "no"},
+                          "el": {"ναι": "yes", "οχι": "no"}}
+
+
+def _literal_answer_choices(text, language):
+    normalized = "".join(char for char in unicodedata.normalize("NFKD", text).casefold()
+                         if not unicodedata.combining(char))
+    values = _LITERAL_ANSWER_VALUES[language]
+    wrappers = r"[\s\"'“”‘’«»*`]*"
+    choices = {}
+    for role, pattern in _LITERAL_ANSWER_PATTERNS[language].items():
+        found = set()
+        for match in re.finditer(r"\b" + pattern + r"\s+" + wrappers + r"("
+                                 + "|".join(values) + r")(?![\w-])", normalized):
+            # Alternatives ("yes or no", "ναι ή όχι", "yes/no") are not a
+            # unique answer. Neither is a clause describing several choices.
+            suffix = normalized[match.end():]
+            if re.match(wrappers + r"(?:/|(?:or|and|η|και)\b)", suffix):
+                found.update(("yes", "no"))
+            elif re.match(r"\s*(?:[\"'”’»*`.,!?;:…)\]}]|$)", suffix):
+                found.add(values[match.group(1)])
+        choices[role] = found
+    return choices
+
+
+def _literal_answer_conflict(before, after, source, target):
+    if {source, target} != {"en", "el"}:
+        return False
+    original = _literal_answer_choices(before, source)
+    result = _literal_answer_choices(after, target)
+    return any(len(values) == len(result[role]) == 1 and values.isdisjoint(result[role])
+               for role, values in original.items())
+
+
 def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, Any]],
                         source: str | None, target: str) -> list[dict[str, Any]]:
     """Do not advertise a copied transcript as a separate language result.
@@ -1351,6 +1393,12 @@ def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, 
     _check_translation_greek_name_roles(segments, results, source, target)
     _check_translation_weekdays([item["text"] for item in segments],
                                 [item["text"] for item in results], source, target)
+    if any(_literal_answer_conflict(before["text"], after["text"], source, target)
+           for before, after in zip(segments, results)):
+        raise EnhancementError(
+            "The translation reversed an explicitly named yes/no answer. "
+            "It was not saved as a completed translation; the original transcript remains available."
+        )
     if _missing_translation_paragraphs([item["text"] for item in segments],
                                        [item["text"] for item in results], source, target):
         raise _missing_translation_paragraph_error()

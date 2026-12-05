@@ -260,6 +260,9 @@ def review_flags(case, translated):
     joined = " ".join(texts)
     flags = []
     for index, (source, text) in enumerate(zip(case["segments"], texts)):
+        if enhancements._literal_answer_conflict(source["text"], text,
+                                                case.get("source_language"), case.get("target_language")):
+            flags.append({"kind": "literal_answer_reversed", "segment": index})
         greek = sum("GREEK" in unicodedata.name(char, "") and char.isalpha() for char in text)
         latin = sum("LATIN" in unicodedata.name(char, "") and char.isalpha() for char in text)
         if folded(source["text"].strip()) == folded(text.strip()) and greek + latin > 3:
