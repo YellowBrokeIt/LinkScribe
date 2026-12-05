@@ -1,4 +1,4 @@
-name: LinkScribe isolated Ministral language screen
+name: LinkScribe isolated Ministral long-form screen
 on:
   push:
     branches: ['review/ministral-screen-c806799']
@@ -7,7 +7,7 @@ permissions:
 jobs:
   screen:
     runs-on: ubuntu-latest
-    timeout-minutes: 18
+    timeout-minutes: 40
     env:
       OLLAMA_HOST: 127.0.0.1:11434
       OLLAMA_NO_CLOUD: '1'
@@ -53,12 +53,12 @@ jobs:
           models = json.load(open(sys.argv[1]))['models']
           assert len(models) == 1, models
           model = models[0]
-          assert model['name'] == 'ministral-3:3b' and model['digest'].startswith('f04aa1c738f6'), model
+          assert model['name'] == 'ministral-3:3b' and model['digest'] == 'f04aa1c738f64e13c625b82ae92504fc0260fa6723b509ed1ece0fa188179b1d', model
           PY
           export LINKSCRIBE_QA_OLLAMA_PID="$pid"
           export SCREEN_EVIDENCE="$evidence"
           status=0
-          timeout --signal=INT --kill-after=15s 360s python - <<'PY' || status=$?
+          timeout --signal=INT --kill-after=15s 900s python - <<'PY' || status=$?
           import os
           from pathlib import Path
           from evaluate_translation_quality import evaluate, DEFAULT_CORPUS, atomic_checkpoint
@@ -70,7 +70,7 @@ jobs:
           code = 1
           try:
               sampler.verify_endpoint(ollama_settings('translation')[0])
-              _, code = evaluate(DEFAULT_CORPUS, path/'translation.json', ['dev-en-el-conditional-publication','dev-el-en-negation-scope'], ['development'], True)
+              _, code = evaluate(DEFAULT_CORPUS, path/'translation.json', ['long-en-el-community-archive','long-el-en-library-meeting'], ['long_form'], True)
           finally:
               sampler.stop()
               memory = sampler.snapshot()
@@ -79,7 +79,7 @@ jobs:
               atomic_checkpoint(path/'translation-memory.json', {'memory':memory,'budget_mib':6144,'budget_passed':accepted,'semantic_quality':'unreviewed'})
           raise SystemExit(code or int(not accepted))
           PY
-          PYTHONPATH=. python tests/measure_summary_memory.py --case summary-el-quotation-and-correction --summary-output "$evidence/summary.json" --output "$evidence/summary-memory.json" --memory-budget-mib 6144 --timeout-seconds 300 || status=$?
+          PYTHONPATH=. python tests/measure_summary_memory.py --case summary-long-el-photo-archive --summary-output "$evidence/summary.json" --output "$evidence/summary-memory.json" --memory-budget-mib 6144 --timeout-seconds 1200 || status=$?
           exit "$status"
       - name: Preserve partial and complete actual evidence
         if: always()
