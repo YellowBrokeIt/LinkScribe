@@ -1958,6 +1958,48 @@ def _isolatable_duration_entries(cores, translated, whole_segments, required, so
     return affected
 
 
+def _transcription_duration_subject(text: str) -> bool:
+    """Recognize an explicit English transcription process as the duration subject."""
+    normalized = _normalized_duration_text(text)
+    return bool(re.match(r"^(?:the\s+)?transcription\s+", normalized)
+                and _ENGLISH_DURATION.match(re.sub(r"^(?:the\s+)?transcription\s+", "", normalized)))
+
+
+def _duration_sentence_process_hint(parts, source, target):
+    """Keep the two named processes distinct in a local sentence recovery.
+
+    This is deliberately limited to explicit human-language translation in a
+    separate sentence, not academic transcripts or biological transcription.
+    """
+    if (source, target) != ("en", "el"):
+        return ""
+    if (any(_transcription_duration_subject(part) for part in parts)
+            and any(re.match(r"^(?:the\s+)?translation\s+into\s+(?:greek|english)\b",
+                             _normalized_duration_text(part)) for part in parts)):
+        return ("Η απομαγνητοφώνηση (transcription) και η μετάφραση (translation) είναι "
+                "διαφορετικές διαδικασίες. Το ρήμα διάρκειας της απομαγνητοφώνησης "
+                "αναφέρεται στην απομαγνητοφώνηση, όχι στη μετάφραση. "
+                "Διατήρησε το υποκείμενο κάθε πρότασης. ")
+    return ""
+
+
+def _check_duration_sentence_process(before, after, process_hint):
+    """Reject explicit substitution of translation for the transcription subject.
+
+    Do not require one exact Greek synonym or certify other meanings.
+    """
+    if not process_hint or not _transcription_duration_subject(before):
+        return
+    normalized = _normalized_duration_text(after)
+    if (not re.search(r"\b(?:translation|translate|μεταφρασ\w*)\b", _normalized_duration_text(before))
+            and re.search(r"\bμεταφρασ\w*\b", normalized)
+            and not re.search(r"\b(?:απομαγνητοφων\w*|μεταγραφ\w*)\b", normalized)):
+        raise EnhancementError(
+            "The translation recovery changed the transcription process into translation. "
+            "It was not saved as a completed translation; the original transcript remains available."
+        )
+
+
 def _duration_sentence_parts(core: str, source: str):
     """Split only unambiguous complete declarative sentences for a duration retry.
 
@@ -2324,6 +2366,8 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                 # checked output entry for each unambiguous source sentence.
                 original_duration_core = cores[0]
                 cores, sentence_separators = duration_sentence_retry
+                duration_process_hint = _duration_sentence_process_hint(cores, source, target)
+                task += duration_process_hint
                 retry_user = {"role": "user", "content": original_duration_core}
                 task += (
                     f"Το μήνυμα χρήστη περιέχει ακριβώς {len(cores)} προτάσεις, όχι JSON. "
@@ -2446,6 +2490,7 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                 if duration_sentence_retry is not None:
                     for i, (before, after) in enumerate(zip(cores, translated)):
                         _translation_result([{"text": before}], [{"text": after}], source, target)
+                        _check_duration_sentence_process(before, after, duration_process_hint)
                         pairs = _duration_pairs(_normalized_duration_text(before), source)
                         _check_duration_recovery(translated, {i: pairs}, target)
                     if _repeated_translation_batch(cores, translated, source, target):
