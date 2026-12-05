@@ -45,6 +45,16 @@ def test_observed_late_qualification_reaches_synthesis_without_losing_notes(monk
             expected, facts = REDUCTIONS[reduction_index]
             reduction_index += 1
             assert hashlib.sha256(user.encode()).hexdigest() == expected
+            # The exact observed ba4c324 reducer inputs included the funding
+            # limit and the distinct confirmed/interested volunteer counts.
+            # Keep those inputs and the same budget, but prioritize numerical
+            # distinctions and avoid spending both output items on one topic.
+            system = request['messages'][0]['content']
+            assert 'Πρώτα τελικές αποφάσεις, όρια και αριθμητικές διακρίσεις' in system
+            assert 'Διαφορετικά γεγονότα ανά πρόταση' in system
+            assert 'Κράτησε αριθμό, μονάδα, αντικείμενο' in system
+            assert 'Ξεχώρισε επιβεβαιωμένα, εκκρεμή' in system
+            assert request['options']['num_predict'] == 384
             return result(notes=facts)
         assert phase == 'synthesis'
         assert user.count(LABEL) == 1 and LABEL + QUALIFICATION in user

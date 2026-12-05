@@ -72,3 +72,46 @@ def test_guidance_scoped_to_same_request_and_explicit_contrast(monkeypatch):
     assert hint in ai._translation_context_guidance(
         segments("Αποθήκευσε το απομαγνητοφωνημένο κείμενο, όχι την αρχική ηχογράφηση."), "el", "en")
     assert ai._translation_context_guidance(original, "en", "en") == ""
+
+
+# Actual ba4c324, QA artifact 15907279225: the artifact nouns are now
+# recognizable, but both storage actions became finite transcription verbs.
+OBSERVED_STORAGE = ('Maria απομαγνητοφώνησε το κείμενο ως αρχικό αρχείο κειμένου; '
+                    'δεν απομαγνητοφώνησε την αρχική ηχογράφηση.')
+
+
+@pytest.mark.parametrize('source,target,before,after', [
+    ('en', 'el', SOURCE, OBSERVED_STORAGE),
+    ('el', 'en', 'Η Μαρία αποθήκευσε το απομαγνητοφωνημένο κείμενο, όχι την αρχική ηχογράφηση.',
+     'Maria transcribed the written transcript, but did not transcribe the original recording.'),
+])
+def test_storage_action_is_not_transcription(source, target, before, after):
+    original = segments(before)
+    unchanged = deepcopy(original)
+    with pytest.raises(ai.EnhancementError, match='storage action into transcription'):
+        ai._translation_result(original, segments(after), source, target)
+    assert original == unchanged
+
+
+@pytest.mark.parametrize('source,target,before,after', [
+    ('en', 'el', SOURCE, 'Η Μαρία κράτησε το απομαγνητοφωνημένο κείμενο, όχι την αρχική ηχογράφηση.'),
+    ('el', 'en', 'Η Μαρία αποθήκευσε το απομαγνητοφωνημένο κείμενο, όχι την αρχική ηχογράφηση.',
+     'Maria kept the written transcript, not the original recording.'),
+    ('en', 'el', 'I transcribed the original recording and saved the transcript.',
+     'Απομαγνητοφώνησα την αρχική ηχογράφηση και αποθήκευσα το απομαγνητοφωνημένο κείμενο.'),
+    ('en', 'el', 'I transcribed the recording.', 'Απομαγνητοφώνησα την ηχογράφηση.'),
+])
+def test_storage_guard_does_not_confuse_participles_or_explicit_transcription(source, target, before, after):
+    assert ai._translation_result(segments(before), segments(after), source, target) == segments(after)
+
+
+def test_storage_guidance_is_source_local():
+    hint = 'Storage-action distinction'
+    assert hint in ai._translation_context_guidance(segments(SOURCE), 'en', 'el')
+    assert hint in ai._translation_context_guidance(segments(
+        'Αποθήκευσε το απομαγνητοφωνημένο κείμενο, όχι την αρχική ηχογράφηση.'), 'el', 'en')
+    for other in (segments('The original recording was uploaded.'),
+                  segments('The transcript was saved.', 'The original recording was uploaded.'),
+                  segments('I transcribed the original recording and saved the transcript.'),
+                  segments('The original recording and the transcript are distinct.')):
+        assert hint not in ai._translation_context_guidance(other, 'en', 'el')
