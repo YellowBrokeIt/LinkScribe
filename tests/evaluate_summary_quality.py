@@ -224,8 +224,16 @@ def expected_compact_map_choices(case, group):
 
     if not fits(single):
         return []
-    combined = list(dict.fromkeys(single + adjacent))
-    return combined if fits(combined) else single
+    # Reconstruct the bounded partial enum independently: all single
+    # choices remain, followed by each unique adjacent option that fits.
+    result = single.copy()
+    for value in dict.fromkeys(adjacent):
+        if value in result:
+            continue
+        trial = [*result, value]
+        if fits(trial):
+            result = trial
+    return result
 
 
 def compact_note_at_unfinished_limit(note):

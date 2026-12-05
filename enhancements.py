@@ -3068,8 +3068,15 @@ def _compact_map_choices(group: list[dict[str, Any]],
 
     if not bounded(choices):
         return ()
-    combined = choices + [pair for pair in pairs if pair not in choices]
-    return tuple(combined if bounded(combined) else choices)
+    # Do not discard every adjacent-sentence option just because the entire
+    # enum would exceed its budget. Keep all existing single choices, then
+    # admit complete pairs individually in source order while they fit.
+    # A pair may carry the qualification or correction of its first sentence.
+    combined = list(choices)
+    for pair in pairs:
+        if pair not in combined and bounded(combined + [pair]):
+            combined.append(pair)
+    return tuple(combined)
 
 
 
