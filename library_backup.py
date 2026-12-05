@@ -119,10 +119,16 @@ def _validate_summary(summary: Any) -> None:
             any(not _text(point, 900) for point in summary["key_points"]) or
             not isinstance(summary.get("chapters"), list) or len(summary["chapters"]) > 100):
         raise BackupError("Backup contains an invalid summary.")
+    previous_start = -1
     for chapter in summary["chapters"]:
         if (not isinstance(chapter, dict) or not _finite_number(chapter.get("start")) or
                 not 0 <= chapter["start"] <= 7 * 24 * 3600 or not _text(chapter.get("title"), 120)):
             raise BackupError("Backup contains an invalid summary chapter.")
+        # Membership in the source timeline is not enough: chapter navigation
+        # must also move forward. Keep equal starts for legacy compatibility.
+        if chapter["start"] < previous_start:
+            raise BackupError("Backup summary chapter timestamps are not in chronological order.")
+        previous_start = chapter["start"]
 
 
 def _validate_timed_enhancements(segments: Any, translations: Any, summary: Any) -> None:
