@@ -1907,6 +1907,28 @@ def _duration_recovery_pairs(cores, translated, whole_segments, source, target):
     return required
 
 
+def _retry_neighbors_admitted(cores, translated, affected, source, target):
+    """Only retain an unselected group that passes existing translation checks.
+
+    This is retry routing, not semantic approval. A damaged neighbor otherwise
+    survives the only recovery request and makes the complete translation fail.
+    Validate the group together so a legitimate unchanged name can accompany
+    translated prose; a wholly unchanged group may conservatively retry in full.
+    """
+    if len(cores) != len(translated):
+        return False
+    pairs = [(before, after) for i, (before, after) in enumerate(zip(cores, translated))
+             if i not in affected]
+    if not pairs:
+        return False
+    try:
+        _translation_result([{"text": before} for before, _ in pairs],
+                            [{"text": after} for _, after in pairs], source, target)
+    except EnhancementError:
+        return False
+    return True
+
+
 def _isolatable_duration_entries(cores, translated, whole_segments, required, source, target):
     """Keep neighboring entries only when the detected duration defect is local.
 
@@ -2204,7 +2226,8 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
             }}}
         if color_only and not retry_used:
             affected = sorted({i for i, _obj, _color in color_recovery})
-            if len(affected) < len(cores):
+            if (len(affected) < len(cores)
+                    and _retry_neighbors_admitted(cores, translated, set(affected), source, target)):
                 partial_indices = affected
                 partial_original = (cores, translated[:])
                 cores = [cores[i] for i in affected]
@@ -2223,20 +2246,21 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                                     or action_contrast_recovery or color_recovery):
             if retry_used:
                 raise _partial_copied_translation_error()
-            # Recover only unchanged prose, not entries the first response
-            # already translated. The same phase-wide single retry applies.
-            partial_original = (cores, translated[:])
-            cores = [cores[i] for i in partial_indices]
-            translated = [translated[i] for i in partial_indices]
-            whole_segments = [whole_segments[i] for i in partial_indices]
-            numeric_guidance = _translation_numeric_guidance(cores, source, target)
-            weekday_hint = weekday_guidance(cores, source, target)
-            entry_hint = _translation_entry_guidance(cores, source, target)
-            messages = [messages[0], {"role": "user", "content": f"Translate each text into {target_name}. Keep all content, never summarize. JSON input: {_translation_json(cores)}"}]
-            schema = {**schema, "properties": {"translations": {
-                **schema["properties"]["translations"],
-                "minItems": len(cores), "maxItems": len(cores),
-            }}}
+            # Recover only unchanged prose when the retained entries pass
+            # admission. Otherwise retry the entire original batch once.
+            if _retry_neighbors_admitted(cores, translated, set(partial_indices), source, target):
+                partial_original = (cores, translated[:])
+                cores = [cores[i] for i in partial_indices]
+                translated = [translated[i] for i in partial_indices]
+                whole_segments = [whole_segments[i] for i in partial_indices]
+                numeric_guidance = _translation_numeric_guidance(cores, source, target)
+                weekday_hint = weekday_guidance(cores, source, target)
+                entry_hint = _translation_entry_guidance(cores, source, target)
+                messages = [messages[0], {"role": "user", "content": f"Translate each text into {target_name}. Keep all content, never summarize. JSON input: {_translation_json(cores)}"}]
+                schema = {**schema, "properties": {"translations": {
+                    **schema["properties"]["translations"],
+                    "minItems": len(cores), "maxItems": len(cores),
+                }}}
             copied = True
         if (copied or near_copied or repeated) and retry_used:
             if copied:
