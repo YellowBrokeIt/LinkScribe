@@ -1,6 +1,8 @@
 """Start/reuse this installation's loopback server without opening another app."""
 from __future__ import annotations
 
+from contextlib import contextmanager
+import errno
 import hashlib
 import http.client
 import json
@@ -80,9 +82,45 @@ def _stop_owned_child(process: subprocess.Popen) -> None:
             process.wait(timeout=5)
 
 
+@contextmanager
+def _startup_lock(root: Path, *, timeout: float):
+    """Serialize cooperating launchers; the OS releases the lock on process exit."""
+    try:
+        handle = (root / ".startup.lock").open("a+b")
+    except OSError as exc:
+        raise LauncherError("Could not open the LinkScribe startup lock.") from exc
+    with handle:
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError as exc:
+                if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                    raise LauncherError("Could not acquire the LinkScribe startup lock.") from exc
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise LauncherError("Another LinkScribe launcher is still starting; retry shortly.") from exc
+                time.sleep(min(0.1, remaining))
+        # Closing this non-inherited handle releases the OS lock, even on failure.
+        # Never unlink the lock file: another process may already have it open.
+        yield
+
+
 def ensure_server(root: Path, *, port: int = PORT, startup_timeout: float = 30) -> subprocess.Popen | None:
     """Reuse our instance or start a detached child; never stop another service."""
     root = root.resolve()
+    with _startup_lock(root, timeout=startup_timeout + 10):
+        return _ensure_server_locked(root, port=port, startup_timeout=startup_timeout)
+
+
+def _ensure_server_locked(root: Path, *, port: int, startup_timeout: float) -> subprocess.Popen | None:
     if probe(root, port=port):
         return None
     try:
