@@ -34,7 +34,8 @@ jobs:
           base="$RUNNER_TEMP/linkscribe-package"
           cd "$base"
           sha256sum -c SHA256SUMS
-          python -m zipfile -e LinkScribe-linux-py311-x86_64.zip extracted
+          mkdir extracted
+          python "$GITHUB_WORKSPACE/distribution/linux_bundle.py" extract --archive LinkScribe-linux-py311-x86_64.zip --destination extracted/LinkScribe
           cd extracted/LinkScribe
           export PIP_INDEX_URL=http://127.0.0.1:1/offline
           export PIP_DISABLE_PIP_VERSION_CHECK=1
@@ -61,6 +62,7 @@ jobs:
           PY
           du -s --block-size=1 .venv > "$base/installed-venv-disk-bytes.txt"
           stat -c '%s' "$base/LinkScribe-linux-py311-x86_64.zip" > "$base/archive-bytes.txt"
+          cat "$base/SHA256SUMS" "$base/archive-bytes.txt" "$base/installed-venv-disk-bytes.txt" "$base/install-time.txt" "$base/app-verification.json"
       - name: Preserve candidate and verification evidence
         if: always()
         uses: actions/upload-artifact@v4

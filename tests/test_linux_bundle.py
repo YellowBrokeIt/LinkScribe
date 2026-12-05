@@ -99,3 +99,45 @@ def test_incomplete_dependencies_remove_only_new_environment(candidate):
         bundle.install(candidate)
     assert not (candidate / '.venv').exists()
     assert (candidate / 'data/preserve.txt').read_text() == 'keep'
+
+
+def test_checked_extract_preserves_existing_destination(candidate, tmp_path):
+    dest = tmp_path / 'checked'
+    bundle.extract(tmp_path / 'bundle.zip', dest)
+    assert bundle.verify(dest)
+    (dest / 'preserve.txt').write_text('keep')
+    with pytest.raises(FileExistsError):
+        bundle.extract(tmp_path / 'bundle.zip', dest)
+    assert (dest / 'preserve.txt').read_text() == 'keep'
+
+
+@pytest.mark.parametrize('defect', ['traversal', 'duplicate', 'symlink', 'corruption', 'missing', 'wrong_target'])
+def test_checked_extract_rejects_malformed_archive(candidate, tmp_path, defect):
+    source = tmp_path / 'bundle.zip'
+    broken = tmp_path / 'broken.zip'
+    with zipfile.ZipFile(source) as src, zipfile.ZipFile(broken, 'w') as dst:
+        for entry in src.infolist():
+            value = src.read(entry)
+            if entry.filename == 'LinkScribe/app.py':
+                if defect == 'missing':
+                    continue
+                if defect == 'corruption':
+                    value = b'changed'
+                if defect == 'symlink':
+                    entry.create_system = 3
+                    entry.external_attr = 0o120777 << 16
+            if entry.filename == 'LinkScribe/' + bundle.MANIFEST and defect == 'wrong_target':
+                manifest = json.loads(value)
+                manifest['target']['python'] = [0, 0]
+                value = json.dumps(manifest)
+            dst.writestr(entry, value)
+        if defect == 'traversal':
+            dst.writestr('LinkScribe/../outside.txt', 'bad')
+        if defect == 'duplicate':
+            with pytest.warns(UserWarning, match='Duplicate name'):
+                dst.writestr('LinkScribe/app.py', 'bad')
+    dest = tmp_path / 'checked'
+    with pytest.raises(ValueError):
+        bundle.extract(broken, dest)
+    assert not dest.exists()
+    assert not (tmp_path / 'outside.txt').exists()

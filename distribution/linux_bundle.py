@@ -90,6 +90,54 @@ def verify(root):
     return wheels
 
 
+def extract(archive_path, destination):
+    """Extract a verified dependency bundle into a new directory, never overlaying data."""
+    prefix = 'LinkScribe/'
+    manifest_name = prefix + MANIFEST
+    with zipfile.ZipFile(archive_path) as archive:
+        entries = archive.infolist()
+        names = {entry.filename for entry in entries}
+        if len(entries) != len(names) or manifest_name not in names or len(entries) > 2048:
+            raise ValueError('Invalid or duplicate bundle archive members.')
+        if any(entry.is_dir() or (entry.external_attr >> 16) & 0o170000 not in (0, 0o100000)
+               for entry in entries):
+            raise ValueError('Non-regular bundle archive member.')
+        if archive.getinfo(manifest_name).file_size > 1024 * 1024:
+            raise ValueError('Bundle manifest exceeds the size limit.')
+        raw_manifest = archive.read(manifest_name)
+        manifest = json.loads(raw_manifest)
+        if manifest.get('format') != 1 or manifest.get('target') != target() or sys.platform != 'linux':
+            raise ValueError('Bundle requires its original Linux architecture and Python minor version.')
+        if not re.fullmatch(r'[0-9a-f]{40}', manifest.get('commit', '')):
+            raise ValueError('Invalid source commit in manifest.')
+        files = manifest.get('files')
+        if not isinstance(files, dict) or any(not isinstance(value, str) or not re.fullmatch(r'[0-9a-f]{64}', value)
+                                             for value in files.values()):
+            raise ValueError('Invalid bundle file inventory.')
+        wheels = set(files) - set(RUNTIME)
+        if (not wheels or not set(RUNTIME).issubset(files) or
+                any(not name.startswith('wheels/') or not WHEEL_NAME.fullmatch(name[7:]) for name in wheels) or
+                names != {prefix + name for name in files} | {manifest_name}):
+            raise ValueError('Unexpected or missing bundle archive members.')
+        if sum(entry.file_size for entry in entries) > shutil.disk_usage(destination.parent).free:
+            raise ValueError('Insufficient disk space for bundle extraction.')
+        destination.mkdir(mode=0o700)
+        try:
+            for name, expected in files.items():
+                path = destination / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with archive.open(prefix + name) as source, path.open('xb') as stream:
+                    shutil.copyfileobj(source, stream, length=1024 * 1024)
+                if digest(path) != expected:
+                    raise ValueError(f'Bundle integrity check failed: {name}')
+            (destination / MANIFEST).write_bytes(raw_manifest)
+            verify(destination)
+        except BaseException:
+            shutil.rmtree(destination)
+            raise
+    return destination
+
+
 def install(root):
     root = root.resolve()
     wheels = verify(root)
@@ -124,10 +172,15 @@ def main():
     build_parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[1])
     build_parser.add_argument('--wheelhouse', type=Path, required=True)
     build_parser.add_argument('--output', type=Path, required=True)
+    extract_parser = sub.add_parser('extract')
+    extract_parser.add_argument('--archive', type=Path, required=True)
+    extract_parser.add_argument('--destination', type=Path, required=True)
     sub.add_parser('install')
     args = parser.parse_args()
     if args.command == 'build':
         print(json.dumps(build(args.root, args.wheelhouse, args.output), indent=2))
+    elif args.command == 'extract':
+        print(extract(args.archive, args.destination))
     else:
         python = install(Path(__file__).resolve().parents[1])
         print(f'Installed. Run {python} desktop_launcher.py from the bundle directory.')
