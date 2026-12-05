@@ -2120,6 +2120,13 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                     parts, length, leading + _translate_plain_fragment(core, source, target, profile) + trailing)
             results.append({**segment, "text": "".join(parts) if parts else segment["text"]})
         return _translation_result(segments, results, source, target)
+    # Isolated Ministral experiment: the observed English-to-Greek two-paragraph
+    # request generated 2021 tokens before timing out. Bound the ordinary input
+    # and generation work more tightly without changing the default model path.
+    ministral_el = (_phase_model("translation") == "ministral-3:3b"
+                    and source == "en" and target == "el")
+    input_budget = 500 if ministral_el else MAX_JSON_TRANSLATION_INPUT_BYTES
+    batch_limit = 1 if ministral_el else MAX_TRANSLATION_BATCH_ITEMS
     translations: list[list[str]] = [[] for _segment in segments]
     lengths = [0] * len(segments)
     batch: list[tuple[int, str, str, str]] = []
@@ -2168,8 +2175,11 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
         }
 
         def request(request_messages):
-            response = _ollama({"task": "translation", "messages": request_messages,
-                                "response_schema": schema})
+            payload = {"task": "translation", "messages": request_messages,
+                       "response_schema": schema}
+            if ministral_el:
+                payload["num_predict"] = 1024
+            response = _ollama(payload)
             translated = response.get("translations") if isinstance(response, dict) else None
             if (not isinstance(translated, list) or len(translated) != len(cores)
                     or any(not isinstance(x, str) or not x.strip() for x in translated)):
@@ -2591,7 +2601,7 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
         batch.clear()
 
     for index, segment in enumerate(segments):
-        for fragment in _translation_fragments(segment["text"], MAX_JSON_TRANSLATION_INPUT_BYTES):
+        for fragment in _translation_fragments(segment["text"], input_budget):
             if not fragment.strip():
                 # Flush earlier fragments for this segment before preserving a
                 # whitespace-only run in its original position.
@@ -2603,8 +2613,8 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
             core_end = len(fragment) - len(trailing) if trailing else len(fragment)
             core = fragment[len(leading):core_end]
             candidate = [part for _index, _leading, part, _trailing in batch] + [core]
-            if batch and (len(candidate) > MAX_TRANSLATION_BATCH_ITEMS
-                          or len(_translation_json(candidate).encode("utf-8")) > MAX_JSON_TRANSLATION_INPUT_BYTES):
+            if batch and (len(candidate) > batch_limit
+                          or len(_translation_json(candidate).encode("utf-8")) > input_budget):
                 finish_batch()
             batch.append((index, leading, core, trailing))
     finish_batch()

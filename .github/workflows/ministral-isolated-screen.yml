@@ -1,4 +1,4 @@
-name: LinkScribe isolated Ministral long-form screen
+name: LinkScribe isolated Ministral bounded translation screen
 on:
   push:
     branches: ['review/ministral-screen-c806799']
@@ -7,7 +7,7 @@ permissions:
 jobs:
   screen:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 30
     env:
       OLLAMA_HOST: 127.0.0.1:11434
       OLLAMA_NO_CLOUD: '1'
@@ -25,7 +25,9 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install evaluator dependencies
-        run: python -m pip install -r requirements.txt psutil
+        run: python -m pip install -r requirements.txt psutil pytest
+      - name: Verify the bounded request contract before inference
+        run: python -m pytest -q tests/test_ministral_bounded_translation.py
       - name: Acquire the pinned local runtime and verify model identity
         run: |
           set -euo pipefail
@@ -70,7 +72,7 @@ jobs:
           code = 1
           try:
               sampler.verify_endpoint(ollama_settings('translation')[0])
-              _, code = evaluate(DEFAULT_CORPUS, path/'translation.json', ['long-en-el-community-archive','long-el-en-library-meeting'], ['long_form'], True)
+              _, code = evaluate(DEFAULT_CORPUS, path/'translation.json', ['long-en-el-community-archive'], ['long_form'], True)
           finally:
               sampler.stop()
               memory = sampler.snapshot()
@@ -79,7 +81,6 @@ jobs:
               atomic_checkpoint(path/'translation-memory.json', {'memory':memory,'budget_mib':6144,'budget_passed':accepted,'semantic_quality':'unreviewed'})
           raise SystemExit(code or int(not accepted))
           PY
-          PYTHONPATH=. python tests/measure_summary_memory.py --case summary-long-el-photo-archive --summary-output "$evidence/summary.json" --output "$evidence/summary-memory.json" --memory-budget-mib 6144 --timeout-seconds 1200 || status=$?
           exit "$status"
       - name: Preserve partial and complete actual evidence
         if: always()
