@@ -2661,8 +2661,16 @@ def summarize_segments(segments: list[dict[str, Any]],
         previous_size = len("\n\n".join(notes).encode("utf-8"))
         compressed = []
         current_size = previous_size
-        for group, preserve in _summary_reduction_groups(notes, retained_contexts):
-            if preserve or (retained_contexts and current_size <= MAX_SUMMARY_INPUT_BYTES):
+        groups = list(_summary_reduction_groups(notes, retained_contexts))
+        for index, (group, preserve) in enumerate(groups):
+            # A lone short exact selection can be smaller than the reducer's
+            # planned output. Prefer a later group with room to shrink rather
+            # than spend inference (and risk altering that complete source).
+            defer_short = (compact_mode and retained_contexts
+                           and _compact_defer_short_selection(
+                               group, groups[index + 1:], selected_contexts,
+                               current_size - MAX_SUMMARY_INPUT_BYTES))
+            if preserve or defer_short or (retained_contexts and current_size <= MAX_SUMMARY_INPUT_BYTES):
                 compressed.extend(group)
                 continue
             untouched = []
@@ -3435,6 +3443,21 @@ def _summary_reduction_groups(notes: list[str], retained_contexts: set[str]):
         yield [note], True
     for group in _summary_note_groups(pending):
         yield group, False
+
+
+def _compact_defer_short_selection(group: list[str], later_groups,
+                                   selections: list[tuple[str, str, str]], excess: int) -> bool:
+    """Keep a short exact selection if later groups have estimated headroom.
+
+    This is only a planning estimate, not a bound on generated output. Actual
+    byte counts, unchanged progress checks and subsequent rounds still govern.
+    Never count an already protected group as available compression capacity.
+    """
+    if (excess <= 0 or len(group) != 1 or len(group[0].encode("utf-8")) > 300
+            or sum(note == group[0] for note, _, _ in selections) != 1):
+        return False
+    return sum(max(0, len("\n\n".join(later).encode("utf-8")) - 300)
+               for later, fixed in later_groups if not fixed) >= excess
 
 
 def _compact_reduction_prefix(group: list[str], excess: int) -> int:

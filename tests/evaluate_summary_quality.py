@@ -759,7 +759,16 @@ def synthesis_inputs_preserved(chunks, effective):
             for index, group in enumerate(groups):
                 remaining = [note for later in groups[index:] for note in later]
                 projected_size = len("\n\n".join(reduced + remaining).encode("utf-8"))
-                if (len(group) == 1 and group[0] in retained) or (retained and projected_size <= budget):
+                # Independently derive deferral of a small exact selection
+                # when a later unprotected group can amortize the reduction.
+                later_capacity = sum(max(0, len("\n\n".join(later).encode("utf-8")) - 300)
+                                     for later in groups[index + 1:]
+                                     if not (len(later) == 1 and later[0] in retained))
+                defer_short = (bool(retained) and projected_size > budget and len(group) == 1
+                               and len(group[0].encode("utf-8")) <= 300
+                               and sum(entry[0] == group[0] for entry in selected) == 1
+                               and later_capacity >= projected_size - budget)
+                if (len(group) == 1 and group[0] in retained) or defer_short or (retained and projected_size <= budget):
                     reduced.extend(group)
                     continue
                 untouched = []
