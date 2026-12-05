@@ -63,6 +63,45 @@ jobs:
           du -s --block-size=1 .venv > "$base/installed-venv-disk-bytes.txt"
           stat -c '%s' "$base/LinkScribe-linux-py311-x86_64.zip" > "$base/archive-bytes.txt"
           cat "$base/SHA256SUMS" "$base/archive-bytes.txt" "$base/installed-venv-disk-bytes.txt" "$base/install-time.txt" "$base/app-verification.json"
+      - name: Exercise actual packaged shell entry points
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="$RUNNER_TEMP/linkscribe-package"
+          cd "$base/extracted/LinkScribe"
+          # The foreground script must not touch the installed dependency set.
+          # The desktop script reuses this actual server and opens a test browser shim.
+          .venv/bin/python - <<'PY'
+          import json, os, pathlib, subprocess, tempfile, time
+          import desktop_launcher as launcher
+          root = pathlib.Path.cwd()
+          with tempfile.TemporaryDirectory() as temp:
+              shim = pathlib.Path(temp)
+              marker = shim / 'browser-url'
+              browser = shim / 'google-chrome'
+              browser.write_text('#!/bin/sh\necho "$1" > "$BROWSER_MARKER.tmp"\nmv "$BROWSER_MARKER.tmp" "$BROWSER_MARKER"\n')
+              browser.chmod(0o755)
+              env = dict(os.environ, PATH=str(shim) + os.pathsep + os.environ['PATH'],
+                         BROWSER_MARKER=str(marker), PIP_INDEX_URL='http://127.0.0.1:1/offline')
+              assert not launcher.probe(root), 'Expected a free port before foreground startup'
+              with (root / 'foreground.log').open('wb') as log:
+                  process = subprocess.Popen(['bash', 'start_linux.sh'], cwd=root, env=env, stdout=log, stderr=subprocess.STDOUT)
+                  try:
+                      deadline = time.monotonic() + 30
+                      while not launcher.probe(root):
+                          assert process.poll() is None, 'Foreground launcher exited early'
+                          assert time.monotonic() < deadline, 'Foreground launcher did not become ready'
+                          time.sleep(0.25)
+                      subprocess.run(['bash', 'launch.sh'], cwd=root, env=env, check=True, timeout=30)
+                      deadline = time.monotonic() + 5
+                      while not marker.exists() and time.monotonic() < deadline:
+                          time.sleep(0.1)
+                      assert marker.read_text().strip() == 'http://127.0.0.1:8765'
+                      assert process.poll() is None
+                      print(json.dumps({'foreground_shell': True, 'desktop_shell_reuse': True, 'browser_command_capture': True}))
+                  finally:
+                      launcher._stop_owned_child(process)
+          PY
       - name: Preserve candidate and verification evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -74,5 +113,6 @@ jobs:
             ${{ runner.temp }}/linkscribe-package/*.txt
             ${{ runner.temp }}/linkscribe-package/SHA256SUMS
             ${{ runner.temp }}/linkscribe-package/extracted/LinkScribe/server.log
+            ${{ runner.temp }}/linkscribe-package/extracted/LinkScribe/foreground.log
           if-no-files-found: warn
           retention-days: 7

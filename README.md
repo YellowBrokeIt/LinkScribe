@@ -124,6 +124,33 @@ replaced the filler paragraph with a factual paragraph but still weakened a
 required per-quotation check. Its English result is rejected and Greek remains
 unrun. Neither experiment changes the default model or approves generated meaning.
 
+## Linux offline dependency bundle (candidate)
+
+The review workflow publishes an x86-64 Linux bundle for **system Python 3.11**
+with local Python wheels. It still requires system FFmpeg and compatible Python
+with venv support; AI models, Ollama, optional speaker dependencies and the
+browser are not included. First-time model acquisition and permitted remote
+sources may require network access. This is not a standalone or v1.0 release.
+
+From the matching trusted checkout, download the candidate ZIP and SHA256SUMS
+from the same workflow, verify the checksum, and extract to a new directory:
+
+```bash
+sha256sum -c SHA256SUMS
+python3.11 /path/to/trusted/LinkScribe/distribution/linux_bundle.py extract \
+  --archive LinkScribe-linux-py311-x86_64.zip --destination ./LinkScribe
+cd LinkScribe
+python3.11 distribution/linux_bundle.py install
+bash launch.sh
+```
+
+The installer refuses to overwrite a prior environment. An installed bundle can
+also run in the foreground with `bash start_linux.sh`; neither launcher
+reinstalls dependencies for a bundle. Use a new directory for a new bundle and
+the application backup/export tools for your library; do not overwrite existing
+data. The checksum detects corruption, not authenticity: obtain both files and
+the extractor from a trusted source.
+
 ## Features
 
 - **Single links or batches of 1–20 links**: accepts allowlisted YouTube, Vimeo and Dailymotion URLs; sequential processing and batch ZIP of successful results. Accepted URL formats do not guarantee provider access. Vimeo/Dailymotion currently use audio recognition, not pre-existing captions. See [verified provider scope](#verified-provider-scope).
