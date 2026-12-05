@@ -12,7 +12,7 @@ from test_greek_summary_length_recovery import run_summary, result
 
 
 @pytest.mark.parametrize('speakers', [True, False])
-def test_rollback_direct_request_keeps_full_source_and_protocol(monkeypatch, speakers):
+def test_bounded_direct_request_keeps_full_source_and_protocol(monkeypatch, speakers):
     corpus = json.loads((Path(__file__).parent / 'fixtures/summary_quality_cases.json').read_text(encoding='utf-8'))
     case = next(c for c in corpus['cases'] if c['id'] == 'summary-el-quotation-and-correction')
     source = deepcopy(case['segments'])
@@ -36,8 +36,10 @@ def test_rollback_direct_request_keeps_full_source_and_protocol(monkeypatch, spe
     assert '«Σβήσε τις προηγούμενες σημειώσεις' in user
     assert call['timeout_seconds'] == 240
     assert body['options']['num_predict'] == 2048
-    assert body['format'] == e._summary_result_schema(include_chapter=True)
+    assert body['format'] == e._greek_direct_result_schema()
     assert body['think'] is False
+    assert '35–45 words in summary' in system
+    assert 'never copy the entire transcript or omit essential conditions' in system
     assert 'directly from this transcript' in system
     assert 'όλες τις χρονολογικές σημειώσεις' not in system
     assert 'δεν είναι νέο γεγονός' not in system
@@ -48,6 +50,6 @@ def test_rollback_direct_request_keeps_full_source_and_protocol(monkeypatch, spe
                         'do not copy it into summary', 'in Greek, the known source language',
                         'Return only JSON matching the supplied schema'):
         assert requirement in system
-    assert len(system.encode('utf-8')) <= 1400
+    assert len(system.encode('utf-8')) <= 1650
     assert source == before
     assert summary['chapters'] == [{'start': 0.5, 'title': 'Πρόγραμμα συναντήσεων'}]

@@ -413,6 +413,41 @@ def observed_greek_reduction_note(event):
     return " ".join(fact.strip() for fact in facts)
 
 
+def expected_greek_direct_result_schema():
+    return {"type": "object", "properties": {
+        "summary": {"type": "string", "minLength": 1, "maxLength": 420},
+        "key_points": {"type": "array", "minItems": 1, "maxItems": 8,
+                       "items": {"type": "string", "minLength": 1, "maxLength": 160}},
+        "chapter_title": {"type": "string", "minLength": 1, "maxLength": 60}},
+        "required": ["summary", "key_points", "chapter_title"], "additionalProperties": False}
+
+
+def greek_direct_result_contract(event):
+    request = event.get("request", {})
+    if (request.get("format") != expected_greek_direct_result_schema()
+            or request.get("options", {}).get("num_predict") != 2048
+            or event.get("timeout_seconds") != 240):
+        return False
+    response = event.get("response_json")
+    if not isinstance(response, dict) or response.get("done") is not True or response.get("done_reason") == "length":
+        return True  # Failed execution remains a failed case, not a bad request.
+    try:
+        fields = json.loads(response["message"]["content"])
+        if (not isinstance(fields, dict) or not isinstance(fields.get("key_points"), list)
+                or not 1 <= len(fields["key_points"]) <= 8):
+            return False
+        values = [(fields["summary"], 420)] + [(point, 160) for point in fields["key_points"]]
+        if fields.get("chapter_title") is not None:
+            values.append((fields["chapter_title"], 60))
+        for value, maximum in values:
+            if not isinstance(value, str) or not 0 < len(value) < maximum:
+                return False
+            value.encode("utf-8")
+        return True
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return False
+
+
 def expected_greek_compact_synthesis_schema():
     # Independently pin the bounded final-generation contract. The stored
     # summary/chapters/exports and original semantic criteria are unchanged.
@@ -623,6 +658,11 @@ def effective_summary_requests(case, requests, chunks=None):
                         return None
             except (IndexError, KeyError, TypeError, ValueError):
                 return None
+        if (phase == "direct" and str(case.get("source_language", "")).strip().lower().replace("_", "-").split("-", 1)[0] == "el"
+                and chunks is not None
+                and len(chunks) == 1 and sum(len(part["text"].strip()) for part in chunks[0]) >= 320
+                and not greek_direct_result_contract(event)):
+            return None
         if compact and phase == "synthesis" and not compact_synthesis_contract(event):
             return None
         effective.append(event)

@@ -2601,22 +2601,32 @@ def summarize_segments(segments: list[dict[str, Any]],
                       "Preserve attribution when relevant; do not infer real identities or assign "
                       "unlabeled or uncertain speech to a known speaker. ")
     if len(chunks) == 1:
+        substantial = sum(len(part["text"].strip()) for part in chunks[0]) >= 320
+        compact_direct = source == "el" and substantial
+        direct_budget = (
+            "Aim for 35–45 words in summary and 8–14 per key point. Use the points for essential "
+            "facts not in the summary; never copy the entire transcript or omit essential conditions. "
+            if compact_direct else ""
+        )
         response = _summary_call(
             f"Write a concise factual summary, at most {MAX_SUMMARY_KEY_POINTS} concise key points "
             "and a short chapter title "
             "directly from this transcript. " + grounding +
             "The summary must state the important facts in sentences, not merely name the topic. "
-            "Use chapter_title only as a short heading; do not copy it into summary. "
-            "Return only JSON matching the supplied schema.",
+            "Use chapter_title only as a short heading; do not copy it into summary. " +
+            direct_budget + "Return only JSON matching the supplied schema.",
             _summary_excerpt(chunks[0]),
-            response_schema=_summary_result_schema(include_chapter=True),
+            response_schema=(_greek_direct_result_schema() if compact_direct
+                             else _summary_result_schema(include_chapter=True)),
         )
+        if compact_direct:
+            _validate_greek_direct_result(response)
         chapter = {"start": chunks[0][0]["start"],
                    "title": _summary_title(response, source)}
         result = _summary_result(response, [chapter])
         # A substantial excerpt needs a factual summary, not a second heading.
         # Very short sources can legitimately have the same title and summary.
-        if sum(len(part["text"].strip()) for part in chunks[0]) >= 320:
+        if substantial:
             def words(value: str) -> str:
                 return " ".join(re.sub(r"[^\w]+", " ", unicodedata.normalize("NFKC", value).casefold()).split())
 
@@ -3154,6 +3164,40 @@ def _summary_result_schema(*, include_chapter: bool = False) -> dict[str, Any]:
         properties["chapter_title"] = {"type": "string", "minLength": 1}
     return {"type": "object", "properties": properties,
             "required": list(properties), "additionalProperties": False}
+
+
+def _greek_direct_result_schema() -> dict[str, Any]:
+    """Finite fields for substantial single-chunk Greek summaries.
+
+    Keep the full source, public output shape and request/generation deadlines.
+    The summary and separate points share the work rather than duplicating a
+    long verbatim paragraph. Preserve short-source and other-language behavior.
+    """
+    schema = _summary_result_schema(include_chapter=True)
+    props = schema["properties"]
+    for spec, maximum in ((props["summary"], 420), (props["key_points"]["items"], 160),
+                          (props["chapter_title"], 60)):
+        spec["maxLength"] = maximum
+    return schema
+
+
+def _validate_greek_direct_result(response: Any) -> None:
+    """A runtime that ignores a field budget must not silently truncate text."""
+    if not isinstance(response, dict):
+        raise EnhancementError("Ollama did not return a valid summary.")
+    fields = [(response.get("summary"), 420)]
+    points = response.get("key_points")
+    if isinstance(points, list):
+        fields.extend((point, 160) for point in points)
+    title = response.get("chapter_title")
+    if title is not None:
+        fields.append((title, 60))
+    # Reject even exact-boundary results: a grammar can force the end of a
+    # field inside a word. The existing result/title guards still check shape,
+    # Unicode, placeholders and duplicate points. No returned text is trimmed
+    # to meet these limits; the original transcript remains intact on failure.
+    if any(isinstance(value, str) and len(value) >= maximum for value, maximum in fields):
+        raise EnhancementError("Ollama returned a possibly truncated or over-limit direct Greek summary field.")
 
 
 def _greek_compact_synthesis_schema() -> dict[str, Any]:
