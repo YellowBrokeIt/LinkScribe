@@ -1907,6 +1907,35 @@ def _duration_recovery_pairs(cores, translated, whole_segments, source, target):
     return required
 
 
+def _isolatable_duration_entries(cores, translated, whole_segments, required, source, target):
+    """Keep neighboring entries only when the detected duration defect is local.
+
+    This is a conservative retry admission check, not a semantic certification.
+    Never isolate fragments or a neighbor failing existing translation checks.
+    A repeated storage action with explicit negation warrants extra caution:
+    the earlier observed response preserved negation but lost the positive
+    storage verb and the original recording itself.
+    """
+    affected = sorted(required)
+    if not affected or len(affected) >= len(cores) or not all(whole_segments):
+        return []
+    for i, (before, after) in enumerate(zip(cores, translated)):
+        if i in required:
+            continue
+        try:
+            _translation_result([{"text": before}], [{"text": after}], source, target)
+        except EnhancementError:
+            return []
+        if (source, target) == ("en", "el") and _explicit_english_action_contrast(before):
+            if not _explicit_recording_storage(before, source):
+                return []
+            normalized = _normalized_duration_text(after)
+            if (not _explicit_recording_storage(after, target)
+                    or len(_RECORDING_STORAGE_ACTIONS[target].findall(normalized)) < 2):
+                return []
+    return affected
+
+
 def _check_duration_recovery(translated, required, target):
     """A retry must explicitly restore each detected elapsed relation, not just its number."""
     for index, pairs in required.items():
@@ -2117,7 +2146,33 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                           or reference_hint or name_mask is not None or duration_recovery
                           or weekday_recovery or action_contrast_recovery or partial_indices
                           or paragraph_loss))
+        # The actual full-batch duration retry copied both source entries in
+        # English. Retry only the affected whole entries when their neighbors
+        # pass conservative admission; retain the shared one-retry budget.
+        duration_only = bool(duration_recovery and not (copied or near_copied or repeated
+                             or reference_hint or name_mask is not None or weekday_recovery
+                             or action_contrast_recovery or color_recovery or partial_indices
+                             or paragraph_loss))
+        duration_indices = (_isolatable_duration_entries(
+            cores, translated, whole_segments, duration_recovery, source, target)
+            if duration_only and not retry_used else [])
         partial_original = None
+        if duration_indices:
+            partial_indices = duration_indices
+            partial_original = (cores, translated[:])
+            cores = [cores[i] for i in partial_indices]
+            translated = [translated[i] for i in partial_indices]
+            whole_segments = [whole_segments[i] for i in partial_indices]
+            duration_recovery = {index: duration_recovery[old]
+                                 for index, old in enumerate(partial_indices)}
+            numeric_guidance = _translation_numeric_guidance(cores, source, target)
+            weekday_hint = weekday_guidance(cores, source, target)
+            entry_hint = _translation_entry_guidance(cores, source, target)
+            messages = [messages[0], {"role": "user", "content": f"Translate each text into {target_name}. Keep all content, never summarize. JSON input: {_translation_json(cores)}"}]
+            schema = {**schema, "properties": {"translations": {
+                **schema["properties"]["translations"],
+                "minItems": len(cores), "maxItems": len(cores),
+            }}}
         if color_only and not retry_used:
             affected = sorted({i for i, _obj, _color in color_recovery})
             if len(affected) < len(cores):
@@ -2207,6 +2262,15 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
             retry_context = request_context(cores)
             paragraph_retry = None
             isolated_paragraph = None
+            if duration_indices and len(cores) == 1:
+                # Avoid the JSON-copy failure in the observed full retry.
+                # The output remains a strict one-item JSON array.
+                retry_user = {"role": "user", "content": cores[0]}
+                task += ("Το μήνυμα χρήστη είναι το πρωτότυπο κείμενο, όχι JSON. "
+                         "Γράψε την πλήρη ελληνική μετάφραση ως το μοναδικό στοιχείο του πίνακα translations. "
+                         if target == "el" else
+                         "The user message is the original source text, not JSON. "
+                         "Write its full English translation as the sole item in the translations array. ")
             if ((near_copied or paragraph_recovery or color_only) and len(cores) == 1 and not (copied or repeated or reference_hint
                     or name_mask is not None or duration_recovery)):
                 paragraph_retry = _near_copy_paragraph_retry(cores[0])
