@@ -456,7 +456,7 @@ def compact_synthesis_contract(event):
 
 
 def effective_summary_requests(case, requests, chunks=None):
-    """Allow one documented intermediate recovery: Greek length or English prose cap.
+    """Allow one documented intermediate recovery: Greek length/prose cap or English prose cap.
 
     Keep every raw request in the artifact. Collapse a failed attempt for source
     and phase accounting only if its immediate inference successor is the same
@@ -566,7 +566,7 @@ def effective_summary_requests(case, requests, chunks=None):
         elif (isinstance(request.get("format"), dict)
               and request["format"].get("properties", {}).get("notes", {}).get("type") == "array"):
             return None
-        if length_failure:
+        if length_failure or (regular_cap and case.get("source_language") == "el"):
             if (compact or case.get("source_language") != "el" or phase not in {"map", "reduce"}
                     or index + 1 >= len(inference)):
                 return None
