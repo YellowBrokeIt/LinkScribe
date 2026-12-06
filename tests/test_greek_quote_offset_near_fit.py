@@ -4,7 +4,7 @@ import hashlib
 
 import pytest
 import enhancements as e
-from test_greek_summary_extractive_recovery import exposed_case
+from test_greek_summary_extractive_recovery import exposed_case, historical_reducer_case
 from test_greek_summary_length_recovery import evaluator, length_failure, result, run_summary
 from test_greek_summary_permission_recompression import CHOICES, QUOTE, REDUCTIONS
 
@@ -21,7 +21,7 @@ SECOND_ROUND = [
 
 
 def test_actual_near_fit_preserves_quote_speech_and_skips_failed_third_round(monkeypatch):
-    case = exposed_case()
+    case = historical_reducer_case()
     segments, events, selected, reductions = case['segments'], [], [], []
     original = deepcopy(segments)
     chunks = e._summary_source_chunks(segments, source_language='el')
