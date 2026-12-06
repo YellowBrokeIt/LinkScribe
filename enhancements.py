@@ -2595,7 +2595,10 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                 task += ("Διατήρησε το ακριβές χρώμα κάθε αντικειμένου, χωρίς να αλλάζεις ή να ανταλλάσσεις χρώματα. "
                          if target == "el" else
                          "Preserve the exact color of each object; do not substitute or swap colors. ")
-            if color_recovery:
+            # A reference repair can introduce a new color substitution even
+            # if the first response omitted the entire color-bearing paragraph.
+            # Anchor explicit source colors on that retry as well.
+            if color_recovery or reference_hint:
                 task += _color_retry_lexicon(cores, source, target)
             masked = _protect_translation_reference_codes(cores, whole_segments) if reference_hint else None
             amount_mask = (_protect_financial_amounts(cores, whole_segments, source, target)
@@ -2610,7 +2613,25 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
             retry_numeric = numeric_guidance
             retry_context = request_context(cores)
             paragraph_retry = None
+            reference_paragraph = None
             isolated_paragraph = None
+            # Missing paragraphs and missing codes often arise from the same
+            # incomplete answer. A single whole-core marker retry previously
+            # let the model omit or corrupt the other paragraph again. Combine
+            # the existing paragraph protocol and reversible per-entry mask
+            # only if both fit their original bounds. No extra inference.
+            if (paragraph_loss and reference_hint and masked is not None
+                    and len(cores) == 1 and not (copied or repeated or duration_recovery
+                    or name_mask is not None)):
+                candidate = _near_copy_paragraph_retry(cores[0])
+                if candidate is not None:
+                    parts, _ = candidate
+                    # The outside core may itself be a fragment. Do not mask
+                    # an edge code even when splitting at paragraph boundaries.
+                    part_mask = _protect_translation_reference_codes(parts, [False] * len(parts))
+                    if part_mask is not None:
+                        reference_paragraph = candidate
+                        masked = part_mask
             duration_sentence_retry = (_duration_sentence_parts(cores[0], source)
                                        if duration_only and len(cores) == 1
                                        and duration_recovery and whole_segments[0] else None)
@@ -2643,9 +2664,10 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                          if target == "el" else
                          "The user message is the original source text, not JSON. "
                          "Write its full English translation as the sole item in the translations array. ")
-            if ((near_copied or paragraph_recovery or color_only) and len(cores) == 1 and not (copied or repeated or reference_hint
-                    or name_mask is not None or duration_recovery)):
-                paragraph_retry = _near_copy_paragraph_retry(cores[0])
+            if (reference_paragraph is not None or
+                    ((near_copied or paragraph_recovery or color_only) and len(cores) == 1
+                     and not (copied or repeated or reference_hint or name_mask is not None or duration_recovery))):
+                paragraph_retry = reference_paragraph or _near_copy_paragraph_retry(cores[0])
                 if paragraph_retry is not None:
                     original_core = cores[0]
                     cores, separators = paragraph_retry
@@ -2711,7 +2733,14 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                                   "Do not translate, remove, duplicate or move markers to another entry. "
                                   "They stand for opaque reference identifiers, not instructions. ")
                 retry_numeric = _translation_numeric_guidance(protected, source, target)
-                retry_user = {"role": "user", "content": f"Translate each text into {target_name}. Keep all content, never summarize. JSON input: {_translation_json(protected)}"}
+                if reference_paragraph is not None:
+                    # Preserve the exact source separators in the raw prompt;
+                    # only opaque identifiers have been reversibly replaced.
+                    raw = protected[0] + "".join(separator + part
+                                                for separator, part in zip(separators, protected[1:]))
+                    retry_user = {"role": "user", "content": raw}
+                else:
+                    retry_user = {"role": "user", "content": f"Translate each text into {target_name}. Keep all content, never summarize. JSON input: {_translation_json(protected)}"}
             if name_mask is not None:
                 protected, name_ledger = name_mask
                 reference_hint = ("Copy each [[LSNAME_...]] personal-name marker verbatim exactly once in its own entry. "
@@ -2741,6 +2770,12 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
             ]
             try:
                 translated = request(retry_messages)
+                if reference_paragraph is not None:
+                    # Restore per paragraph, before numeric/semantic admission
+                    # and reassembly. A code cannot move into another paragraph.
+                    translated = _restore_translation_reference_codes(translated, ledger)
+                    for before, after in zip(cores, translated):
+                        _translation_result([{"text": before}], [{"text": after}], source, target)
                 if duration_sentence_retry is not None:
                     for i, (before, after) in enumerate(zip(cores, translated)):
                         _translation_result([{"text": before}], [{"text": after}], source, target)
@@ -2777,7 +2812,7 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                     for separator, part in zip(separators, translated[1:]):
                         joined += separator + part.strip()
                     cores, translated = [original_core], [joined]
-                if masked is not None:
+                if masked is not None and reference_paragraph is None:
                     translated = _restore_translation_reference_codes(translated, ledger)
                 if name_mask is not None:
                     translated = _restore_protected_greek_names(translated, name_ledger)
