@@ -13,6 +13,24 @@ def exposed_case():
     return next(case for case in corpus["cases"] if case["id"] == "summary-long-el-photo-archive")
 
 
+def historical_reducer_case():
+    """Derived source for isolating old reducer regression requests.
+
+    Rephrase only the unselected permission-pending sentence so it does not
+    activate the new lexical source-priority path. This preserves the old
+    exact selected notes and reducer payload hashes; it is not the original
+    captured map source. The frozen corpus itself is unchanged, and the
+    exact unmodified map/reducer capture has a separate integrated regression.
+    """
+    case = exposed_case()
+    old = "Για 6 υπήρχε άρνηση και για 12 δεν είχε ακόμη δοθεί απάντηση."
+    new = "Για 6 υπήρχε άρνηση και για 12 η απάντηση εκκρεμούσε ακόμη."
+    matches = [part for part in case["segments"] if old in part["text"]]
+    assert len(matches) == 1 and matches[0]["text"].count(old) == 1
+    matches[0]["text"] = matches[0]["text"].replace(old, new)
+    return case
+
+
 def test_exact_exposed_source_choices_are_bounded_and_independently_reconstructed():
     case = exposed_case()
     chunks = e._summary_source_chunks(case["segments"], source_language="el")
