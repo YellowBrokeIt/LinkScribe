@@ -362,9 +362,9 @@ class CompactReductionFactAtLimit(ValueError):
 
 
 def expected_compact_reduction_recovery(group, selected):
-    # Independently derive complete numeric-source selections. Only a strictly
-    # smaller, bounded replacement of the failed two-fact response is allowed.
-    if len(group) < 2 or len(set(group)) != len(group):
+    # Independently derive a bounded complete source selection. A singleton
+    # may remain intact; multiple notes must shrink and keep numeric evidence.
+    if not group or len(set(group)) != len(group):
         raise ValueError("Ambiguous reduction source.")
     required = []
     for index, note in enumerate(group):
@@ -378,6 +378,8 @@ def expected_compact_reduction_recovery(group, selected):
             raise ValueError("Incomplete reduction source.")
         if re.search(r"\d", excerpt):
             required.append(index)
+    if len(group) == 1 and len(group[0]) < 200:
+        return group[0]
     if not required:
         raise ValueError("No numeric source evidence to preserve.")
 
@@ -897,6 +899,10 @@ def synthesis_inputs_preserved(chunks, effective):
                     note = observed_note(event, recompress=recompress)
                 except CompactReductionFactAtLimit:
                     note = expected_compact_reduction_recovery(group, selected)
+                    if len(group) == 1:
+                        if notes.count(note) != 1:
+                            return False
+                        retained.add(note)
                 reduced.append(note)
                 completed_reductions.add(note)
                 reduced.extend(untouched)
