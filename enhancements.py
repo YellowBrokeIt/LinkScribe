@@ -1389,6 +1389,7 @@ def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, 
                                      [item["text"] for item in results], source, target)
     _check_translation_duration_roles(segments, results, source, target)
     _check_translation_video_recording_roles(segments, results, source, target)
+    _check_translation_read_aloud(segments, results, source, target)
     _check_translation_original_recording(segments, results, source, target)
     _check_translation_greek_name_roles(segments, results, source, target)
     _check_translation_weekdays([item["text"] for item in segments],
@@ -1490,6 +1491,52 @@ def _check_translation_original_recording(segments: list[dict[str, Any]],
             )
 
 
+# Match explicit nearby reading-aloud phrases, not a bare mention of reading.
+_READ_ALOUD = {
+    "en": re.compile(r"\bread(?:s|ing)?\b(?:[^\S\n]+[\w’-]+){0,6}[^\S\n]+(?:aloud|out loud)\b"),
+    "el": re.compile(r"\b(?:διαβασ\w*|διαβαζ\w*)\b(?:[^\S\n]+[\w’-]+){0,6}[^\S\n]+(?:δυνατα|φωναχτα|μεγαλοφωνα)\b"),
+}
+# Finite forms only: the noun 'transcription' and the adjective describing
+# a written transcript are legitimate alongside reading aloud.
+_READ_TRANSCRIPTION_VERBS = {
+    "en": _RECORDING_TRANSCRIPTION_VERBS["en"],
+    "el": re.compile(r"\bαπομαγνητοφων(?:ησ(?:α|ες|ε|αμε|ατε|αν|ουν|ω|ει|εις|ετε)|"
+                     r"ει|εις|ουμε|ουν|ετε|ω|ηθηκ(?:α|ες|ε|αμε|ατε|αν))\b"),
+}
+
+
+_READING_VERBS = {
+    "en": re.compile(r"\bread(?:s|ing)?\b"),
+    "el": re.compile(r"\b(?:διαβασ\w*|διαβαζ\w*|αναγνωσ\w*)\b"),
+}
+_TRANSCRIPTION_PROCESS = {
+    "en": re.compile(r"\btranscriptions?\b"),
+    "el": re.compile(r"\bαπομαγνητοφωνησ(?:η|ης|εις|εων)\b"),
+}
+
+
+def _check_translation_read_aloud(segments, results, source, target):
+    """Reject explicit reading replaced by an unrelated transcription verb.
+
+    Mixed actions and uncertain paraphrases are not judged by this narrow
+    check. No replacement translation is invented.
+    """
+    if {source, target} != {"en", "el"}:
+        return
+    for before, after in zip(segments, results):
+        original = _normalized_duration_text(before["text"])
+        translated = _normalized_duration_text(after["text"])
+        if (_READ_ALOUD[source].search(original)
+                and not _READ_TRANSCRIPTION_VERBS[source].search(original)
+                and not _TRANSCRIPTION_PROCESS[source].search(original)
+                and _READ_TRANSCRIPTION_VERBS[target].search(translated)
+                and not _READING_VERBS[target].search(translated)):
+            raise EnhancementError(
+                "The translation changed reading aloud into transcription. "
+                "It was not saved as a completed translation; the original transcript remains available."
+            )
+
+
 def _translation_context_guidance(segments: list[dict[str, Any]], source: str | None,
                                   target: str) -> str:
     """Add narrow bilingual terminology notes only when the source context warrants them.
@@ -1505,6 +1552,12 @@ def _translation_context_guidance(segments: list[dict[str, Any]], source: str | 
         for segment in segments
     ]
     guidance: list[str] = []
+    if any(_READ_ALOUD[source].search(text) for text in normalized):
+        guidance.append(
+            "Reading-aloud distinction: reading text aloud (διαβάζω φωναχτά / μεγαλόφωνα) "
+            "is speaking an existing text, not transcribing speech into writing "
+            "(απομαγνητοφωνώ). Preserve the reading action and any quoted text. "
+        )
     if any(_explicit_original_recording(segment["text"], source) for segment in segments):
         guidance.append(
             "Original-recording distinction: the original recording is the recorded audio or video "
