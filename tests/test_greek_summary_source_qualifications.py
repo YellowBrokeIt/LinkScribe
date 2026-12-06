@@ -4,7 +4,7 @@ import hashlib
 
 import pytest
 import enhancements as e
-from test_greek_summary_extractive_recovery import exposed_case
+from test_greek_summary_extractive_recovery import exposed_case, historical_reducer_case
 from test_greek_summary_length_recovery import evaluator, length_failure, result, run_summary
 from test_greek_summary_quote_truncation import OBSERVED_NOTE, OBSERVED_TITLE
 
@@ -25,7 +25,7 @@ REDUCTIONS = [
 
 
 def test_observed_late_qualification_reaches_synthesis_without_losing_notes(monkeypatch):
-    case = exposed_case()
+    case = historical_reducer_case()
     segments, events, selected = case['segments'], [], []
     original = deepcopy(segments)
     reduction_index = 0
