@@ -761,6 +761,18 @@ def synthesis_inputs_preserved(chunks, effective):
         retained = {note for note, event in zip(notes, maps)
                     if event["request"].get("format", {}).get("properties", {}).get("notes", {}).get("maxLength") == 220
                     and compact_note_at_unfinished_limit(json.loads(event["response_json"]["message"]["content"])["notes"])}
+        # Independently bind each recovered quotation to a whole source
+        # group. The optional near-fit projection removes only source timing
+        # prefixes (not speaker annotations or timestamp-like speech).
+        quote_bindings = []
+        for note, event, group in zip(notes, maps, chunks):
+            spec = event["request"].get("format", {}).get("properties", {}).get("notes", {})
+            if (spec.get("maxLength") == 220 and "enum" not in spec
+                    and compact_note_at_unfinished_limit(json.loads(event["response_json"]["message"]["content"])["notes"])
+                    and note == expected_quote_context(group)):
+                plain = "\n".join(expected_source_request([part])[len(f"[{part['start']:.1f}s] "):]
+                                  for part in group)
+                quote_bindings.append((note, plain))
         # Independently identify whole exact selections with two different
         # explicit amounts and a negative qualification. Generated notes and
         # ambiguous or quoted source material do not qualify.
@@ -791,10 +803,24 @@ def synthesis_inputs_preserved(chunks, effective):
                     and any(word.startswith(("αντικατέστησ", "αντικαθιστ")) for word in words)):
                 retained.add(note)
         previous_reductions = set()
-        for _ in range(12):
+        for round_index in range(13):
             joined = "\n\n".join(notes)
             if len(joined.encode("utf-8")) <= budget:
                 break
+            # Derive a lossless near-fit projection only for unique recovered
+            # original quotation groups, without calling production helpers.
+            projected = list(notes)
+            for original, plain in quote_bindings:
+                if (notes.count(original) == 1
+                        and sum(binding[0] == original for binding in quote_bindings) == 1
+                        and plain and len(plain.encode("utf-8")) < len(original.encode("utf-8"))):
+                    projected[notes.index(original)] = plain
+            if (projected != notes and len(set(projected)) == len(set(notes))
+                    and len("\n\n".join(projected).encode("utf-8")) <= budget):
+                notes = projected
+                break
+            if round_index == 12:
+                return False
             groups, group = [], []
             for note in notes:
                 if note in retained:
