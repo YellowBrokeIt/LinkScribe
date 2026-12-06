@@ -2902,6 +2902,7 @@ def summarize_segments(segments: list[dict[str, Any]],
     notes: list[str] = []
     retained_contexts: set[str] = set()
     selected_contexts: list[tuple[str, str, str]] = []
+    quote_offsets: list[tuple[str, str]] = []
     chapters: list[dict[str, Any]] = []
     chapter_starts: set[float] = set()
     for group in chunks:
@@ -2916,6 +2917,12 @@ def summarize_segments(segments: list[dict[str, Any]],
         if retained_context is not None:
             retained_contexts.add(retained_context)
             note = retained_context
+            # Bind the recovered whole original group, not arbitrary text
+            # that happens to resemble a recording offset. The source and
+            # chapter times remain unchanged.
+            quote_offsets.append((note, "\n".join(
+                _summary_prefix(part)[len(f"[{part['start']:.1f}s] "):] + part["text"]
+                for part in group)))
         else:
             note = _summary_note(response, MAX_SUMMARY_NOTE_BYTES)
             if compact_mode and choices:
@@ -2960,6 +2967,15 @@ def summarize_segments(segments: list[dict[str, Any]],
     reduction_rounds = 0
     previous_reductions: set[str] = set()
     while len("\n\n".join(notes).encode("utf-8")) > MAX_SUMMARY_INPUT_BYTES:
+        # A near-fit should not force another lossy model pass merely for
+        # recording-offset wrappers on a recovered quotation. Preserve every
+        # original speech character and speaker, and only use this projection
+        # if it alone fits the unchanged synthesis budget.
+        if compact_mode:
+            projected = _fit_compact_quote_offsets(notes, quote_offsets)
+            if projected is not None:
+                notes = projected
+                break
         if reduction_rounds >= 12:
             raise EnhancementError("Ollama could not fit all transcript notes into a bounded summary request.")
         previous_size = len("\n\n".join(notes).encode("utf-8"))
@@ -3819,6 +3835,27 @@ def _summary_reduction_groups(notes: list[str], retained_contexts: set[str]):
         yield [note], True
     for group in _summary_note_groups(pending):
         yield group, False
+
+
+def _fit_compact_quote_offsets(notes: list[str], bindings: list[tuple[str, str]]) -> list[str] | None:
+    """Use only unique whole-source quote bindings to fit a near-full synthesis.
+
+    Callers derive both forms directly from the original source group. Do not
+    remove offset-looking text in speech, alter speaker labels, reorder notes,
+    or perform a partial projection that still requires another reduction.
+    """
+    if len("\n\n".join(notes).encode("utf-8")) <= MAX_SUMMARY_INPUT_BYTES:
+        return None
+    counts = Counter(notes)
+    sources = Counter(original for original, _ in bindings)
+    replacements = {original: plain for original, plain in bindings
+                    if counts[original] == sources[original] == 1 and plain
+                    and len(plain.encode("utf-8")) < len(original.encode("utf-8"))}
+    projected = [replacements.get(note, note) for note in notes]
+    if (projected == notes or len(set(projected)) != len(set(notes))
+            or len("\n\n".join(projected).encode("utf-8")) > MAX_SUMMARY_INPUT_BYTES):
+        return None
+    return projected
 
 
 def _compact_defer_short_selection(group: list[str], later_groups,
