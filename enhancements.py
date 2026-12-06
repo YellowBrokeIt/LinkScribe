@@ -1551,7 +1551,7 @@ _APPROVAL_TERMS = {
 }
 _SUPERVISION_TERMS = {
     "en": re.compile(r"\b(?:supervis\w*|monitor\w*|oversee\w*|oversaw|overseen|oversight)\b"),
-    "el": re.compile(r"\b(?:επιτηρ\w*|εποπτ\w*|επιβλεπ\w*|επιβλεψ\w*|παρακολουθ\w*)\b"),
+    "el": re.compile(r"\b(?:επιτηρ\w*|επετηρ\w*|εποπτ\w*|επιβλεπ\w*|επιβλεψ\w*|επεβλεπ\w*|επεβλεψ\w*|παρακολουθ\w*)\b"),
 }
 
 
