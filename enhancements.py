@@ -1431,6 +1431,8 @@ def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, 
     if _editorial_translation_clip([item["text"] for item in segments],
                                    [item["text"] for item in results], source, target):
         raise _editorial_translation_clip_error()
+    _check_translation_silence_consent([item["text"] for item in segments],
+                                        [item["text"] for item in results], source, target)
     return results
 
 
@@ -1581,6 +1583,43 @@ _SUPERVISION_TERMS = {
 }
 
 
+# Explicit silence-as-consent prohibitions can disappear from otherwise
+# fluent paragraphs without changing any numbers or paragraph counts.
+# Limit the source trigger to a direct negated assertion, not a mere mention
+# of silence near permission. Allow common target paraphrases of nonresponse.
+_SILENCE_CONSENT_ASSERTION = {
+    "en": re.compile(r"\bsilence\b[^.!?;\n]{0,24}\b(?:(?:must|should|can|could|may|will|would|is|was)\s+(?:not|never)|cannot)\s+(?:be\s+)?(?:treated|considered|interpreted|taken|regarded|counted|constitute|imply|mean)\b[^.!?;\n]{0,32}\b(?:permission|consent|approval|acceptance|agreement|assent)\b"),
+    "el": re.compile(r"\bσιωπ\w*\b[^.!?;·\n]{0,30}\b(?:δεν|μην|μη)\s+(?:\w+\s+){0,4}(?:θεωρ\w*|εκλαμβαν\w*|ερμηνευ\w*|αποτελ\w*|σημαιν\w*)\b[^.!?;·\n]{0,40}\b(?:αδεια\w*|συναιν\w*|συγκαταθ\w*|εγκρι\w*|αποδοχ\w*|συμφων\w*)\b"),
+}
+_SILENCE_CONCEPT = {
+    "en": re.compile(r"\b(?:silence|silent|non[- ]?response|unanswered|(?:no|without|lack of|absence of|failure to)\s+(?:a\s+|any\s+)?(?:answer|reply|response|respond)|(?:did|does|do|would|will)\s+not\s+(?:answer|reply|respond))\b"),
+    "el": re.compile(r"\b(?:σιωπ\w*|σιγη\w*|αναπαντητ\w*|(?:χωρις|ελλειψη|απουσια|μη)\s+(?:καμια\s+)?(?:απαντ\w*|ανταποκρι\w*)|(?:δεν|μην)\s+(?:θα\s+)?(?:απαντ\w*|ανταποκρι\w*))\b"),
+}
+
+
+def _missing_silence_consent(cores, translated, source, target):
+    """Detect loss of the silence concept, not full consent semantics."""
+    if {source, target} != {"en", "el"}:
+        return False
+    for before, after in zip(cores, translated):
+        originals = re.split(r"(?:\r?\n[ \t]*){2,}", before.strip())
+        results = re.split(r"(?:\r?\n[ \t]*){2,}", after.strip())
+        pairs = zip(originals, results) if len(originals) == len(results) else [(before, after)]
+        for original, result in pairs:
+            if (_SILENCE_CONSENT_ASSERTION[source].search(_normalized_duration_text(original))
+                    and not _SILENCE_CONCEPT[target].search(_normalized_duration_text(result))):
+                return True
+    return False
+
+
+def _check_translation_silence_consent(cores, translated, source, target):
+    if _missing_silence_consent(cores, translated, source, target):
+        raise EnhancementError(
+            "The translation omitted the silence or nonresponse in an explicit consent prohibition. "
+            "It was not saved as a completed translation; the original transcript remains available."
+        )
+
+
 def _check_translation_approval_action(segments, results, source, target):
     """Reject explicit approval replaced by supervision in the same entry.
 
@@ -1728,6 +1767,12 @@ def _translation_context_guidance(segments: list[dict[str, Any]], source: str | 
             "not supervise or monitor (επιτηρώ / επιβλέπω / παρακολουθώ). "
             "Preserve the person giving approval, the action or object being approved, "
             "and whether approval is required, pending, refused or granted. "
+        )
+    if any(_SILENCE_CONSENT_ASSERTION[source].search(text) for text in normalized):
+        guidance.append(
+            "Silence-consent distinction: silence (σιωπή) or absence of a reply is not "
+            "permission (άδεια) or consent (συναίνεση) when the source explicitly denies it. "
+            "Keep the complete negated assertion, including the silence and the permission it concerns. "
         )
     if any(_READ_ALOUD[source].search(text) for text in normalized):
         guidance.append(
@@ -2508,7 +2553,8 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
         # without changing any of the numbers in the remaining text.
         paragraph_loss = _missing_translation_paragraphs(cores, translated, source, target)
         editorial_clip = _editorial_translation_clip(cores, translated, source, target)
-        paragraph_recovery = ((paragraph_loss or editorial_clip) and len(cores) == 1 and not retry_used
+        consent_loss = _missing_silence_consent(cores, translated, source, target)
+        paragraph_recovery = ((paragraph_loss or editorial_clip or consent_loss) and len(cores) == 1 and not retry_used
                               and not (copied or repeated or reference_hint
                                        or name_mask is not None or duration_recovery)
                               and _near_copy_paragraph_retry(cores[0]) is not None)
@@ -2518,14 +2564,14 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
         color_only = bool(color_recovery and not (copied or near_copied or repeated
                           or reference_hint or name_mask is not None or duration_recovery
                           or weekday_recovery or action_contrast_recovery or partial_indices
-                          or paragraph_loss or editorial_clip))
+                          or paragraph_loss or editorial_clip or consent_loss))
         # The actual full-batch duration retry copied both source entries in
         # English. Retry only the affected whole entries when their neighbors
         # pass conservative admission; retain the shared one-retry budget.
         duration_only = bool(duration_recovery and not (copied or near_copied or repeated
                              or reference_hint or name_mask is not None or weekday_recovery
                              or action_contrast_recovery or color_recovery or partial_indices
-                             or paragraph_loss or editorial_clip))
+                             or paragraph_loss or editorial_clip or consent_loss))
         duration_indices = (_isolatable_duration_entries(
             cores, translated, whole_segments, duration_recovery, source, target)
             if duration_only and not retry_used else [])
@@ -2565,7 +2611,7 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                 }}}
         if partial_original is None and partial_indices and not (copied or near_copied or repeated or reference_hint
                                     or name_mask is not None or duration_recovery or weekday_recovery
-                                    or action_contrast_recovery or color_recovery or editorial_clip):
+                                    or action_contrast_recovery or color_recovery or editorial_clip or consent_loss):
             if retry_used:
                 raise _partial_copied_translation_error()
             # Recover only unchanged prose when the retained entries pass
@@ -2592,7 +2638,7 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
             raise _repeated_translation_error()
         if (copied or near_copied or repeated or reference_hint or name_mask is not None
                 or duration_recovery or paragraph_recovery or weekday_recovery
-                or action_contrast_recovery or color_recovery or editorial_clip) and not retry_used:
+                or action_contrast_recovery or color_recovery or editorial_clip or consent_loss) and not retry_used:
             retry_used = True
             # One recovery, with the original schema, model and decoding limits.
             # A known code failure may use reversible masking instead of asking
@@ -2931,6 +2977,7 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                 "The translation recovery did not restore the original named weekday. "
                 "It was not saved as a completed translation; the original transcript remains available."
             )
+        _check_translation_silence_consent(cores, translated, source, target)
         for (index, leading, _core, trailing), text in zip(batch, translated):
             lengths[index] = _append_translation_part(
                 translations[index], lengths[index], leading + text.strip() + trailing)
