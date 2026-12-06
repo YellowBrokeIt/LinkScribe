@@ -1031,6 +1031,7 @@ def _write_batch_archive(batch_id: str, stream: BinaryIO) -> None:
         records: list[dict[str, Any]] = []
         with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_DEFLATED) as archive:
             for index, item in enumerate(stored["jobs"], start=1):
+                journal_warnings = [item["journal_warning"]] if item.get("journal_warning") else []
                 try:
                     recoverable = (stored["status"] == "error" and item["status"] in {"queued", "working"})
                     try:
@@ -1051,18 +1052,18 @@ def _write_batch_archive(batch_id: str, stream: BinaryIO) -> None:
                                     "status": "error", "title": item["title"],
                                     "error": "Saved transcript data could not be read for export; "
                                              "the library record was not changed.",
-                                    "warnings": [], "library_id": item["id"]})
+                                    "warnings": journal_warnings, "library_id": item["id"]})
                     continue
                 entry = {"number": index, "source": item["source"], "status": item["status"],
                          "title": record["title"] if record else item["title"],
-                         "error": item["error"], "warnings": [],
+                         "error": item["error"], "warnings": journal_warnings,
                          "library_id": item["id"] if record else None}
                 if record:
                     prefix = f"{index:02d}_{item['id'][:8]}"
                     saved_warnings = record.get("processing_metadata", {}).get("warnings", [])
                     saved_warnings = [w for w in saved_warnings if isinstance(w, str)] if isinstance(saved_warnings, list) else []
                     export_warnings = available.get("export-notes.txt", b"").decode("utf-8").splitlines()
-                    entry["warnings"] = list(dict.fromkeys(saved_warnings + export_warnings))
+                    entry["warnings"] = list(dict.fromkeys(journal_warnings + saved_warnings + export_warnings))
                     if recoverable:
                         entry["journal_status"] = item["status"]
                         entry["status"] = "done"
@@ -1141,6 +1142,8 @@ def _process_batch(batch_id: str, items: list[Source], mode: str, language: str,
     batch.status = "working"
     persisted = batch_store.get(batch_id)
     assert persisted is not None
+    if any(item.get("journal_warning") for item in persisted["jobs"]):
+        raise ReadableError(batch_store.UNREADABLE_ITEM_METADATA)
     previous = {item["id"]: item for item in persisted["jobs"]}
     for index, (job_id, source) in enumerate(zip(batch.job_ids, items)):
         job = jobs[job_id]
@@ -1250,6 +1253,8 @@ def _restore_pending_batches() -> None:
             cfg = stored["options"]
             if cfg is None:
                 raise ValueError(batch_store.UNREADABLE_OPTIONS)
+            if any(item.get("journal_warning") for item in stored["jobs"]):
+                raise ValueError(batch_store.UNREADABLE_ITEM_METADATA)
             if not JOB_ID_RE.fullmatch(batch_id):
                 raise ValueError("Invalid stored batch ID")
             if not 1 <= len(stored["jobs"]) <= MAX_BATCH_SIZE:
@@ -1478,7 +1483,8 @@ def list_saved_batches():
                        "total": len(batch["jobs"]),
                        "completed": sum(j["status"] in {"done", "error"} for j in batch["jobs"]),
                        "failed": sum(j["status"] == "error" for j in batch["jobs"]),
-                       "with_warnings": sum(j["status"] == "done" and bool(warnings.get(j["library_id"]))
+                       "with_warnings": sum(j["status"] == "done" and bool(
+                           j.get("journal_warning") or warnings.get(j["library_id"]))
                                             for j in batch["jobs"])}
                       for batch in saved]}
 
@@ -1506,11 +1512,14 @@ def batch_status(batch_id: str):
                              "stage": "Finalizing temporary media..." if finalizing else
                              (child.stage if current else "Restored from disk"),
                              "error": item["error"] if durable else child.error,
-                             "warnings": list(child.warnings) if current and child.status == "done" else [],
+                             "warnings": ([item["journal_warning"]] if item.get("journal_warning") else []) +
+                             (list(child.warnings) if current and child.status == "done" else []),
                              "library_id": item["library_id"] if durable else child.library_id})
         status = batch.status if batch else saved["status"]
         stage = batch.stage if batch else (
             batch_store.UNREADABLE_OPTIONS if saved["options"] is None else "Saved batch")
+    if any(item.get("journal_warning") for item in saved["jobs"]):
+        stage = batch_store.UNREADABLE_ITEM_METADATA
     # Completed-job objects expire and do not survive a process restart. Their
     # saved transcript remains the durable source of processing warnings.
     warnings = library.get_processing_warnings([
