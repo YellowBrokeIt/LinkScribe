@@ -4,7 +4,7 @@ import hashlib
 
 import pytest
 import enhancements as e
-from test_greek_summary_extractive_recovery import exposed_case
+from test_greek_summary_extractive_recovery import exposed_case, historical_reducer_case
 from test_greek_summary_length_recovery import evaluator, length_failure, result, run_summary
 
 # Actual QA 47617903878, artifact 15974804115, summary-evaluation.json
@@ -57,7 +57,7 @@ def test_ambiguous_or_quoted_original_is_not_protected():
 
 @pytest.mark.parametrize('shorten', [False, True])
 def test_recorded_stalled_reduction_gets_new_task_not_new_budget(monkeypatch, shorten):
-    case = exposed_case()
+    case = historical_reducer_case()
     segments, events, selected, reductions = case['segments'], [], [], []
     original = deepcopy(segments)
 
