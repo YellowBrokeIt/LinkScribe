@@ -2,7 +2,7 @@ name: Linux offline dependency bundle candidate
 
 on:
   push:
-    branches: ['review/linux-offline-bundle-8683ca3']
+    branches: ['review/linux-offline-bundle-8683ca3', 'review/linkscribe-portable-speech-2026-12-06']
   workflow_dispatch:
 
 permissions:
@@ -116,6 +116,14 @@ jobs:
           export HF_HUB_OFFLINE=1
           .venv/bin/python distribution/prepare_speech.py --size tiny --check-only > "$base/speech-cache-check.txt"
           du -s --block-size=1 "$HF_HOME" > "$base/speech-cache-bytes.txt"
+          portable="$RUNNER_TEMP/linkscribe-portable-speech"
+          /usr/bin/time -v -o "$base/speech-copy-time.txt" .venv/bin/python distribution/prepare_speech.py --size tiny --check-only --copy-cache-to "$portable" > "$base/speech-copy.txt"
+          mv "$HF_HOME" "$HF_HOME-original-disabled"
+          export HF_HOME="$RUNNER_TEMP/linkscribe-fresh-offline-home"
+          export HF_HUB_CACHE="$portable"
+          .venv/bin/python distribution/prepare_speech.py --size tiny --verify-copy "$portable" > "$base/speech-copy-check.txt"
+          .venv/bin/python distribution/prepare_speech.py --size tiny --check-only > "$base/speech-portable-resolution.txt"
+          du -s --block-size=1 "$portable" > "$base/speech-portable-bytes.txt"
           espeak-ng -v en -s 125 -a 170 -w "$base/spoken.wav" 'Hello. This is an independent speech recognition test. I am speaking these words for the LinkScribe app.'
           PYTHONPATH="$PWD" /usr/bin/time -v -o "$base/speech-workflow-time.txt" .venv/bin/python "$GITHUB_WORKSPACE/tests/smoke_packaged_speech.py" "$base/spoken.wav" > "$base/speech-verification.json"
           cat "$base/speech-verification.json" "$base/speech-cache-bytes.txt" "$base/speech-workflow-time.txt"

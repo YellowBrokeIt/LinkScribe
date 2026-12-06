@@ -72,3 +72,84 @@ def test_unsupported_model_rejected_before_hub_access(model):
     with pytest.raises(ValueError, match='Unsupported'):
         prepare_speech.prepare('arbitrary/repository')
     assert calls == []
+
+
+@pytest.fixture
+def hub_snapshot(tmp_path):
+    repo = tmp_path / 'original' / 'models--Systran--faster-whisper-tiny'
+    snapshot = repo / 'snapshots' / ('a' * 40)
+    snapshot.mkdir(parents=True)
+    (repo / 'refs').mkdir()
+    (repo / 'refs/main').write_text(snapshot.name, encoding='ascii')
+    for name in (*prepare_speech.REQUIRED, 'vocabulary.json', 'preprocessor_config.json'):
+        (snapshot / name).write_bytes(name.encode())
+    # Normal Hub blob symlink where supported; Windows may use regular files.
+    if sys.platform != 'win32':
+        blob = repo / 'blobs' / 'weights'
+        blob.parent.mkdir()
+        blob.write_bytes(b'actual synthetic weights')
+        (snapshot / 'model.bin').unlink()
+        (snapshot / 'model.bin').symlink_to(blob)
+    return snapshot
+
+
+def test_copy_is_independent_and_real_hub_can_find_it(tmp_path, hub_snapshot):
+    from huggingface_hub import snapshot_download
+    import shutil
+    destination = tmp_path / 'portable'
+    assert prepare_speech.copy_cache('tiny', hub_snapshot, destination) == destination
+    copied = prepare_speech.verify_copy('tiny', destination)
+    assert all(not path.is_symlink() for path in copied.iterdir())
+    assert {p.name: p.read_bytes() for p in copied.iterdir()} == {
+        p.name: p.read_bytes() for p in hub_snapshot.iterdir()}
+    shutil.rmtree(hub_snapshot.parent.parent.parent)
+    assert Path(snapshot_download('Systran/faster-whisper-tiny', cache_dir=destination,
+                                  local_files_only=True)) == copied
+    assert prepare_speech.verify_copy('tiny', destination) == copied
+
+
+@pytest.mark.parametrize('defect', ['weights', 'ref', 'missing', 'extra', 'wrong_model', 'manifest'])
+def test_copy_verification_rejects_damage(tmp_path, hub_snapshot, defect):
+    destination = tmp_path / 'portable'
+    prepare_speech.copy_cache('tiny', hub_snapshot, destination)
+    copied = prepare_speech.verify_copy('tiny', destination)
+    size = 'tiny'
+    if defect == 'weights':
+        (copied / 'model.bin').write_bytes(b'wrong')
+    elif defect == 'ref':
+        (copied.parent.parent / 'refs/main').write_text('b' * 40)
+    elif defect == 'missing':
+        (copied / 'tokenizer.json').unlink()
+    elif defect == 'extra':
+        (copied / 'unexpected.txt').write_text('extra')
+    elif defect == 'wrong_model':
+        size = 'small'
+    else:
+        (destination / prepare_speech.COPY_MANIFEST).write_text('[]')
+    with pytest.raises(ValueError):
+        prepare_speech.verify_copy(size, destination)
+
+
+def test_existing_destination_and_original_cache_preserved(tmp_path, hub_snapshot):
+    destination = tmp_path / 'existing'
+    destination.mkdir()
+    (destination / 'keep').write_text('preserved')
+    with pytest.raises(FileExistsError):
+        prepare_speech.copy_cache('tiny', hub_snapshot, destination)
+    assert (destination / 'keep').read_text() == 'preserved'
+    with pytest.raises(ValueError, match='outside the source'):
+        prepare_speech.copy_cache('tiny', hub_snapshot, hub_snapshot / 'nested')
+    assert not (hub_snapshot / 'nested').exists()
+    assert (hub_snapshot / 'model.bin').is_file()
+
+
+def test_failed_copy_removes_only_new_destination(tmp_path, hub_snapshot, monkeypatch):
+    destination = tmp_path / 'failed'
+    def fail(source, target):
+        target.write_bytes(b'partial')
+        raise OSError('controlled write failure')
+    monkeypatch.setattr(prepare_speech.shutil, 'copyfile', fail)
+    with pytest.raises(OSError, match='controlled'):
+        prepare_speech.copy_cache('tiny', hub_snapshot, destination)
+    assert not destination.exists()
+    assert (hub_snapshot / 'model.bin').is_file()

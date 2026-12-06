@@ -602,3 +602,21 @@ later launches. For local uploaded audio with the cached model, use
 cache files, not model accuracy or cryptographic authenticity. Link acquisition,
 Ollama enhancements and optional speaker models have separate requirements;
 they are not provisioned by this command.
+
+To transfer a prepared model to an offline computer without re-downloading it,
+create a fresh cache directory on the connected computer, then copy that entire
+folder to the offline computer. Each portable directory contains one model and
+its original Hub revision; ordinary model-cache paths are unchanged.
+
+```bash
+.venv/bin/python distribution/prepare_speech.py --size small --check-only --copy-cache-to /path/to/portable-small
+# On the offline computer, after transferring the whole directory:
+.venv/bin/python distribution/prepare_speech.py --size small --verify-copy /path/to/portable-small
+HF_HUB_CACHE=/path/to/portable-small HF_HUB_OFFLINE=1 bash start_linux.sh
+```
+
+The copy dereferences normal Hub blob symlinks, preserves the resolved revision,
+and verifies SHA-256 file checksums. It refuses to overwrite an existing cache.
+Checksums detect transfer corruption, not model authenticity or transcription
+quality. Copy only models you are permitted to transfer. This does not transfer
+optional speaker or Ollama models.
