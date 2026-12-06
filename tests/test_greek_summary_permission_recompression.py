@@ -55,8 +55,8 @@ def test_ambiguous_or_quoted_original_is_not_protected():
     assert not e._permission_count_source_note(CONTRAST, '«παράδειγμα» ' + CONTRAST)
 
 
-@pytest.mark.parametrize('shorten', [False, True])
-def test_recorded_stalled_reduction_gets_new_task_not_new_budget(monkeypatch, shorten):
+@pytest.mark.parametrize('mode', ['fails', 'early_fit', 'deferred_fit'])
+def test_recorded_stalled_reduction_gets_new_task_not_new_budget(monkeypatch, mode):
     case = historical_reducer_case()
     segments, events, selected, reductions = case['segments'], [], [], []
     original = deepcopy(segments)
@@ -79,10 +79,24 @@ def test_recorded_stalled_reduction_gets_new_task_not_new_budget(monkeypatch, sh
                 assert hashlib.sha256(user.encode()).hexdigest() == expected
                 assert request['messages'][0]['content'] == evaluator.expected_greek_reduction_prompt()
                 return result(notes=facts)
+            if index >= 6:
+                # The six recorded requests remain unchanged. The older
+                # fixture stopped before this eligible deferred source.
+                assert index == 6 and mode != 'early_fit'
+                assert user == ('[speaker="Speaker 1"] Στις λεζάντες θα περιγραφόταν ό,τι '
+                                'μπορούσε να υποστηριχθεί από την εικόνα και τα συνοδευτικά στοιχεία.')
+                assert request['messages'][0]['content'] == evaluator.expected_greek_reduction_prompt()
+                if mode == 'deferred_fit':
+                    # Counterfactual, not an actual response or semantic approval.
+                    return result(notes=['Οι λεζάντες θα στηρίζονταν στην εικόνα και τα συνοδευτικά στοιχεία.'])
+                # Actual rejected response to this same input in 83a06c7,
+                # not part of the six earlier recorded requests.
+                return result(notes=['Στις λεζάντες θα περιγραφόταν ό,τι μπορούσε να υποστηριχθεί από την εικόνα και τα συνοδευτικά στοιχ.',
+                                     'Προτείνεται να χρησιμοποιηθεί η εικόνα για την αποδοχή των στοιχείων.'])
             facts = REDUCTIONS[index - 3][1]
             assert user == ' '.join(facts)  # all three actual second-round responses copied this input
             assert request['messages'][0]['content'] == evaluator.expected_recompression_prompt(user)
-            if shorten:
+            if mode == 'early_fit':
                 assert index == 3
                 # Controlled counterfactual, NOT an actual model response.
                 return result(notes=['Η Κλειώ άνοιξε συνάντηση για το φωτογραφικό αρχείο.',
@@ -92,21 +106,31 @@ def test_recorded_stalled_reduction_gets_new_task_not_new_budget(monkeypatch, sh
         assert '54 εικόνες.' in user and '72 διαφορετικές φωτογραφίες.' in user
         return result(summary='Συνθετική δοκιμή.', key_points=['Όχι αξιολόγηση μοντέλου.'])
 
-    if not shorten:
+    if mode == 'fails':
         with pytest.raises(e.EnhancementError, match='could not fit all transcript notes'):
             run_summary(monkeypatch, 'el', segments, respond, events)
-        assert len(reductions) == 6  # same non-progress rejection; no retry loop
+        assert len(reductions) == 7  # only one changed input, no retry loop
     else:
         run_summary(monkeypatch, 'el', segments, respond, events)
-        assert len(reductions) == 4
+        assert len(reductions) == (4 if mode == 'early_fit' else 7)
         chunks = e._summary_source_chunks(segments, source_language='el')
         effective = evaluator.effective_summary_requests(case, events, chunks)
         assert evaluator.source_requests_preserve_source(case, chunks, events)
         assert evaluator.synthesis_inputs_preserved(chunks, effective)
         bad = deepcopy(effective)
         repeated = [r for r in bad if r['phase'] == 'reduce'][-1]
-        repeated['request']['messages'][0]['content'] = evaluator.expected_greek_reduction_prompt()
+        repeated['request']['messages'][0]['content'] = (evaluator.expected_greek_reduction_prompt()
+            if mode == 'early_fit' else evaluator.expected_recompression_prompt(reductions[-1]))
         assert not evaluator.synthesis_inputs_preserved(chunks, bad)
+        if mode == 'deferred_fit':
+            bad = deepcopy(effective)
+            bad[-1]['request']['messages'][-1]['content'] = bad[-1]['request']['messages'][-1]['content'].replace(
+                'Οι λεζάντες θα στηρίζονταν στην εικόνα και τα συνοδευτικά στοιχεία.', '')
+            assert not evaluator.synthesis_inputs_preserved(chunks, bad)
+    inference = [r for r in events if r['phase'] == 'reduce']
+    keys = [(r['request']['messages'][0]['content'], r['request']['messages'][-1]['content']) for r in inference]
+    assert len(set(keys)) == len(keys)
+    assert all(len(user.encode()) <= 3200 for user in reductions)
     assert segments == original
 
 
@@ -143,3 +167,24 @@ def test_selected_permission_counts_survive_reduction_with_original_speaker(monk
     final = bad[-1]['request']['messages'][-1]
     final['content'] = final['content'].replace(CONTRAST, '')
     assert not evaluator.synthesis_inputs_preserved(chunks, bad)
+
+
+@pytest.mark.parametrize('previous,stalled,expected', [
+    (set(), set(), 1),
+    (set(), {(('α' * 180,), False)}, 2),
+    (set(), {(('α' * 180,), False), (('α' * 180, 'β' * 50), False)}, 3),
+    (set(), {(('α' * 180,), False), (('α' * 180, 'β' * 50), False),
+             (('α' * 180, 'β' * 50, 'γ' * 80), False)}, None),
+    ({'α' * 180}, {(('α' * 180,), False)}, 1),
+    ({'α' * 180}, {(('α' * 180,), True)}, 2),
+])
+def test_stalled_prefix_changes_whole_input_or_reports_no_capacity(previous, stalled, expected):
+    group = ['α' * 180, 'β' * 50, 'γ' * 80]
+    before = group[:]
+    count = e._compact_available_prefix(group, 40, previous, stalled)
+    assert count == expected and group == before
+    if count is not None:
+        prefix = tuple(group[:count])
+        assert (prefix, count == 1 and prefix[0] in previous) not in stalled
+        assert list(prefix) + group[count:] == before
+        assert len('\n\n'.join(prefix).encode()) <= 3200
