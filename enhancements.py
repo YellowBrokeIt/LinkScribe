@@ -2646,6 +2646,7 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
             paragraph_retry = None
             reference_paragraph = None
             isolated_paragraph = None
+            isolated_reference = None
             # Missing paragraphs and missing codes often arise from the same
             # incomplete answer. A single whole-core marker retry previously
             # let the model omit or corrupt the other paragraph again. Combine
@@ -2754,6 +2755,19 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                             "Write its complete English translation as the sole item in the translations array. "
                         )
                     retry_numeric = _translation_numeric_guidance(cores, source, target)
+                    # A color-only retry can corrupt a previously correct code.
+                    # Protect one interior identifier in the isolated raw paragraph,
+                    # within the existing input and single-retry limits.
+                    if (isolated_paragraph is not None and len(_TRANSLATION_REFERENCE_CODE.findall(cores[0])) == 1
+                            and "[[" not in cores[0] and "]]" not in cores[0]):
+                        isolated_reference = _protect_translation_reference_codes(cores, [False])
+                        if isolated_reference is not None:
+                            protected, isolated_ledger = isolated_reference
+                            isolated_marker = isolated_ledger[0][0][0]
+                            retry_user = {"role": "user", "content": protected[0]}
+                            retry_numeric = _translation_numeric_guidance(protected, source, target)
+                            reference_hint = ("Copy the exact marker " + isolated_marker + " once as a separate reference identifier. "
+                                              "Do not translate, remove, duplicate or join it to other words. ")
                     schema = {**schema, "properties": {"translations": {
                         **schema["properties"]["translations"],
                         "minItems": len(cores), "maxItems": len(cores),
@@ -2820,6 +2834,12 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                         joined += separator + part.strip()
                     cores, translated = [original_duration_core], [joined]
                 if isolated_paragraph is not None:
+                    if isolated_reference is not None:
+                        remainder = translated[0].replace(isolated_marker, "")
+                        if ("[[" in remainder or "]]" in remainder
+                                or not re.search(r"(?<![\w\[])" + re.escape(isolated_marker) + r"(?![\w\]])", translated[0])):
+                            raise EnhancementError("The translation did not preserve the protected reference markers. The original transcript remains available.")
+                        translated = _restore_translation_reference_codes(translated, isolated_ledger)
                     cores, previous, selected = isolated_paragraph
                     # Check the recovered paragraph on its own: a healthy
                     # neighbor must not conceal a copied or damaged response.
