@@ -2,7 +2,7 @@
 from copy import deepcopy
 import hashlib
 
-from test_greek_summary_extractive_recovery import exposed_case
+from test_greek_summary_extractive_recovery import exposed_case, historical_reducer_case
 from test_greek_summary_length_recovery import evaluator, length_failure, result, run_summary
 from test_greek_summary_quote_truncation import OBSERVED_NOTE, OBSERVED_TITLE
 import enhancements as e
@@ -28,7 +28,7 @@ LATEST_FAILED_REDUCTION = ('Στις 540.5s, η ομάδα ζήτησε ότι �
 
 
 def test_actual_reduction_failure_preserves_final_decisions(monkeypatch):
-    case = exposed_case()
+    case = historical_reducer_case()
     segments, events, selected, reductions = case['segments'], [], [], []
     original = deepcopy(segments)
     chunks = e._summary_source_chunks(segments, source_language='el')
