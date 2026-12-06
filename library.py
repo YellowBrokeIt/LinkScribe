@@ -309,6 +309,29 @@ def get(identifier: str) -> dict[str, Any] | None:
     return _row(row) if row else None
 
 
+def append_processing_warning(identifier: str, warning: str) -> bool:
+    """Append a post-save warning without touching source or derived content."""
+    with _transaction() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute("SELECT CAST(processing_metadata AS BLOB),updated_at "
+                                 "FROM transcripts WHERE id=?", (identifier,)).fetchone()
+        if row is None:
+            return False
+        metadata = _decode_optional_json(row[0])
+        _processing_metadata_json(metadata)
+        if not isinstance(metadata, dict):
+            raise ValueError("Invalid processing metadata")
+        warnings = metadata.setdefault("warnings", [])
+        if not isinstance(warnings, list) or any(not isinstance(item, str) for item in warnings):
+            raise ValueError("Invalid processing warnings")
+        if warning in warnings:
+            return True
+        warnings.append(warning)
+        connection.execute("UPDATE transcripts SET processing_metadata=?,updated_at=? WHERE id=?",
+                           (_processing_metadata_json(metadata), _next_revision(row[1]), identifier))
+        return True
+
+
 def get_processing_warnings(identifiers: list[str]) -> dict[str, list[str]]:
     """Read saved warnings without loading transcript text or rebuilding exports."""
     identifiers = list(dict.fromkeys(identifier for identifier in identifiers if identifier))

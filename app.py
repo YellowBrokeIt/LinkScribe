@@ -107,6 +107,7 @@ class Job:
     warnings: list[str] = field(default_factory=list)
     extras: dict[str, Any] = field(default_factory=dict)
     library_id: str = ""
+    cleanup_pending: bool = False
 
 
 @dataclass
@@ -183,7 +184,7 @@ def _cleanup_expired() -> None:
     old_batches: list[Batch] = []
     with lock:
         for identifier, job in list(jobs.items()):
-            if (job.finished_at and time.time() - job.finished_at > JOB_TTL
+            if (not job.cleanup_pending and job.finished_at and time.time() - job.finished_at > JOB_TTL
                     and (not job.batch_id or batches.get(job.batch_id) is None
                          or batches[job.batch_id].status in {"done", "error"})):
                 old_jobs.append(job)
@@ -200,7 +201,8 @@ def _cleanup_expired() -> None:
 
 def _active_count() -> int:
     # Batch children consume their parent's queue slot, not twenty more slots.
-    return (sum(job.status not in {"done", "error"} and not job.batch_id for job in jobs.values())
+    return (sum((job.cleanup_pending or job.status not in {"done", "error"}) and not job.batch_id
+                for job in jobs.values())
             + sum(batch.status not in {"done", "error"} for batch in batches.values()))
 
 
@@ -260,16 +262,61 @@ def _start_job(job: Job, worker, *args: Any) -> dict[str, str]:
 
 
 def _cleanup_job_inputs(job: Job) -> None:
-    """Discard uploaded/downloaded media, including interrupted download parts."""
-    for pattern in ("input.*", "audio.*"):
-        for path in job.workdir.glob(pattern):
-            if path.is_file() or path.is_symlink():
-                path.unlink(missing_ok=True)
+    """Discard media/parts, attempting every file even if one unlink fails."""
+    try:
+        paths = list(job.workdir.iterdir())
+    except FileNotFoundError:
+        # A concurrent user deletion may have already removed the directory.
+        return
+    failure = None
+    for path in paths:
+        if not path.name.startswith(("input.", "audio.")):
+            continue
+        try:
+            # Unlink files and symlinks, never recursively delete a directory.
+            # Unexpected directories or permission failures require attention.
+            path.unlink(missing_ok=True)
+        except OSError as exc:
+            if failure is None:
+                failure = exc
+    if failure is not None:
+        raise failure
+
+
+def _cleanup_media_warning(job: Job) -> str:
+    """Attempt cleanup and return a safe, actionable warning on storage failure."""
+    try:
+        _cleanup_job_inputs(job)
+    except OSError as exc:
+        print(f"[LinkScribe] Media cleanup failed for {job.id}: {type(exc).__name__}")
+        return ("Some temporary media could not be removed. "
+                f"Check the local data/{job.id} directory.")
+    return ""
+
+
+def _cleanup_and_record(job: Job) -> None:
+    warning = _cleanup_media_warning(job)
+    if not warning:
+        return
+    with lock:
+        if job.status == "error":
+            if warning not in job.error:
+                job.error = (job.error + " " + warning).strip()
+        else:
+            if warning not in job.warnings:
+                job.warnings.append(warning)
+            if job.status == "done" and job.library_id:
+                try:
+                    library.append_processing_warning(job.library_id, warning)
+                except (sqlite3.Error, ValueError, TypeError, RecursionError) as exc:
+                    # Do not destroy a completed transcript or overwrite
+                    # damaged provenance when saving the cleanup notice fails.
+                    print(f"[LinkScribe] Cannot persist cleanup warning for {job.id}: {type(exc).__name__}")
 
 
 def _guarded_worker(job_id: str, worker, *args: Any) -> None:
     try:
-        _set(job_id, status="working")
+        _set(job_id, status="working", cleanup_pending=True)
         worker(job_id, *args)
     except ReadableError as exc:
         _set(job_id, status="error", stage="Unable to transcribe", error=str(exc), finished_at=time.time())
@@ -278,8 +325,12 @@ def _guarded_worker(job_id: str, worker, *args: Any) -> None:
         print(f"[LinkScribe] Job {job_id} failed: {type(exc).__name__}: {exc}")
         _set(job_id, status="error", stage="Unable to transcribe", error="Processing failed. Check the terminal for details, or try an uploaded file.", finished_at=time.time())
     finally:
-        # Delete inputs once output files exist (or the job has failed).
-        _cleanup_job_inputs(jobs[job_id])
+        # Keep the save-before-cleanup recovery boundary. A cleanup failure
+        # must not escape from a completed worker and abort its parent batch.
+        try:
+            _cleanup_and_record(jobs[job_id])
+        finally:
+            _set(job_id, cleanup_pending=False)
 
 
 def _append_timed_source(segments: list[dict[str, Any]], native_intervals: list[tuple[float, float]],
@@ -1099,6 +1150,7 @@ def _process_batch(batch_id: str, items: list[Source], mode: str, language: str,
         # journal acknowledged it, skip costly retranscription on recovery.
         saved = None
         unreadable = False
+        ran_worker = False
         # A terminal failure must remain terminal even if a record exists.
         # A damaged saved record must not cause retranscription or stop later
         # items from running. Unexpected database failures still propagate.
@@ -1152,9 +1204,13 @@ def _process_batch(batch_id: str, items: list[Source], mode: str, language: str,
                      error=terminal["error"] or batch_store.REMOVED_ERROR,
                      finished_at=time.time())
             else:
+                ran_worker = True
                 _guarded_worker(job_id, _process_link, source, mode, language, model,
                                 speakers, target, summary_enabled, highlights_enabled)
-        _cleanup_job_inputs(job)
+        # The worker already attempted cleanup and reported any failure.
+        # Skipped items may still have temporary files; handle them equally.
+        if not ran_worker:
+            _cleanup_and_record(job)
         acknowledged = batch_store.mark_item(job_id, job.status, title=job.title, error=job.error,
                                              library_id=job.library_id)
         if job.status == "done" and acknowledged == "error":
@@ -1443,9 +1499,12 @@ def batch_status(batch_id: str):
             # library ID and warnings and must not be hidden by a cached job.
             durable = item["status"] in {"done", "error"} or child is None
             current = child is not None and (not durable or child.status == item["status"])
+            finalizing = (not durable and child.cleanup_pending and child.status in {"done", "error"})
             children.append({"id": item["id"], "title": item["title"] if durable else child.title,
-                             "source": item["source"], "status": item["status"] if durable else child.status,
-                             "stage": child.stage if current else "Restored from disk",
+                             "source": item["source"], "status": item["status"] if durable else
+                             ("working" if finalizing else child.status),
+                             "stage": "Finalizing temporary media..." if finalizing else
+                             (child.stage if current else "Restored from disk"),
                              "error": item["error"] if durable else child.error,
                              "warnings": list(child.warnings) if current and child.status == "done" else [],
                              "library_id": item["library_id"] if durable else child.library_id})
@@ -1493,7 +1552,9 @@ def job_status(job_id: str):
     with lock:
         job=jobs.get(job_id)
         if not job: raise HTTPException(404,"Job expired or not found.")
-        return {"id":job.id,"status":job.status,"stage":job.stage,
+        finalizing = job.cleanup_pending and job.status in {"done", "error"}
+        return {"id":job.id,"status":"working" if finalizing else job.status,
+                "stage":"Finalizing temporary media..." if finalizing else job.stage,
                 "title":job.title,"language":job.language,"method":job.method,
                 "preview":job.preview,"error":job.error,"segments":job.segment_count,
                 "warnings":job.warnings,"extras":job.extras,"library_id":job.library_id}
@@ -1506,7 +1567,8 @@ def download(job_id: str,file_type: str):
         raise HTTPException(404,"File not found.")
     with lock:
         job=jobs.get(job_id)
-        if not job or job.status != "done": raise HTTPException(404,"Transcript not ready or expired.")
+        if not job or job.status != "done" or job.cleanup_pending:
+            raise HTTPException(404,"Transcript not ready or expired.")
         record=library.get(job.library_id)
     if not record: raise HTTPException(404,"Transcript was deleted from the library.")
     key=_export_key(file_type,record)
