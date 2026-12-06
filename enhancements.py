@@ -3228,14 +3228,27 @@ def summarize_segments(segments: list[dict[str, Any]],
         completed_reductions: set[str] = set()
         current_size = previous_size
         groups = list(_summary_reduction_groups(notes, retained_contexts))
+        deferred_short = False
+        wider_prefix_available = False
+        stalled_before = len(stalled_compact_groups)
+        retained_before = len(retained_contexts)
         for index, (group, preserve) in enumerate(groups):
             # A lone short exact selection can be smaller than the reducer's
             # planned output. Prefer a later group with room to shrink rather
             # than spend inference (and risk altering that complete source).
-            defer_short = (compact_mode and retained_contexts
+            excess = current_size - MAX_SUMMARY_INPUT_BYTES
+            later_groups = groups[index + 1:]
+            if compact_mode and retained_contexts:
+                # A known-stalled later group has no available compression
+                # capacity unless a different whole-note prefix is eligible.
+                later_groups = [(later, fixed) for later, fixed in later_groups
+                                if fixed or _compact_available_prefix(
+                                    later, excess, previous_reductions,
+                                    stalled_compact_groups) is not None]
+            defer_short = (compact_mode and retained_contexts and not preserve
                            and _compact_defer_short_selection(
-                               group, groups[index + 1:], selected_contexts,
-                               current_size - MAX_SUMMARY_INPUT_BYTES))
+                               group, later_groups, selected_contexts, excess))
+            deferred_short |= bool(defer_short)
             if preserve or defer_short or (retained_contexts and current_size <= MAX_SUMMARY_INPUT_BYTES):
                 compressed.extend(group)
                 continue
@@ -3245,7 +3258,14 @@ def summarize_segments(segments: list[dict[str, Any]],
                 # compact Greek reducer needs only enough ordinary notes to fit
                 # the synthesis budget. Keep later decisions verbatim when
                 # possible instead of asking the model to compress them again.
-                count = _compact_reduction_prefix(group, current_size - MAX_SUMMARY_INPUT_BYTES)
+                count = _compact_reduction_prefix(group, excess)
+                if compact_mode:
+                    available = _compact_available_prefix(
+                        group, excess, previous_reductions, stalled_compact_groups)
+                    if available is None:
+                        compressed.extend(group)
+                        continue
+                    count = available
                 group, untouched = group[:count], group[count:]
             reduction_input = "\n\n".join(group)
             recompress = compact_mode and len(group) == 1 and group[0] in previous_reductions
@@ -3277,6 +3297,7 @@ def summarize_segments(segments: list[dict[str, Any]],
                     # No byte gain: do not replace evidence with a longer or
                     # equally large generated paraphrase, or repeat this task.
                     stalled_compact_groups.add(attempt)
+                    wider_prefix_available |= bool(untouched)
                     compressed.extend(group + untouched)
                     continue
             compressed.append(note)
@@ -3285,6 +3306,15 @@ def summarize_segments(segments: list[dict[str, Any]],
             current_size += len(note.encode("utf-8")) - len(reduction_input.encode("utf-8"))
         reduction_rounds += 1
         if len("\n\n".join(compressed).encode("utf-8")) >= previous_size:
+            # A newly stalled prefix may leave an untried wider input, or
+            # invalidate the reason for deferring a short source. Another
+            # round is allowed only with changed scheduling state, identical
+            # retained evidence, and within the existing 12-round cap.
+            if (compact_mode and compressed == notes
+                    and (deferred_short or wider_prefix_available)
+                    and (len(stalled_compact_groups) > stalled_before
+                         or len(retained_contexts) > retained_before)):
+                continue
             raise EnhancementError("Ollama could not fit all transcript notes into a bounded summary request.")
         notes = compressed
         # Remember only outputs that still exist in the chronological notes.
@@ -4201,6 +4231,22 @@ def _compact_reduction_prefix(group: list[str], excess: int) -> int:
         if size >= target:
             return index
     return len(group)
+
+
+def _compact_available_prefix(group: list[str], excess: int,
+                              previous: set[str], stalled: set[tuple[tuple[str, ...], bool]]) -> int | None:
+    """Select an untried whole-note prefix, never repeat a stalled request.
+
+    If the shortest planned prefix stalled, widen within the same bounded
+    chronological group. This changes input, not the inference budget, and
+    retains every untouched suffix note in its original order.
+    """
+    for count in range(_compact_reduction_prefix(group, excess), len(group) + 1):
+        prefix = tuple(group[:count])
+        recompress = count == 1 and prefix[0] in previous
+        if (prefix, recompress) not in stalled:
+            return count
+    return None
 
 
 def _summary_title(response: Any, source: str | None) -> str:
