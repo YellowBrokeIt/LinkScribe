@@ -3119,17 +3119,16 @@ def summarize_segments(segments: list[dict[str, Any]],
                 # Exact enum membership was checked by intermediate(). Remove
                 # only the generated recording-offset wrapper, not the speaker
                 # annotation or any event time/duration in the selected speech.
-                raw_selection = note
-                note = _compact_selected_note_text(note)
-                # Bind the selected sentence(s) to a unique complete original
-                # segment. A surviving extractive note can later receive one
-                # verbatim qualification without another model request.
-                matches = [(raw_selection[len(_summary_prefix(part)):], part["text"])
-                           for part in group if raw_selection.startswith(_summary_prefix(part))
-                           and raw_selection[len(_summary_prefix(part)):] in part["text"]]
-                if len(matches) == 1:
-                    excerpt, original = matches[0]
-                    selected_contexts.append((note, excerpt, original))
+                selections = _compact_bound_source_selections(note, choices, group)
+                if selections:
+                    # Retain the selected source and a unique, complete permission
+                    # contrast if the model overlooked it. Both are exact source
+                    # spans, not generated claims. Preserve original order.
+                    selected_contexts.extend(selections)
+                    notes.extend(item[0] for item in selections[:-1])
+                    note = selections[-1][0]
+                else:
+                    note = _compact_selected_note_text(note)
         notes.append(note)
         start = group[0]["start"]
         # Multiple pieces of one source segment still have just one authentic
@@ -3678,6 +3677,47 @@ def _compact_selected_note_text(note: str) -> str:
     if match is None or match.end() == len(note):
         raise EnhancementError("Selected summary excerpt has an invalid recording offset.")
     return note[match.end():]
+
+
+def _compact_bound_source_selections(
+    raw_selection: str, choices: tuple[str, ...], group: list[dict[str, Any]],
+) -> list[tuple[str, str, str]]:
+    """Retain a unique omitted consent contrast from an already bounded enum.
+
+    Never reinterpret a refusal as pending or construct a new sentence. The
+    model's exact choice remains unless a whole contrast contains it. If more
+    than one distinct contrast qualifies, leave the original selection alone.
+    """
+    def bind(raw):
+        matches = []
+        for index, part in enumerate(group):
+            prefix = _summary_prefix(part)
+            if not raw.startswith(prefix):
+                continue
+            excerpt = raw[len(prefix):]
+            original = part["text"]
+            if excerpt and original.count(excerpt) == 1:
+                matches.append((index, original.index(excerpt),
+                                _compact_selected_note_text(raw), excerpt, original))
+        return matches[0] if len(matches) == 1 else None
+
+    if raw_selection not in choices:
+        return []
+    selected = bind(raw_selection)
+    if selected is None:
+        return []
+    candidates = [binding for raw in choices if (binding := bind(raw)) is not None
+                  and _permission_count_source_note(binding[3], binding[4])]
+    result = [selected]
+    if len(candidates) == 1:
+        contrast = candidates[0]
+        if contrast[0] == selected[0] and contrast[3] in selected[3]:
+            pass  # The selected excerpt already contains the complete contrast.
+        elif contrast[0] == selected[0] and selected[3] in contrast[3]:
+            result = [contrast]  # Expand a partial selection without duplicating it.
+        else:
+            result.append(contrast)
+    return [entry[2:] for entry in sorted(result, key=lambda entry: entry[:2])]
 
 
 def _greek_extractive_map_prompt(choices: tuple[str, ...] = ()) -> str:
