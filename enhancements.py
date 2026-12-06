@@ -1405,6 +1405,7 @@ def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, 
     if _missing_translation_paragraphs([item["text"] for item in segments],
                                        [item["text"] for item in results], source, target):
         raise _missing_translation_paragraph_error()
+    _check_translation_interview_objects(segments, results, source, target)
     return results
 
 
@@ -1577,6 +1578,58 @@ def _check_translation_approval_action(segments, results, source, target):
             )
 
 
+# An interview is a conversation, not a visit or written correspondence.
+# Only explicit incompatible nouns are evidence; a paraphrase or absence of
+# the expected noun alone is not sufficient to reject a translation.
+_INTERVIEW_NOUNS = {
+    "en": re.compile(r"\binterviews?\b"),
+    "el": re.compile(r"\bσυνεντευξ(?:η|ησ|εισ|εων)\b"),
+}
+_INTERVIEW_CONFLICTS = {
+    "en": re.compile(r"\b(?:visits?|letters?)\b"),
+    "el": re.compile(r"\b(?:επισκεψ(?:η|ησ|εισ|εων)|επιστολ(?:η|ησ|εσ|ων))\b"),
+}
+_INTERVIEW_ALTERNATIVES = {
+    "en": re.compile(r"\b(?:conversations?|discussions?|dialogues?|recordings?)\b"),
+    "el": re.compile(r"\b(?:συνομιλι\w*|συζητησ\w*|διαλογ\w*)\b"),
+}
+
+
+def _check_translation_interview_objects(segments, results, source, target):
+    """Detect an explicit interview-to-visit/letter substitution.
+
+    Compare complete entries, and matching paragraph positions when both
+    entries retain the same paragraph count. Skip mixed source objects: if
+    the source discusses visits or letters too, their presence in the output
+    is not proof of substitution. No semantic repair or name inference is made.
+    """
+    if {source, target} != {"en", "el"}:
+        return
+    def paragraphs(text):
+        return [part for part in re.split(r"(?:\r?\n[ \t]*){2,}", text.strip()) if part.strip()]
+
+    def conflict(before, after):
+        return (_INTERVIEW_NOUNS[source].search(before)
+                and not _INTERVIEW_CONFLICTS[source].search(before)
+                and _INTERVIEW_CONFLICTS[target].search(after)
+                and not _INTERVIEW_NOUNS[target].search(after)
+                and not _INTERVIEW_ALTERNATIVES[target].search(after))
+
+    for before, after in zip(segments, results):
+        original = _normalized_duration_text(before["text"])
+        translated = _normalized_duration_text(after["text"])
+        if not _INTERVIEW_NOUNS[source].search(original) or _INTERVIEW_CONFLICTS[source].search(original):
+            continue
+        original_parts, translated_parts = paragraphs(original), paragraphs(translated)
+        if (conflict(original, translated)
+                or (len(original_parts) == len(translated_parts) > 1
+                    and any(conflict(a, b) for a, b in zip(original_parts, translated_parts)))):
+            raise EnhancementError(
+                "The translation changed an interview into a visit or letter. "
+                "It was not saved as a completed translation; the original transcript remains available."
+            )
+
+
 # Explicit Greek-origin names written in Latin script. This is intentionally a
 # small, observed-confusion guard, not general named-entity recognition.
 # Other source spellings (including English equivalents) make a peer ambiguous.
@@ -1638,6 +1691,12 @@ def _translation_context_guidance(segments: list[dict[str, Any]], source: str | 
         for segment in segments
     ]
     guidance: list[str] = []
+    if any(_INTERVIEW_NOUNS[source].search(text) for text in normalized):
+        guidance.append(
+            "Interview-object distinction: an interview (συνέντευξη) is a spoken exchange, "
+            "not a visit (επίσκεψη) or letter (επιστολή). Preserve which object each count, "
+            "recording, permission and action concerns. "
+        )
     if any(_APPROVAL_ACTION[source].search(text) for text in normalized):
         guidance.append(
             "Approval-action distinction: approve (εγκρίνω) means give approval or consent, "
@@ -2768,6 +2827,8 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
         _check_translation_weekdays(cores, translated, source, target)
         _check_translation_action_contrast(cores, translated, source, target)
         _check_translation_color_objects(cores, translated, source, target)
+        _check_translation_interview_objects([{"text": part} for part in cores],
+                                             [{"text": part} for part in translated], source, target)
         if any(_explicit_color_objects(translated[i], target).get(obj, set()) != {color}
                for i, obj, color in color_recovery):
             raise EnhancementError(
