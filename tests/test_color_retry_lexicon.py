@@ -48,7 +48,7 @@ def test_isolated_paragraph_retry_uses_lexical_anchor(monkeypatch):
     text = 'The room is ready.\n\nMaria brings the yellow box LA-27 at 16:30.'
     first = 'Η αίθουσα είναι έτοιμη.'
     bad = 'Η Μαρία φέρνει το κόκκινο κουτί LA-27 στις 16:30.'
-    calls = install(monkeypatch, [[first + '\n\n' + bad], [bad]])
+    calls = install(monkeypatch, [[first + '\n\n' + bad], [bad.replace('LA-27', '[[LSREF_A]]')]])
     with pytest.raises(ai.EnhancementError, match='object color'):
         ai.translate_segments(segments([text]), 'el', 'en')
     assert len(calls) == 2
