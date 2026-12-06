@@ -124,11 +124,7 @@ def prepare(size: str, *, check_only: bool = False) -> Path:
     snapshot = Path(download_model(size, local_files_only=check_only))
     # A cached snapshot path by itself is not evidence that all required
     # files were downloaded. Hub snapshots legitimately contain symlinks.
-    required = [snapshot / name for name in REQUIRED]
-    if any(not p.is_file() or p.stat().st_size == 0 for p in required):
-        raise ValueError('Incomplete speech model cache; prepare the model online first.')
-    if not any(p.is_file() and p.stat().st_size > 0 for p in snapshot.glob('vocabulary.*')):
-        raise ValueError('Incomplete speech model vocabulary; prepare the model online first.')
+    snapshot_files(snapshot)
     return snapshot
 
 
