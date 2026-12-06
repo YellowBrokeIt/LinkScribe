@@ -112,7 +112,7 @@ def test_color_only_paragraph_retry_isolates_conflict_and_exact_separators(monke
     first = 'Η αίθουσα είναι έτοιμη την Τρίτη.'
     good = 'Η Μαρία φέρνει το κίτρινο κουτί LA-27 στις 16:30.'
     initial = first + '\n\n' + good.replace('κίτρινο', 'κόκκινο')
-    calls = install(monkeypatch, [[initial], [good]])
+    calls = install(monkeypatch, [[initial], [good.replace('LA-27', '[[LSREF_A]]')]])
     assert ai.translate_segments(segments([source]), 'el', 'en') == segments([first + '\r\n \r\n' + good])
     assert 'The room is ready' not in calls[1]['messages'][1]['content']
     assert 'Maria brings the yellow box' in calls[1]['messages'][1]['content']
@@ -129,7 +129,7 @@ def test_color_paragraph_retry_still_rejects_other_defects(monkeypatch, bad_seco
     source = 'The room is ready.\n\nMaria brings the yellow box LA-27 at 16:30.'
     first = 'Η αίθουσα είναι έτοιμη.'
     initial = first + '\n\nΗ Μαρία φέρνει το κόκκινο κουτί LA-27 στις 16:30.'
-    calls = install(monkeypatch, [[initial], [bad_second]])
+    calls = install(monkeypatch, [[initial], [bad_second.replace('LA-27', '[[LSREF_A]]')]])
     with pytest.raises(ai.EnhancementError):
         ai.translate_segments(segments([source]), 'el', 'en')
     assert len(calls) == 2
@@ -159,11 +159,11 @@ def test_actual_archive_color_retry_preserves_admitted_neighbor(monkeypatch):
     first = first.replace('επίσκεψης', 'συνέντευξης')
     second = second.replace('επισκεψήματος', 'συνεντεύξεων')
     corrected = second.replace('κόκκινο κουτί', 'κίτρινο κουτί')
-    calls = install(monkeypatch, [[first + '\n\n' + second], [corrected]])
+    calls = install(monkeypatch, [[first + '\n\n' + second], [corrected.replace('LA-27', '[[LSREF_A]]')]])
     assert ai.translate_segments(segments([ARCHIVE_SOURCE]), 'el', 'en') == segments([first + '\n\n' + corrected])
     assert len(calls) == 2
     assert ARCHIVE_SOURCE.split('\n\n')[0] not in calls[1]['messages'][1]['content']
-    assert ARCHIVE_SOURCE.split('\n\n')[1] in calls[1]['messages'][1]['content']
+    assert ARCHIVE_SOURCE.split('\n\n')[1].replace('LA-27', '[[LSREF_A]]') == calls[1]['messages'][1]['content']
     assert calls[1]['response_schema']['properties']['translations']['maxItems'] == 1
 
 def test_actual_archive_truncated_reply_remains_rejected(monkeypatch):
