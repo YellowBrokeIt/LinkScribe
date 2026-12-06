@@ -1390,6 +1390,7 @@ def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, 
     _check_translation_duration_roles(segments, results, source, target)
     _check_translation_video_recording_roles(segments, results, source, target)
     _check_translation_read_aloud(segments, results, source, target)
+    _check_translation_approval_action(segments, results, source, target)
     _check_translation_original_recording(segments, results, source, target)
     _check_translation_greek_name_roles(segments, results, source, target)
     _check_translation_english_greek_names(segments, results, source, target)
@@ -1538,6 +1539,44 @@ def _check_translation_read_aloud(segments, results, source, target):
             )
 
 
+# Approval authorizes or accepts an action; supervision monitors it. Only
+# explicit conflicting terminology is detected, not every missing permission.
+_APPROVAL_ACTION = {
+    "en": re.compile(r"\bapprov(?:e|es|ed|ing)\b"),
+    "el": re.compile(r"\b(?:εγκριν\w*|ενεκριν\w*|εγκριθ\w*|εγκριθηκ\w*)\b"),
+}
+_APPROVAL_TERMS = {
+    "en": re.compile(r"\b(?:approv\w*|consent\w*|authori[sz]\w*|accept\w*|agree\w*|permit\w*|allow\w*|permission|assent\w*)\b"),
+    "el": re.compile(r"\b(?:εγκρ\w*|ενεκριν\w*|εγκριθ\w*|συναιν\w*|συγκαταθ\w*|συγκατατιθ\w*|εξουσιοδοτ\w*|αποδεχ\w*|δεχ\w*|συμφων\w*|επιτρεπ\w*|επετρεψ\w*|επιτρεψ\w*|αδεια\w*|επιδοκιμα\w*)\b"),
+}
+_SUPERVISION_TERMS = {
+    "en": re.compile(r"\b(?:supervis\w*|monitor\w*|oversee\w*|oversaw|overseen|oversight)\b"),
+    "el": re.compile(r"\b(?:επιτηρ\w*|εποπτ\w*|επιβλεπ\w*|επιβλεψ\w*|παρακολουθ\w*)\b"),
+}
+
+
+def _check_translation_approval_action(segments, results, source, target):
+    """Reject explicit approval replaced by supervision in the same entry.
+
+    If the source also discusses supervision, or the result contains approval
+    language, the relationship is ambiguous and requires ordinary review.
+    No generated text is silently rewritten or declared semantically correct.
+    """
+    if {source, target} != {"en", "el"}:
+        return
+    for before, after in zip(segments, results):
+        original = _normalized_duration_text(before["text"])
+        translated = _normalized_duration_text(after["text"])
+        if (_APPROVAL_ACTION[source].search(original)
+                and not _SUPERVISION_TERMS[source].search(original)
+                and _SUPERVISION_TERMS[target].search(translated)
+                and not _APPROVAL_TERMS[target].search(translated)):
+            raise EnhancementError(
+                "The translation changed approval into supervision. "
+                "It was not saved as a completed translation; the original transcript remains available."
+            )
+
+
 # Explicit Greek-origin names written in Latin script. This is intentionally a
 # small, observed-confusion guard, not general named-entity recognition.
 # Other source spellings (including English equivalents) make a peer ambiguous.
@@ -1599,6 +1638,13 @@ def _translation_context_guidance(segments: list[dict[str, Any]], source: str | 
         for segment in segments
     ]
     guidance: list[str] = []
+    if any(_APPROVAL_ACTION[source].search(text) for text in normalized):
+        guidance.append(
+            "Approval-action distinction: approve (εγκρίνω) means give approval or consent, "
+            "not supervise or monitor (επιτηρώ / επιβλέπω / παρακολουθώ). "
+            "Preserve the person giving approval, the action or object being approved, "
+            "and whether approval is required, pending, refused or granted. "
+        )
     if any(_READ_ALOUD[source].search(text) for text in normalized):
         guidance.append(
             "Reading-aloud distinction: reading text aloud (διαβάζω φωναχτά / μεγαλόφωνα) "
