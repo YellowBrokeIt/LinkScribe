@@ -3190,6 +3190,7 @@ def summarize_segments(segments: list[dict[str, Any]],
 
     reduction_rounds = 0
     previous_reductions: set[str] = set()
+    stalled_compact_groups: set[tuple[tuple[str, ...], bool]] = set()
     while len("\n\n".join(notes).encode("utf-8")) > MAX_SUMMARY_INPUT_BYTES:
         # A near-fit should not force another lossy model pass merely for
         # recording-offset wrappers on a recovered quotation. Preserve every
@@ -3227,11 +3228,18 @@ def summarize_segments(segments: list[dict[str, Any]],
                 count = _compact_reduction_prefix(group, current_size - MAX_SUMMARY_INPUT_BYTES)
                 group, untouched = group[:count], group[count:]
             reduction_input = "\n\n".join(group)
+            recompress = compact_mode and len(group) == 1 and group[0] in previous_reductions
+            attempt = (tuple(group), recompress)
+            if compact_mode and attempt in stalled_compact_groups:
+                # Identical notes and task already failed to shrink in this
+                # summary. Keep all input; changed grouping remains eligible.
+                compressed.extend(group + untouched)
+                continue
             try:
                 response, _ = intermediate(
                     reduce_task + note_grounding + compact_notes + json_rule,
                     reduction_input,
-                    recompress=(compact_mode and len(group) == 1 and group[0] in previous_reductions),
+                    recompress=recompress,
                 )
                 note = _summary_note(response, MAX_SUMMARY_REDUCED_NOTE_BYTES)
             except _CompactReductionFactAtLimit:
@@ -3244,6 +3252,13 @@ def summarize_segments(segments: list[dict[str, Any]],
                         raise
                     # No repeated inference on this failed exact-source rewrite.
                     retained_contexts.add(note)
+            else:
+                if compact_mode and len(note.encode("utf-8")) >= len(reduction_input.encode("utf-8")):
+                    # No byte gain: do not replace evidence with a longer or
+                    # equally large generated paraphrase, or repeat this task.
+                    stalled_compact_groups.add(attempt)
+                    compressed.extend(group + untouched)
+                    continue
             compressed.append(note)
             completed_reductions.add(note)
             compressed.extend(untouched)
