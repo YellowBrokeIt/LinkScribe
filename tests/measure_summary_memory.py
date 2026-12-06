@@ -15,7 +15,7 @@ import sys
 import tempfile
 import time
 
-from smoke_full_local_workflow import ProcessMemory, file_sha, memory_budget
+from smoke_full_local_workflow import ProcessMemory, file_sha, memory_budget, rss_budget_passed
 
 ROOT = Path(__file__).resolve().parents[1]
 OOM_KEYS = {"oom", "oom_kill", "oom_group_kill"}
@@ -220,9 +220,7 @@ def main(argv=None):
             report["memory"] = sampler.snapshot()
             report["oom_after"] = oom_snapshot([os.getpid(), int(args.ollama_pid)])
             report["oom_deltas"] = oom_deltas(report.get("oom_before", {"files": {}}), report["oom_after"])
-            peak = report["memory"]["peak_combined_rss_mib"]
-            report["memory_budget_passed"] = (peak <= args.memory_budget_mib
-                if peak is not None and args.memory_budget_mib is not None else None)
+            report["memory_budget_passed"] = rss_budget_passed(report["memory"], args.memory_budget_mib)
         try:
             report["source_sha256_after"] = {name: file_sha(ROOT / name) for name in source_names}
             report["source_unchanged"] = report.get("source_sha256_before") == report["source_sha256_after"]

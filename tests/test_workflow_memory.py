@@ -63,3 +63,94 @@ def test_unstopped_sampler_cannot_publish_complete_final_memory():
     assert sampler.accept_samples is False
     assert sampler.snapshot()["measurement_complete"] is False
     assert "did not stop" in sampler.state["errors"][0]
+
+
+def test_exact_rss_budget_never_accepts_rounded_overrun():
+    from smoke_full_local_workflow import rss_budget_passed
+    boundary = 6 * 1024 ** 2
+    for delta, expected in ((-1, True), (0, True), (1, False), (50000, False)):
+        report = {"peak_rss_sample": {"rss_bytes": boundary + delta},
+                  "peak_combined_rss_mib": 6.0}
+        assert rss_budget_passed(report, 6.0) is expected
+    assert rss_budget_passed({}, 6.0) is False
+    assert rss_budget_passed({}, None) is None
+
+
+def test_system_memory_keeps_baseline_minimum_available_and_peak_swap():
+    from smoke_full_local_workflow import record_system_memory
+    state = {}
+    for i, (available, swap) in enumerate(((800, 10), (200, 30), (700, 20))):
+        record_system_memory(state, SimpleNamespace(total=1000, available=available),
+                             SimpleNamespace(total=100, used=swap), i)
+    assert state["sample_count"] == 3
+    assert state["first_sample"]["available_bytes"] == 800
+    assert state["last_sample"]["available_bytes"] == 700
+    assert state["min_available_sample"]["available_bytes"] == 200
+    assert state["max_swap_used_sample"]["swap_used_bytes"] == 30
+    assert state["capacity_changed"] is False
+    record_system_memory(state, SimpleNamespace(total=1100, available=800),
+                         SimpleNamespace(total=100, used=0), 3)
+    assert state["capacity_changed"] is True
+
+
+def test_invalid_system_memory_does_not_create_successful_sample():
+    from smoke_full_local_workflow import record_system_memory
+    for available, swap in ((1001, 0), (-1, 0), (500, 101), (True, 0)):
+        state = {}
+        with pytest.raises(ValueError):
+            record_system_memory(state, SimpleNamespace(total=1000, available=available),
+                                 SimpleNamespace(total=100, used=swap), 0)
+        assert not state
+
+
+def test_system_memory_snapshot_and_incomplete_scope():
+    from smoke_full_local_workflow import record_system_memory
+    state = {}
+    record_system_memory(state, SimpleNamespace(total=1000, available=800),
+                         SimpleNamespace(total=100, used=10), 0)
+    assert state["sample_count"] == 1
+    assert state["first_sample"]["total_bytes"] == 1000
+    sampler = object.__new__(ProcessMemory)
+    sampler.lock = threading.Lock()
+    sampler.state = {"sample_count": 2, "endpoint_verified": True, "sampler_stopped": True,
+                     "errors": [], "pss_available_for_every_sample": True,
+                     "system_memory": state}
+    snapshot = sampler.snapshot()
+    assert snapshot["measurement_complete"] is True
+    assert snapshot["system_memory"]["measurement_complete"] is False
+    sampler.state["sample_count"] = 1
+    snapshot = sampler.snapshot()
+    assert snapshot["system_memory"]["measurement_complete"] is True
+    assert snapshot["system_memory"]["whole_machine_fit_approved"] is False
+
+
+def test_system_sampling_failure_does_not_forge_complete_host_measurement():
+    def process(pid):
+        return SimpleNamespace(pid=pid, is_running=lambda: True, create_time=lambda: 1,
+            children=lambda recursive: [], memory_info=lambda: SimpleNamespace(rss=100),
+            memory_full_info=lambda: SimpleNamespace(pss=80), name=lambda: 'controlled')
+
+    def unavailable():
+        raise OSError('controlled system counter failure')
+
+    sampler = object.__new__(ProcessMemory)
+    sampler.self_process = process(1)
+    sampler.daemon = process(2)
+    sampler.daemon_created = 1
+    sampler.started = 0
+    sampler.lock = threading.Lock()
+    sampler.accept_samples = True
+    sampler.state = {"sample_count": 0, "endpoint_verified": True, "sampler_stopped": True,
+                     "errors": [], "pss_available_for_every_sample": True,
+                     "system_memory": {"errors": []}}
+    sampler.psutil = SimpleNamespace(virtual_memory=lambda: SimpleNamespace(total=1000, available=800),
+        swap_memory=lambda: SimpleNamespace(total=100, used=10))
+    sampler.sample()
+    assert sampler.snapshot()["system_memory"]["measurement_complete"] is True
+    sampler.psutil.virtual_memory = unavailable
+    sampler.sample()
+    report = sampler.snapshot()
+    assert report["measurement_complete"] is True and report["sample_count"] == 2
+    assert report["system_memory"]["measurement_complete"] is False
+    assert report["system_memory"]["errors"] == ['OSError']
+    assert report["system_memory"]["sample_count"] == 1

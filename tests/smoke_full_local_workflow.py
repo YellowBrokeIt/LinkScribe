@@ -80,6 +80,36 @@ def update_peaks(state, entries, elapsed):
         state["peak_pss_sample"] = sample
 
 
+
+def rss_budget_passed(memory, budget_mib):
+    """Use raw bytes, not the rounded human-readable MiB value."""
+    if budget_mib is None:
+        return None
+    peak = (memory.get("peak_rss_sample") or {}).get("rss_bytes")
+    return type(peak) is int and peak >= 0 and peak <= budget_mib * 1024 ** 2
+
+
+def record_system_memory(state, virtual, swap, elapsed):
+    """Keep bounded OS-reported memory evidence separate from process RSS."""
+    total, available, swap_total, swap_used = virtual.total, virtual.available, swap.total, swap.used
+    if (any(type(value) is not int for value in (total, available, swap_total, swap_used))
+            or total <= 0 or not 0 <= available <= total
+            or not 0 <= swap_used <= swap_total):
+        raise ValueError("Invalid OS-reported memory counters.")
+    sample = {"at_seconds": round(elapsed, 3), "total_bytes": total,
+              "available_bytes": available, "swap_total_bytes": swap_total,
+              "swap_used_bytes": swap_used}
+    first = state.setdefault("first_sample", sample)
+    state["capacity_changed"] = (state.get("capacity_changed", False)
+        or first["total_bytes"] != total or first["swap_total_bytes"] != swap_total)
+    state["sample_count"] = state.get("sample_count", 0) + 1
+    state["last_sample"] = sample
+    if available < state.get("min_available_sample", sample)["available_bytes"] or "min_available_sample" not in state:
+        state["min_available_sample"] = sample
+    if swap_used > state.get("max_swap_used_sample", sample)["swap_used_bytes"] or "max_swap_used_sample" not in state:
+        state["max_swap_used_sample"] = sample
+
+
 class ProcessMemory:
     def __init__(self, daemon_pid, interval=0.2):
         import psutil
@@ -100,6 +130,7 @@ class ProcessMemory:
         self.state = {"sample_count": 0, "sample_interval_seconds": interval,
                       "pss_available_for_every_sample": True, "errors": [],
                       "endpoint_verified": False, "sampler_stopped": False,
+                      "system_memory": {"errors": []},
                       "daemon_executable": command[0], "daemon_subcommand": command[1],
                       "scope": "This app process and descendants plus the supplied Ollama daemon and descendants, deduplicated by PID.",
                       "excluded": "OS, browser, unrelated processes, and filesystem cache outside the measured process residency; this is not whole-VM memory.",
@@ -142,9 +173,23 @@ class ProcessMemory:
                     continue  # An exited child no longer occupies resident memory.
             if self.self_process.pid not in {entry["pid"] for entry in entries} or self.daemon.pid not in {entry["pid"] for entry in entries}:
                 raise RuntimeError("A required process was missing from the memory sample.")
+            system_error = None
+            try:
+                virtual, swap = self.psutil.virtual_memory(), self.psutil.swap_memory()
+            except Exception as exc:
+                system_error = type(exc).__name__
             with self.lock:
                 if self.accept_samples:
-                    update_peaks(self.state, entries, time.monotonic() - self.started)
+                    elapsed = time.monotonic() - self.started
+                    update_peaks(self.state, entries, elapsed)
+                    system = self.state["system_memory"]
+                    if system_error is None:
+                        try:
+                            record_system_memory(system, virtual, swap, elapsed)
+                        except (ValueError, AttributeError) as exc:
+                            system_error = type(exc).__name__
+                    if system_error and system_error not in system["errors"] and len(system["errors"]) < 20:
+                        system["errors"].append(system_error)
         except Exception as exc:
             message = f"{type(exc).__name__}: {exc}"
             with self.lock:
@@ -179,6 +224,13 @@ class ProcessMemory:
         peak = result.get("peak_pss_sample")
         result["peak_combined_pss_mib"] = (round(peak["pss_bytes"] / 1024 ** 2, 1)
                                             if peak and result["pss_available_for_every_sample"] else None)
+        system = result.setdefault("system_memory", {})
+        system["measurement_complete"] = (result["measurement_complete"]
+            and system.get("sample_count", 0) == result["sample_count"]
+            and not system.get("errors") and not system.get("capacity_changed"))
+        system["scope"] = ("OS-reported available RAM and swap occupancy, including unrelated activity; "
+                           "may describe the enclosing host rather than a container limit.")
+        system["whole_machine_fit_approved"] = False
         return result
 
 
@@ -355,9 +407,7 @@ def main(argv=None):
             report["memory"] = sampler.snapshot()
             if not report["memory"]["measurement_complete"]:
                 report["complete"] = False
-            peak = report["memory"]["peak_combined_rss_mib"]
-            report["memory_budget_passed"] = (peak <= args.memory_budget_mib
-                                               if peak is not None and args.memory_budget_mib is not None else None)
+            report["memory_budget_passed"] = rss_budget_passed(report["memory"], args.memory_budget_mib)
         report["elapsed_seconds"] = round(time.monotonic() - started, 3)
         checkpoint()
     print(json.dumps({"complete": report["complete"], "elapsed_seconds": report["elapsed_seconds"],
