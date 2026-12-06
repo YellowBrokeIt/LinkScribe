@@ -2,7 +2,7 @@
 from copy import deepcopy
 import pytest
 
-from test_greek_summary_extractive_recovery import exposed_case
+from test_greek_summary_extractive_recovery import exposed_case, historical_reducer_case
 from test_greek_summary_length_recovery import evaluator, length_failure, result, run_summary
 from test_greek_financial_reduction import CHOICES, QUOTE_NOTE, FINANCE
 import enhancements as e
@@ -22,7 +22,7 @@ SCHEDULE = ('Την ίδια ώρα επιβεβαιώθηκε η αίθουσα
 
 
 def test_actual_short_singleton_is_not_reduced_when_larger_group_follows(monkeypatch):
-    case = exposed_case()
+    case = historical_reducer_case()
     segments, events, selected, reductions = case['segments'], [], [], []
     original = deepcopy(segments)
     def respond(phase, request):
