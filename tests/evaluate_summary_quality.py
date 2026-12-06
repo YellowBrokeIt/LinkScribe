@@ -827,6 +827,7 @@ def synthesis_inputs_preserved(chunks, effective):
                     and any(word.startswith(("αντικατέστησ", "αντικαθιστ")) for word in words)):
                 retained.add(note)
         previous_reductions = set()
+        stalled = set()
         for round_index in range(13):
             joined = "\n\n".join(notes)
             if len(joined.encode("utf-8")) <= budget:
@@ -884,9 +885,6 @@ def synthesis_inputs_preserved(chunks, effective):
                     count = next((i for i in range(1, len(group) + 1)
                                   if len("\n\n".join(group[:i]).encode("utf-8")) >= needed), len(group))
                     group, untouched = group[:count], group[count:]
-                event = effective[cursor]
-                if event.get("phase") != "reduce" or user(event) != "\n\n".join(group):
-                    return False
                 # A compact reduction that was already active before this
                 # request must change its task on a repeated singleton. For
                 # the first compact recovery (after a failed ordinary call),
@@ -895,6 +893,13 @@ def synthesis_inputs_preserved(chunks, effective):
                                     or item["request"].get("format") == expected_greek_reduction_schema()
                                     for item in effective[:cursor])
                 recompress = prior_compact and len(group) == 1 and group[0] in previous_reductions
+                attempt = (tuple(group), recompress)
+                if prior_compact and attempt in stalled:
+                    reduced.extend(group + untouched)
+                    continue
+                event = effective[cursor]
+                if event.get("phase") != "reduce" or user(event) != "\n\n".join(group):
+                    return False
                 try:
                     note = observed_note(event, recompress=recompress)
                 except CompactReductionFactAtLimit:
@@ -903,6 +908,13 @@ def synthesis_inputs_preserved(chunks, effective):
                         if notes.count(note) != 1:
                             return False
                         retained.add(note)
+                else:
+                    if (event["request"].get("format") == expected_greek_reduction_schema()
+                            and len(note.encode("utf-8")) >= len(user(event).encode("utf-8"))):
+                        stalled.add(attempt)
+                        reduced.extend(group + untouched)
+                        cursor += 1
+                        continue
                 reduced.append(note)
                 completed_reductions.add(note)
                 reduced.extend(untouched)
