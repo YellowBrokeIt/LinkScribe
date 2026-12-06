@@ -9,7 +9,14 @@ from pathlib import Path
 import re
 import shutil
 
-MODELS = ('tiny', 'base', 'small', 'large-v3-turbo')
+# Hub cache directory names for the supported Faster-Whisper aliases.
+MODEL_REPOS = {
+    'tiny': 'models--Systran--faster-whisper-tiny',
+    'base': 'models--Systran--faster-whisper-base',
+    'small': 'models--Systran--faster-whisper-small',
+    'large-v3-turbo': 'models--mobiuslabsgmbh--faster-whisper-large-v3-turbo',
+}
+MODELS = tuple(MODEL_REPOS)
 REQUIRED = ('config.json', 'model.bin', 'tokenizer.json')
 OPTIONAL = ('preprocessor_config.json',)
 COPY_MANIFEST = 'linkscribe-speech-cache.json'
@@ -61,7 +68,7 @@ def verify_copy(size: str, root: Path) -> Path:
         raise ValueError('Invalid portable speech cache manifest.')
     repo, revision, files = manifest.get('repo'), manifest.get('revision'), manifest.get('files')
     if (manifest.get('format') != 1 or manifest.get('model') != size
-            or not isinstance(repo, str) or not REPO_NAME.fullmatch(repo)
+            or repo != MODEL_REPOS[size]
             or not isinstance(revision, str) or not REVISION.fullmatch(revision)
             or not isinstance(files, dict) or not set(REQUIRED).issubset(files)
             or any(name not in REQUIRED + OPTIONAL and not VOCABULARY.fullmatch(name) for name in files)
@@ -85,6 +92,8 @@ def copy_cache(size: str, snapshot: Path, destination: Path) -> Path:
     if size not in MODELS:
         raise ValueError('Unsupported LinkScribe speech model.')
     repo, revision = cache_layout(snapshot)
+    if repo != MODEL_REPOS[size]:
+        raise ValueError('Cached repository does not match the requested speech model.')
     files = snapshot_files(snapshot)
     if destination.resolve().is_relative_to(snapshot.parent.parent.parent.resolve()):
         raise ValueError('Choose a new cache directory outside the source cache.')
