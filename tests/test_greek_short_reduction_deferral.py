@@ -17,6 +17,8 @@ REJECTED = [
     'Προτείνεται να χρησιμοποιηθεί η εικόνα για την αποδοχή των στοιχείων.',
 ]
 CAPTION = '[speaker="Speaker 1"] Στις λεζάντες θα περιγραφόταν ό,τι μπορούσε να υποστηριχθεί από την εικόνα και τα συνοδευτικά στοιχεία.'
+SCHEDULE = ('Την ίδια ώρα επιβεβαιώθηκε η αίθουσα ανάγνωσης του συλλόγου για τις 3 Νοεμβρίου στις 17:30. '
+            'Αυτή ήταν η τελική ημερομηνία και ώρα και αντικαθιστούσε την αρχική πρόταση της 26ης Οκτωβρίου.')
 
 
 def test_actual_short_singleton_is_not_reduced_when_larger_group_follows(monkeypatch):
@@ -34,6 +36,7 @@ def test_actual_short_singleton_is_not_reduced_when_larger_group_follows(monkeyp
             return result(notes=note, chapter_title='Ενότητα')
         if phase == 'reduce':
             reductions.append(user)
+            assert SCHEDULE not in user
             if len(reductions) == 1:
                 assert len(user.encode()) == 923
                 return result(notes=FIRST_FACTS)
@@ -42,10 +45,10 @@ def test_actual_short_singleton_is_not_reduced_when_larger_group_follows(monkeyp
             assert len(user.encode()) > 300 and CAPTION not in user
             # Synthetic replies only for changed inputs. Retain two explicit
             # facts here to exercise bounded synthesis, not to grade meaning.
-            return result(notes=['Δύο εθελοντές επιβεβαίωσαν, τρεις δεν είχαν οριστικοποιήσει ώρα.',
-                                 'Η αίθουσα επιβεβαιώθηκε για 3 Νοεμβρίου στις 17:30.'])
+            return result(notes=['Δύο εθελοντές διαθέσιμοι, τρεις εκκρεμούν.',
+                                 'Μεγαλύτερα γράμματα.'])
         assert phase == 'synthesis'
-        assert CAPTION in user and FINANCE in user
+        assert CAPTION in user and FINANCE in user and SCHEDULE in user
         assert not any(fact in user for fact in REJECTED)
         assert len(user.encode()) <= 3200
         return result(summary='Η παρουσίαση εκκρεμεί.', key_points=['Το όριο ήταν €215.'])
@@ -56,14 +59,15 @@ def test_actual_short_singleton_is_not_reduced_when_larger_group_follows(monkeyp
     assert evaluator.source_requests_preserve_source(case, chunks, events)
     effective = evaluator.effective_summary_requests(case, events, chunks)
     assert evaluator.synthesis_inputs_preserved(chunks, effective)
-    bad = deepcopy(effective)
-    final = bad[-1]['request']['messages'][-1]
-    final['content'] = final['content'].replace(CAPTION, '')
-    assert not evaluator.synthesis_inputs_preserved(chunks, bad)
+    for removed in (CAPTION, SCHEDULE):
+        bad = deepcopy(effective)
+        final = bad[-1]['request']['messages'][-1]
+        final['content'] = final['content'].replace(removed, '')
+        assert not evaluator.synthesis_inputs_preserved(chunks, bad)
 
 
 @pytest.mark.parametrize('kind,expected', [
-    ('exact_capacity', True), ('insufficient', False), ('protected', False),
+    ('exact_capacity', True), ('partial_capacity', True), ('no_capacity', False), ('protected', False),
     ('ambiguous', False), ('unbound', False), ('oversized', False),
     ('multiple', False), ('no_excess', False), ('combined', True),
 ])
@@ -74,8 +78,10 @@ def test_deferral_requires_short_unique_source_and_estimated_later_capacity(kind
     selections = [(note, note, note)]
     later = [(['β' * 200], False)]
     excess = 100
-    if kind == 'insufficient':
+    if kind == 'partial_capacity':
         excess = 101
+    elif kind == 'no_capacity':
+        later = [(['β' * 150], False)]
     elif kind == 'protected':
         later[0] = (later[0][0], True)
     elif kind == 'ambiguous':
@@ -92,3 +98,18 @@ def test_deferral_requires_short_unique_source_and_estimated_later_capacity(kind
     elif kind == 'combined':
         later = [(['β' * 100, 'γ' * 75], False), (['δ' * 174], False)]
     assert e._compact_defer_short_selection(group, later, selections, excess) is expected
+
+
+@pytest.mark.parametrize('text,expected', [
+    (SCHEDULE, True),
+    ('Στις 2 Μαΐου στις 09:00. Η τελική ημερομηνία αντικατέστησε την 1η Μαΐου.', True),
+    (SCHEDULE.replace('17:30', '25:30'), False),
+    (SCHEDULE.replace('26ης Οκτωβρίου', '3 Νοεμβρίου'), False),
+    (SCHEDULE.replace('αντικαθιστούσε', 'συζητούσε'), False),
+    (SCHEDULE.replace('τελική ημερομηνία', 'προσωρινή ημερομηνία'), False),
+    (SCHEDULE[:-1], False),
+    ('«' + SCHEDULE + '»', False),
+])
+def test_exact_schedule_protection_requires_explicit_distinct_dates_and_clock(text, expected):
+    assert e._corrected_schedule_source_note(text, text) is expected
+    assert not e._corrected_schedule_source_note(text, text + ' ' + text)

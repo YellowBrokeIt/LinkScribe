@@ -737,6 +737,17 @@ def synthesis_inputs_preserved(chunks, effective):
             words = re.findall(r"\w+", unicodedata.normalize("NFC", excerpt).casefold())
             if len(amounts) >= 2 and set(words).intersection({"δεν", "δε", "ούτε", "χωρίς", "μην", "μη"}):
                 retained.add(note)
+            # Independently identify a complete explicit date correction.
+            normalized = unicodedata.normalize("NFC", excerpt.casefold())
+            month_names = "ιανουαρίου φεβρουαρίου μαρτίου απριλίου μαΐου ιουνίου ιουλίου αυγούστου σεπτεμβρίου οκτωβρίου νοεμβρίου δεκεμβρίου".split()
+            dates = {(int(m[1]), m[2]) for m in re.finditer(
+                r"(?<!\w)([0-9]{1,2})(?:ησ|η|ου|ο)?\s+(\w+)", normalized)
+                if 1 <= int(m[1]) <= 31 and m[2] in month_names}
+            if (len(dates) >= 2
+                    and re.search(r"(?<![\w:])(?:[01]?[0-9]|2[0-3]):[0-5][0-9](?![\w:])", normalized)
+                    and re.search(r"(?<!\w)(?:τελικ[ήης]|οριστικ[ήης])\s+ημερομηνία", normalized)
+                    and any(word.startswith(("αντικατέστησ", "αντικαθιστ")) for word in words)):
+                retained.add(note)
         for _ in range(12):
             joined = "\n\n".join(notes)
             if len(joined.encode("utf-8")) <= budget:
@@ -760,14 +771,14 @@ def synthesis_inputs_preserved(chunks, effective):
                 remaining = [note for later in groups[index:] for note in later]
                 projected_size = len("\n\n".join(reduced + remaining).encode("utf-8"))
                 # Independently derive deferral of a small exact selection
-                # when a later unprotected group can amortize the reduction.
+                # when a later unprotected group has partial compression headroom.
                 later_capacity = sum(max(0, len("\n\n".join(later).encode("utf-8")) - 300)
                                      for later in groups[index + 1:]
                                      if not (len(later) == 1 and later[0] in retained))
                 defer_short = (bool(retained) and projected_size > budget and len(group) == 1
                                and len(group[0].encode("utf-8")) <= 300
                                and sum(entry[0] == group[0] for entry in selected) == 1
-                               and later_capacity >= projected_size - budget)
+                               and later_capacity > 0)
                 if (len(group) == 1 and group[0] in retained) or defer_short or (retained and projected_size <= budget):
                     reduced.extend(group)
                     continue

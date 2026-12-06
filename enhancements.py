@@ -2886,7 +2886,7 @@ def summarize_segments(segments: list[dict[str, Any]],
             chapters.append({"start": start, "title": title})
             chapter_starts.add(start)
 
-    # A qualified source statement with two different explicit amounts can
+    # A qualified financial statement or explicit schedule correction can
     # be corrupted even by a structurally valid compact reduction. Keep such
     # exact selections intact, just as with recovered quotation context.
     # The existing overall input and progress limits still apply.
@@ -2896,7 +2896,8 @@ def summarize_segments(segments: list[dict[str, Any]],
         retained_contexts.update(
             note for note, excerpt, original in selected_contexts
             if counts[note] == bindings[note] == 1
-            and _qualified_financial_source_note(excerpt, original)
+            and (_qualified_financial_source_note(excerpt, original)
+                 or _corrected_schedule_source_note(excerpt, original))
         )
 
     reduction_rounds = 0
@@ -3360,6 +3361,29 @@ def _qualified_financial_source_note(excerpt: str, original: str) -> bool:
         unicodedata.normalize("NFC", excerpt).casefold())))
 
 
+def _corrected_schedule_source_note(excerpt: str, original: str) -> bool:
+    """Keep exact confirmed schedule corrections rather than compress them.
+
+    Require a complete unique unquoted selection, an explicit clock time,
+    distinct calendar dates and explicit correction language. This does not
+    infer a date from a recording offset or claim that an event occurred.
+    """
+    if (not excerpt or original.count(excerpt) != 1
+            or re.search(r'[«»“”„‟"‘]', original)
+            or not excerpt.endswith(".") or excerpt.endswith("..")):
+        return False
+    text = unicodedata.normalize("NFC", excerpt.casefold())
+    months = (r"ιανουαρίου|φεβρουαρίου|μαρτίου|απριλίου|μαΐου|ιουνίου|"
+              r"ιουλίου|αυγούστου|σεπτεμβρίου|οκτωβρίου|νοεμβρίου|δεκεμβρίου")
+    dates = {(int(day), month) for day, month in re.findall(
+        rf"(?<!\w)([0-9]{{1,2}})(?:ησ|η|ου|ο)?\s+({months})(?!\w)", text)
+        if 1 <= int(day) <= 31}
+    return (len(dates) >= 2
+            and bool(re.search(r"(?<![\w:])(?:[01]?[0-9]|2[0-3]):[0-5][0-9](?![\w:])", text))
+            and bool(re.search(r"(?<!\w)(?:τελικ[ήης]|οριστικ[ήης])\s+ημερομηνία", text))
+            and bool(re.search(r"(?<!\w)αντικα(?:τέστησ|θιστ)\w*", text)))
+
+
 def _compact_selected_note_text(note: str) -> str:
     """Separate the recording offset from an already validated exact choice."""
     match = re.match(r"\[-?[0-9]+\.[0-9]s\] ", note)
@@ -3692,17 +3716,18 @@ def _summary_reduction_groups(notes: list[str], retained_contexts: set[str]):
 
 def _compact_defer_short_selection(group: list[str], later_groups,
                                    selections: list[tuple[str, str, str]], excess: int) -> bool:
-    """Keep a short exact selection if later groups have estimated headroom.
+    """Keep a short exact selection while a larger later group can shrink.
 
     This is only a planning estimate, not a bound on generated output. Actual
     byte counts, unchanged progress checks and subsequent rounds still govern.
-    Never count an already protected group as available compression capacity.
+    Try partial headroom first; subsequent bounded rounds may still reduce
+    a short note if necessary. Never count protected groups as capacity.
     """
     if (excess <= 0 or len(group) != 1 or len(group[0].encode("utf-8")) > 300
             or sum(note == group[0] for note, _, _ in selections) != 1):
         return False
-    return sum(max(0, len("\n\n".join(later).encode("utf-8")) - 300)
-               for later, fixed in later_groups if not fixed) >= excess
+    return any(len("\n\n".join(later).encode("utf-8")) > 300
+               for later, fixed in later_groups if not fixed)
 
 
 def _compact_reduction_prefix(group: list[str], excess: int) -> int:
