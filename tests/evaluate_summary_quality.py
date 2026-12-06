@@ -862,6 +862,19 @@ def synthesis_inputs_preserved(chunks, effective):
                 groups.append(group)
             reduced = []
             completed_reductions = set()
+            deferred = False
+            wider = False
+            previous_stalls = len(stalled)
+            previous_retained = len(retained)
+            def eligible_prefix(group, projected_size):
+                needed = projected_size - budget + 300
+                start = next((i for i in range(1, len(group) + 1)
+                              if len("\n\n".join(group[:i]).encode()) >= needed), len(group))
+                for i in range(start, len(group) + 1):
+                    prefix = tuple(group[:i])
+                    if (prefix, i == 1 and prefix[0] in previous_reductions) not in stalled:
+                        return i
+                return None
             for index, group in enumerate(groups):
                 remaining = [note for later in groups[index:] for note in later]
                 projected_size = len("\n\n".join(reduced + remaining).encode("utf-8"))
@@ -869,21 +882,27 @@ def synthesis_inputs_preserved(chunks, effective):
                 # when a later unprotected group has partial compression headroom.
                 later_capacity = sum(max(0, len("\n\n".join(later).encode("utf-8")) - 300)
                                      for later in groups[index + 1:]
-                                     if not (len(later) == 1 and later[0] in retained))
+                                     if not (len(later) == 1 and later[0] in retained)
+                                     and eligible_prefix(later, projected_size) is not None)
                 defer_short = (bool(retained) and projected_size > budget and len(group) == 1
                                and len(group[0].encode("utf-8")) <= 300
                                and sum(entry[0] == group[0] for entry in selected) == 1
                                and later_capacity > 0)
-                if (len(group) == 1 and group[0] in retained) or defer_short or (retained and projected_size <= budget):
+                fixed = len(group) == 1 and group[0] in retained
+                deferred |= defer_short and not fixed
+                if fixed or defer_short or (retained and projected_size <= budget):
                     reduced.extend(group)
                     continue
                 untouched = []
                 if retained:
                     # Derive the permitted shortest whole-note prefix directly
                     # from the observed notes, including UTF-8 separators.
-                    needed = projected_size - budget + 300
-                    count = next((i for i in range(1, len(group) + 1)
-                                  if len("\n\n".join(group[:i]).encode("utf-8")) >= needed), len(group))
+                    # No retained groups exist before compact mode; reconstruct
+                    # the changed-input choice rather than trust the request.
+                    count = eligible_prefix(group, projected_size)
+                    if count is None:
+                        reduced.extend(group)
+                        continue
                     group, untouched = group[:count], group[count:]
                 # A compact reduction that was already active before this
                 # request must change its task on a repeated singleton. For
@@ -912,6 +931,7 @@ def synthesis_inputs_preserved(chunks, effective):
                     if (event["request"].get("format") == expected_greek_reduction_schema()
                             and len(note.encode("utf-8")) >= len(user(event).encode("utf-8"))):
                         stalled.add(attempt)
+                        wider |= bool(untouched)
                         reduced.extend(group + untouched)
                         cursor += 1
                         continue
@@ -920,6 +940,9 @@ def synthesis_inputs_preserved(chunks, effective):
                 reduced.extend(untouched)
                 cursor += 1
             if len("\n\n".join(reduced).encode("utf-8")) >= len(joined.encode("utf-8")):
+                if (reduced == notes and (deferred or wider)
+                        and (len(stalled) > previous_stalls or len(retained) > previous_retained)):
+                    continue
                 return False
             notes = reduced
             previous_reductions = (previous_reductions | completed_reductions) & set(notes)
