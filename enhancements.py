@@ -3202,8 +3202,13 @@ def summarize_segments(segments: list[dict[str, Any]],
             except _CompactReductionFactAtLimit:
                 # Discard both generated facts. When every input note is an
                 # independently bound exact-source selection, retain complete
-                # original numeric evidence rather than a cap-saturated reply.
+                # source evidence rather than a cap-saturated reply.
                 note = _recover_compact_reduction(group, selected_contexts)
+                if len(group) == 1:
+                    if notes.count(note) != 1:
+                        raise
+                    # No repeated inference on this failed exact-source rewrite.
+                    retained_contexts.add(note)
             compressed.append(note)
             completed_reductions.add(note)
             compressed.extend(untouched)
@@ -3812,14 +3817,15 @@ def _recover_compact_reduction(group: list[str],
                                selections: list[tuple[str, str, str]]) -> str:
     """Bounded extractive fallback; never consume the failed generated facts.
 
-    All inputs must be unique whole-source map selections. Retain every
-    digit-bearing selection, then additional whole selections if they fit.
-    Count digits in speech, not speaker labels. This is a lossy reduction,
-    not a semantic guarantee. Keep original order and attribution, and do
-    not increase the two-fact reducer's effective character budget.
+    All inputs must be unique whole-source map selections. A single complete
+    bounded selection can survive unchanged; larger groups must shrink and
+    retain every digit-bearing selection, then additional whole selections
+    if they fit. Count digits in speech, not speaker labels. Keep original
+    order and attribution within the two-fact character budget. This is not
+    a semantic guarantee.
     """
     error = "Ollama did not return complete compact summary reduction facts."
-    if len(group) < 2 or len(set(group)) != len(group):
+    if not group or len(set(group)) != len(group):
         raise EnhancementError(error)
     required = set()
     for i, note in enumerate(group):
@@ -3834,6 +3840,11 @@ def _recover_compact_reduction(group: list[str],
             raise EnhancementError(error)
         if any(char.isdecimal() for char in excerpt):
             required.add(i)
+    # A failed rewrite of a single complete source selection can be kept
+    # verbatim. It cannot itself shrink; the caller must still make progress
+    # elsewhere in the round and fit the unchanged synthesis budget.
+    if len(group) == 1 and len(group[0]) <= 199:
+        return _summary_note({"notes": group[0]}, MAX_SUMMARY_REDUCED_NOTE_BYTES)
     if not required:
         raise EnhancementError(error)
 
