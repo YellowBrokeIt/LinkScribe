@@ -1,4 +1,4 @@
-"""Replay rejected singleton compression; only later responses are synthetic."""
+"""Replay rejected singleton compression; successful alternatives are synthetic."""
 from copy import deepcopy
 
 import enhancements as e
@@ -26,6 +26,7 @@ EXTRA = [
 def test_failed_exact_singleton_preserved_without_reusing_generated_facts(monkeypatch, progress):
     case = exposed_case()
     segments, events, reductions = case['segments'], [], []
+    reduction_requests = set()
     original = deepcopy(segments)
     monkeypatch.setenv('LINKSCRIBE_OLLAMA_THREADS', '4')
     assert len(REJECTED[0]) == 100
@@ -43,23 +44,33 @@ def test_failed_exact_singleton_preserved_without_reusing_generated_facts(monkey
             return result(notes=note, chapter_title=title)
         if phase == 'reduce':
             index = len(reductions)
+            request_key = (request['messages'][0]['content'], user)
+            assert request_key not in reduction_requests
+            reduction_requests.add(request_key)
             reductions.append(user)
             recorded = REDUCERS + EXTRA
             if index < len(recorded):
                 expected, facts = recorded[index]
                 assert digest(request) == expected
+                if progress and index == len(REDUCERS):
+                    # Counterfactual successful recompression of the first note.
+                    # The failure branch below still replays the actual stalled reply.
+                    facts = ['Κλειώ: ψηφιακό φωτοαρχείο συλλόγου, 96 αρχεία, σχεδιαζόμενη δημόσια παρουσίαση.']
                 return result(notes=facts)
             # The captured run stopped at the rejected singleton. These three
             # later bounded reductions are controlled, synthetic responses.
             synthetic = [
                 (REDUCERS[1][1], ['Ζητήθηκαν μεγαλύτερα γράμματα και έντυπα για ευανάγνωστο υλικό.']),
                 (REDUCERS[2][1], ['Δημόσια επιλογή 54 εικόνων, ιδιωτικό αρχείο 72 φωτογραφιών.']),
-                (REDUCERS[0][1], ['Παραλήφθηκαν 96 αρχεία, σχεδιαζόταν δημόσια παρουσίαση.']),
+                (['Κλειώ: ψηφιακό φωτοαρχείο συλλόγου, 96 αρχεία, σχεδιαζόμενη δημόσια παρουσίαση.'], ['Κλειώ: 96 αρχεία για δημόσια παρουσίαση ψηφιακού φωτοαρχείου.']),
             ]
             source, facts = synthetic[index - len(recorded)]
             assert user == ' '.join(source)
             return result(notes=facts if progress else source)
-        assert phase == 'synthesis' and len(user.encode()) == 3183
+        assert phase == 'synthesis' and len(user.encode()) == 3193
+        assert 'Κλειώ: 96 αρχεία για δημόσια παρουσίαση ψηφιακού φωτοαρχείου.' in user
+        assert 'Ζητήθηκαν μεγαλύτερα γράμματα και έντυπα για ευανάγνωστο υλικό.' in user
+        assert 'Δημόσια επιλογή 54 εικόνων, ιδιωτικό αρχείο 72 φωτογραφιών.' in user
         assert user.count(CAPTION) == 1 and user.count(CONTRAST) == 1
         assert not any(fact in user for fact in REJECTED)
         return result(summary='Συνθετική δοκιμή.', key_points=['Όχι αξιολόγηση μοντέλου.'])
