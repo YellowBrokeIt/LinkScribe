@@ -1392,6 +1392,7 @@ def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, 
     _check_translation_read_aloud(segments, results, source, target)
     _check_translation_original_recording(segments, results, source, target)
     _check_translation_greek_name_roles(segments, results, source, target)
+    _check_translation_english_greek_names(segments, results, source, target)
     _check_translation_weekdays([item["text"] for item in segments],
                                 [item["text"] for item in results], source, target)
     if any(_literal_answer_conflict(before["text"], after["text"], source, target)
@@ -1537,6 +1538,52 @@ def _check_translation_read_aloud(segments, results, source, target):
             )
 
 
+# Explicit Greek-origin names written in Latin script. This is intentionally a
+# small, observed-confusion guard, not general named-entity recognition.
+# Other source spellings (including English equivalents) make a peer ambiguous.
+_EN_EL_NAME_FORMS = (
+    (r"\b(?:giannis|yiannis|yannis|yanis|ioannis)\b",
+     r"\b(?:giannis|yiannis|yannis|yanis|ioannis|john|γιαννη[σ]?|γιανη[σ]?|ιωαννη[σ]?)\b",
+     "Γιάννης / Ιωάννης"),
+    (r"\b(?:antonios|antonis)\b",
+     r"\b(?:antonios|antonis|antonio|antoniou|anthony|anton|αντωνι[οω](?:σ|υ)?|αντωνη[σ]?)\b",
+     "Αντώνιος / Αντώνης"),
+)
+
+
+def _english_greek_name_guidance(texts: list[str]) -> str:
+    hints = []
+    for source_pattern, _forms, greek in _EN_EL_NAME_FORMS:
+        names = {m.group() for text in texts
+                 for m in re.finditer(source_pattern, text, re.IGNORECASE)}
+        if names:
+            hints.append(f"{', '.join(sorted(names))} = {greek}")
+    if not hints:
+        return ""
+    return ("Preserve the following personal names in each individual entry: "
+            + "; ".join(hints) + ". Use natural Greek case endings; never substitute a different person. ")
+
+
+def _check_translation_english_greek_names(segments, results, source, target):
+    """Reject explicit peer substitution, not pronouns or unrecognized spellings."""
+    if source != "en" or target != "el" or len(segments) != len(results):
+        return
+    all_source = _normalized_duration_text("\n".join(item["text"] for item in segments))
+    for index, (source_pattern, forms, _greek) in enumerate(_EN_EL_NAME_FORMS):
+        peer_forms = _EN_EL_NAME_FORMS[1 - index][1]
+        if re.search(peer_forms, all_source):
+            continue  # Both people may legitimately be discussed.
+        for before, after in zip(segments, results):
+            original = _normalized_duration_text(before["text"])
+            translated = _normalized_duration_text(after["text"])
+            if (re.search(source_pattern, original) and re.search(peer_forms, translated)
+                    and not re.search(forms, translated)):
+                raise EnhancementError(
+                    "The translation substituted a different personal name in a Greek entry. "
+                    "It was not saved as a completed translation; the original transcript remains available."
+                )
+
+
 def _translation_context_guidance(segments: list[dict[str, Any]], source: str | None,
                                   target: str) -> str:
     """Add narrow bilingual terminology notes only when the source context warrants them.
@@ -1571,6 +1618,7 @@ def _translation_context_guidance(segments: list[dict[str, Any]], source: str | 
             "Preserve the storage action and its negation. "
         )
     if source == "en" and target == "el":
+        guidance.append(_english_greek_name_guidance([segment["text"] for segment in segments]))
         has_video_recording = any(
             re.search(r"\b(?:record|records|recorded|recording|film|films|filmed)\b", text)
             and re.search(r"\b(?:video|videos|clip|clips)\b", text)
