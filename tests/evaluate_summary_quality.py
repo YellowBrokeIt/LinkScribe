@@ -741,38 +741,60 @@ def synthesis_inputs_preserved(chunks, effective):
         maps = effective[:cursor]
         if len(maps) != cursor or any(event.get("phase") != "map" for event in maps):
             return False
-        notes = [observed_note(event, group) for event, group in zip(maps, chunks)]
-        # Recover provenance only for exact enum selections, not generated notes.
+        notes = []
         selected = []
-        for note, event, group in zip(notes, maps, chunks):
-            spec = event["request"].get("format", {}).get("properties", {}).get("notes", {})
-            if "enum" not in spec:
-                continue
-            raw = json.loads(event["response_json"]["message"]["content"])["notes"]
-            matches = []
-            for part in group:
-                prefix = expected_source_request([{**part, "text": ""}])
-                if raw.startswith(prefix) and raw[len(prefix):] in part["text"]:
-                    matches.append((raw[len(prefix):], part["text"]))
-            if len(matches) == 1:
-                selected.append((note, *matches[0]))
-        # Independently identify only the original context recovered from
-        # truncated compact maps, not arbitrary notes containing quotation marks.
-        retained = {note for note, event in zip(notes, maps)
-                    if event["request"].get("format", {}).get("properties", {}).get("notes", {}).get("maxLength") == 220
-                    and compact_note_at_unfinished_limit(json.loads(event["response_json"]["message"]["content"])["notes"])}
-        # Independently bind each recovered quotation to a whole source
-        # group. The optional near-fit projection removes only source timing
-        # prefixes (not speaker annotations or timestamp-like speech).
+        retained = set()
         quote_bindings = []
-        for note, event, group in zip(notes, maps, chunks):
+        for event, group in zip(maps, chunks):
+            note = observed_note(event, group)
             spec = event["request"].get("format", {}).get("properties", {}).get("notes", {})
-            if (spec.get("maxLength") == 220 and "enum" not in spec
-                    and compact_note_at_unfinished_limit(json.loads(event["response_json"]["message"]["content"])["notes"])
-                    and note == expected_quote_context(group)):
-                plain = "\n".join(expected_source_request([part])[len(f"[{part['start']:.1f}s] "):]
-                                  for part in group)
-                quote_bindings.append((note, plain))
+            if "enum" in spec:
+                # Independently locate exact enum excerpts by their source
+                # position. Admit one overlooked, unambiguous consent contrast,
+                # without inventing a statement or dropping a disjoint choice.
+                positions = {}
+                for value in spec["enum"]:
+                    locations = []
+                    for index, part in enumerate(group):
+                        prefix = expected_source_request([{**part, "text": ""}])
+                        if not value.startswith(prefix):
+                            continue
+                        speech = value[len(prefix):]
+                        original = part["text"]
+                        if speech and original.count(speech) == 1:
+                            rendered = value[len(f"[{part['start']:.1f}s] "):]
+                            locations.append((index, original.index(speech), rendered, speech, original))
+                    if len(locations) == 1:
+                        positions[value] = locations[0]
+                raw = json.loads(event["response_json"]["message"]["content"])["notes"]
+                chosen = positions.get(raw)
+                if chosen is None:
+                    notes.append(note)
+                    continue
+                options = [entry for entry in positions.values()
+                           if not any(mark in entry[4] for mark in '«»“”„‟"‘')
+                           and expected_permission_count_contrast(entry[3])]
+                expected = [chosen]
+                if len(options) == 1:
+                    extra = options[0]
+                    if chosen[0] == extra[0] and extra[3] in chosen[3]:
+                        pass
+                    elif chosen[0] == extra[0] and chosen[3] in extra[3]:
+                        expected = [extra]
+                    else:
+                        expected.append(extra)
+                for entry in sorted(expected, key=lambda item: item[:2]):
+                    notes.append(entry[2])
+                    selected.append(entry[2:])
+            else:
+                notes.append(note)
+                if (spec.get("maxLength") == 220
+                        and compact_note_at_unfinished_limit(json.loads(event["response_json"]["message"]["content"])["notes"])
+                        and note == expected_quote_context(group)):
+                    retained.add(note)
+                    plain = "\n".join(expected_source_request([part])[len(f"[{part['start']:.1f}s] "):]
+                                      for part in group)
+                    quote_bindings.append((note, plain))
         # Independently identify whole exact selections with two different
         # explicit amounts and a negative qualification. Generated notes and
         # ambiguous or quoted source material do not qualify.
