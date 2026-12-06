@@ -140,13 +140,27 @@ ARCHIVE_SOURCE = 'Before closing the meeting, Maria read the schedule again. The
 ARCHIVE_FIRST = 'Πριν κλείσει η συνάντηση, η Μαρία ανάγνει ξανά το πρόγραμμα. Η πρώτη ανάλυση ήταν προγραμματισμένη για το 14 Ιουνίου, όχι για το 4 Ιουνίου. Δύο εθελοντές θα συγκρίναν το αρχικό, το μέσο και το τέλος της κάθε μεγάλης επίσκεψης, ώστε να δεν παραλείψει ένα τελικό παράγραφο. Αν το συμπλήρωμα είπε ότι η άδεια έχθηκε ότι έχει επιτραπεί, θα το διορθώσουν πριν παρουσιαστεί στη Σοφία.\n\nΗ τελική απόφαση αφορούσε το φάκελο LA-27. Θα παραμείνει προσωπικό μέχρι να επιβεβαιώσει η Σοφία την αποδοχή του. Αν δεν απαντήσει, ο ομαδικός θα αποφασίσει να αναβάλλει τη δημοσίευση αντί να ερμηνεύσει την αποκλεισμένη ως συμφωνία. Η τελευταία συνάντηη θα ξεκινήσει στις 16:30, και η Μαρία θα φέρει το κόκκινο κουτί. Η συνάντηση έληξε χωρίς άδεια δημοσίευσης οποιουδήποτε πρόσθετου επισκεψήματος.'
 ARCHIVE_FAILED_RETRY = ['Πριν κλείσει η συνάντηση, Μαρία ανάγνωσε ξανά το πρόγραμμα.', 'Η πρώτη αναζήτηση ήταν προγραμματισμένη για το 14 Ιουνίου, όχι για το 4 Ιουνίου.']
 
-def test_actual_archive_retry_isolates_second_paragraph(monkeypatch):
+def test_actual_archive_color_retry_rechecks_damaged_neighbor(monkeypatch):
     first, second = ARCHIVE_FIRST.split('\n\n')
-    # Synthetic minimal color repair only; not a semantic-quality approval.
+    # The previously admitted neighbor mistranslated interview as visit.
+    # A color-only repair must not preserve that now-detected corruption.
     corrected = second.replace('κόκκινο κουτί', 'κίτρινο κουτί')
-    calls = install(monkeypatch, [[ARCHIVE_FIRST], [corrected]])
-    result = ai.translate_segments(segments([ARCHIVE_SOURCE]), 'el', 'en')
-    assert result == segments([first + '\n\n' + corrected])
+    calls = install(monkeypatch, [[ARCHIVE_FIRST], [first, corrected]])
+    with pytest.raises(ai.EnhancementError, match='changed an interview'):
+        ai.translate_segments(segments([ARCHIVE_SOURCE]), 'el', 'en')
+    assert len(calls) == 2
+    assert calls[1]['messages'][1]['content'] == ARCHIVE_SOURCE
+    assert calls[1]['response_schema']['properties']['translations']['maxItems'] == 2
+
+
+def test_actual_archive_color_retry_preserves_admitted_neighbor(monkeypatch):
+    first, second = ARCHIVE_FIRST.split('\n\n')
+    # Synthetic interview and color repairs, not a semantic-quality approval.
+    first = first.replace('επίσκεψης', 'συνέντευξης')
+    second = second.replace('επισκεψήματος', 'συνεντεύξεων')
+    corrected = second.replace('κόκκινο κουτί', 'κίτρινο κουτί')
+    calls = install(monkeypatch, [[first + '\n\n' + second], [corrected]])
+    assert ai.translate_segments(segments([ARCHIVE_SOURCE]), 'el', 'en') == segments([first + '\n\n' + corrected])
     assert len(calls) == 2
     assert ARCHIVE_SOURCE.split('\n\n')[0] not in calls[1]['messages'][1]['content']
     assert ARCHIVE_SOURCE.split('\n\n')[1] in calls[1]['messages'][1]['content']
