@@ -93,10 +93,13 @@ def test_final_guard_also_rejects_near_copy_from_other_backend():
 TRUNCATED_COPY = BROKEN.split("\n\n", 1)[0]
 
 
-def test_actual_truncated_recovery_stops_before_translating_later_fragments(monkeypatch):
-    # The first fragment is the exact observed request. The suffix forces
+def test_actual_truncated_recovery_stops_before_translating_later_segments(monkeypatch):
+    # The first segment is the exact observed request. The next segment forces
     # another request, which must not run after the unrecoverable first reply.
-    source = segments(SOURCE + "\n\n" + SOURCE)
+    # Keep the historical one-entry request exact, with a second separately
+    # timed source segment waiting. Long bilingual segments now use separate
+    # paragraph entries, covered by test_long_translation_paragraph_entries.
+    source = segments(SOURCE, SOURCE)
     before = deepcopy(source)
     assert next(ai._translation_fragments(source[0]["text"], ai.MAX_JSON_TRANSLATION_INPUT_BYTES)).strip() == SOURCE
     calls = install(monkeypatch, [[BROKEN], [TRUNCATED_COPY, GREEK.split("\n\n")[1]], [GREEK]])
