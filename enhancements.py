@@ -4476,6 +4476,46 @@ def _summary_instruction_placeholder(text: str) -> bool:
     ))
 
 
+_DEPENDENT_SUMMARY_POINT = re.compile(
+    r"(?:από\s+(?:τα οποία|τις οποίες|τους οποίους|τον οποίο|την οποία|το οποίο)|"
+    r"of\s+(?:which|whom))\s+", re.IGNORECASE,
+)
+
+
+def _join_attested_summary_points(summary: str, points: list[str]) -> list[str]:
+    """Repair a split relative clause only when the full sentence attests it.
+
+    Never infer a missing antecedent or silently discard a point. Only two
+    consecutive unpunctuated/relative-clause points can be joined, and only
+    when the summary already contains that exact complete sentence. Keep
+    the compact Greek key-point length bound even for ordinary summaries.
+    This is output formatting repair, not independent factual validation.
+    """
+    joined: list[str] = []
+    for point in points:
+        if (joined and _DEPENDENT_SUMMARY_POINT.match(point)
+                and not joined[-1].endswith((".", "!", "?", ";", "…", ":", ","))):
+            previous = joined[-1]
+            # The model capitalizes the fragment as a separate list entry.
+            # Match both spellings, changing no word except initial case.
+            for continuation in (point[0].lower() + point[1:], point):
+                candidate = previous + ", " + continuation
+                if len(candidate) >= 159:
+                    continue
+                if candidate.endswith((".", "!", "?", ";")):
+                    pattern = re.escape(candidate) + r"(?=\s|$)"
+                else:
+                    pattern = re.escape(candidate) + r"[.!?;](?=\s|$)"
+                if re.search(r"(?:^|(?<=[.!?;])\s)" + pattern, summary):
+                    joined[-1] = candidate
+                    break
+            else:
+                joined.append(point)
+        else:
+            joined.append(point)
+    return joined
+
+
 def _summary_result(response: Any, chapters: list[dict[str, Any]]) -> dict[str, Any]:
     if (not isinstance(response, dict) or not isinstance(response.get("summary"), str)
             or not response["summary"].strip() or len(response["summary"]) > 12000
@@ -4498,14 +4538,19 @@ def _summary_result(response: Any, chapters: list[dict[str, Any]]) -> dict[str, 
             _require_summary_content(point)
             if _summary_instruction_placeholder(point):
                 raise EnhancementError("Ollama returned an instruction placeholder instead of a factual key point.")
-        point_keys = [
-            " ".join(re.sub(r"[^\w]+", " ", unicodedata.normalize("NFKC", point).casefold()).split())
-            for point in points
-        ]
-        if len(set(point_keys)) != len(point_keys):
-            raise EnhancementError(
-                "Ollama returned duplicate key points instead of distinct factual statements."
-            )
+        def require_distinct(values):
+            point_keys = [
+                " ".join(re.sub(r"[^\w]+", " ", unicodedata.normalize("NFKC", point).casefold()).split())
+                for point in values
+            ]
+            if len(set(point_keys)) != len(point_keys):
+                raise EnhancementError(
+                    "Ollama returned duplicate key points instead of distinct factual statements."
+                )
+
+        require_distinct(points)
+        points = _join_attested_summary_points(summary, points)
+        require_distinct(points)
     except UnicodeError as exc:
         raise EnhancementError("Ollama returned invalid Unicode in a summary.") from exc
     return {"summary": summary, "key_points": points, "chapters": chapters}
