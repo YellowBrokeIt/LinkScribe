@@ -30,7 +30,7 @@ def test_long_archive_paragraphs_are_independent_entries(monkeypatch):
     assert ai.translate_segments(source, 'el', 'en') == [{**source[0], 'text': expected}]
     assert source == before
     assert [item['text'] for batch in calls for item in batch] == originals
-    assert len(calls) == 4  # same number of ordinary requests as retained parent run
+    assert len(calls) == 8 and all(len(batch) == 1 for batch in calls)
 
 
 def test_long_paragraph_entries_reject_moved_quantities(monkeypatch):
@@ -67,6 +67,8 @@ def test_long_entries_preserve_crlf_and_hard_split_fallback():
 
 
 def test_reference_recovery_rejects_actual_omitted_entry(monkeypatch):
+    # Exercise historical multi-entry framing with the dense isolation disabled.
+    monkeypatch.setattr(ai, "DENSE_TRANSLATION_PARAGRAPH_BYTES", 1000)
     # The complete retry response retained by da685b4, artifact 16015333381.
     # Replayed under changed framing after synthetic initial replies; not a
     # continuous actual inference run.
@@ -96,6 +98,8 @@ def test_reference_recovery_rejects_actual_omitted_entry(monkeypatch):
 
 @pytest.mark.parametrize('outcome', ['translated', 'copied', 'partial', 'number'])
 def test_copied_long_paragraph_batch_changes_retry_protocol(monkeypatch, outcome):
+    # Preserve exact historical multi-entry request and failure assertions.
+    monkeypatch.setattr(ai, "DENSE_TRANSLATION_PARAGRAPH_BYTES", 1000)
     # Exact final two ordinary/retry replies from the 2fba9ca translation
     # artifact 16018284094. Earlier replies use synthetic references; a
     # successful raw response is synthetic, not a new inference result.
@@ -137,3 +141,56 @@ def test_copied_long_paragraph_batch_changes_retry_protocol(monkeypatch, outcome
     assert calls[-1]['messages'][1]['content'] == '\n\n'.join(originals[-2:])
     assert 'ακριβώς 2 παραγράφους' in calls[-1]['messages'][0]['content']
     assert calls[-1]['response_schema'] == calls[-2]['response_schema']
+
+
+@pytest.mark.parametrize('outcome', ['success', 'split_reply', 'wrong_number'])
+def test_dense_paragraph_retry_isolates_source(monkeypatch, outcome):
+    # Actual parent 76233bb, translation artifact 16021256741: the last
+    # ordinary request copied both English paragraphs; the raw retry returned
+    # two pieces of the FIRST paragraph. Earlier and successful responses
+    # below are synthetic references. No new real model execution is implied.
+    source = deepcopy(CASE['segments'])
+    before = deepcopy(source)
+    originals = source[0]['text'].split('\n\n')
+    expected = CASE['reference_translations'][0].split('\n\n')
+    replies = dict(zip(originals, expected))
+    calls = []
+    actual_split = [
+        'Πριν κλείσει η συνέντευξη, η Μαρία ανάγνωσε ξανά το πρόγραμμα. Η πρώτη ανάλυση ήταν προγραμματισμένη για το 14 Ιουνίου, όχι για το 4 Ιουνίου.',
+        'Οι δύο προσωπεύοντες θα συγκρίναν το αρχικό, το μέσο και το τέλος της κάθε μεγάλης συνέντευξης, ώστε να δεν παραλείψει ένα παράγραφο τελικού. Αν η συνοπτική αναφορά είπε ότι η άδεια έχει επιτραπεί όταν έχει μόνο επιτρέπεται, θα το διορθώναν πριν δείξουν το στην Σοφία.'
+    ]
+
+    def reply(payload):
+        calls.append(deepcopy(payload))
+        assert payload['response_schema']['properties']['translations']['maxItems'] == 1
+        wire = payload['messages'][1]['content']
+        if len(calls) == 8:
+            assert wire == originals[-2]
+            assert 'μία πλήρης παράγραφος' in payload['messages'][0]['content']
+            if outcome == 'split_reply':
+                return {'translations': actual_split}
+            if outcome == 'wrong_number':
+                return {'translations': [expected[-2].replace('14', '15')]}
+            return {'translations': [expected[-2]]}
+        items = json.loads(wire.split('JSON input: ', 1)[1])
+        assert len(items) == 1
+        assert len(ai._translation_json([items[0]['text']]).encode()) <= 1000
+        text = items[0]['text']
+        if len(calls) == 7:
+            assert text == originals[-2]
+            return {'translations': [text.replace('for 14 June', 'for :14 June')]}
+        if text == originals[-1].replace('LA-27', '[[LSREF_A]]'):
+            assert len(calls) == 9
+            return {'translations': [expected[-1].replace('LA-27', '[[LSREF_A]]')]}
+        return {'translations': [replies[text]]}
+
+    monkeypatch.setattr(ai, '_ollama', reply)
+    if outcome == 'success':
+        assert ai.translate_segments(source, 'el', 'en') == [{**source[0], 'text': CASE['reference_translations'][0]}]
+        assert len(calls) == 9
+        assert originals[-1].replace('LA-27', '[[LSREF_A]]') in calls[-1]['messages'][1]['content']
+    else:
+        with pytest.raises(ai.EnhancementError, match='expected number|numeric value'):
+            ai.translate_segments(source, 'el', 'en')
+        assert len(calls) == 8
+    assert source == before
