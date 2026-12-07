@@ -3176,12 +3176,16 @@ def summarize_segments(segments: list[dict[str, Any]],
                       "Preserve attribution when relevant; do not infer real identities or assign "
                       "unlabeled or uncertain speech to a known speaker. ")
     if len(chunks) == 1:
+        direct_source = " ".join(part["text"] for part in chunks[0])
+        substantial = len(direct_source.strip()) >= 600
         response = _summary_call(
             f"Write a concise factual summary, at most {MAX_SUMMARY_KEY_POINTS} concise key points "
             "and a short chapter title "
-            "directly from this transcript. " + grounding +
-            "The summary must state the important facts in sentences, not merely name the topic. "
-            "Use chapter_title only as a short heading; do not copy it into summary. "
+            "directly from this transcript. " + grounding
+            + ("The summary must state the important facts in sentences, not the entire transcript. "
+               if substantial else
+               "The summary must state the important facts in sentences, not merely name the topic. ")
+            + "Use chapter_title only as a short heading; do not copy it into summary. "
             "Return only JSON matching the supplied schema.",
             _summary_excerpt(chunks[0]),
             response_schema=_summary_result_schema(include_chapter=True),
@@ -3189,6 +3193,15 @@ def summarize_segments(segments: list[dict[str, Any]],
         chapter = {"start": chunks[0][0]["start"],
                    "title": _summary_title(response, source)}
         result = _summary_result(response, [chapter])
+        # A full copy of a substantial source is not a condensed summary.
+        # Ignore only casing and whitespace; allow shorter extractive summaries
+        # and brief statements whose exact wording is already concise.
+        if substantial:
+            def normalized_copy(value: str) -> str:
+                return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
+
+            if normalized_copy(result["summary"]) == normalized_copy(direct_source):
+                raise EnhancementError("Ollama returned the entire transcript instead of a concise summary.")
         # A substantial excerpt needs a factual summary, not a second heading.
         # Very short sources can legitimately have the same title and summary.
         if sum(len(part["text"].strip()) for part in chunks[0]) >= 320:
