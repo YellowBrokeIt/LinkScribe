@@ -28,7 +28,10 @@ def test_actual_retry_paragraph_rejects_conflict_even_with_interview_elsewhere()
 def test_actual_recovery_rejects_visits_without_further_inference(monkeypatch):
     # Actual first request omitted the second paragraph; the actual one allowed
     # retry restored it but substituted visits for recorded interviews.
-    source = segments(SOURCE + "\n\n" + SOURCE)
+    # Keep the historical one-entry request exact, with a second separately
+    # timed source segment waiting. Long bilingual segments now use separate
+    # paragraph entries, covered by test_long_translation_paragraph_entries.
+    source = segments(SOURCE, SOURCE)
     assert next(ai._translation_fragments(source[0]["text"], ai.MAX_JSON_TRANSLATION_INPUT_BYTES)).strip() == SOURCE
     original = deepcopy(source)
     calls = install(monkeypatch, [[OMITTED], RETRY])
