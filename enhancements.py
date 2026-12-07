@@ -38,6 +38,9 @@ MAX_TRANSLATION_INPUT_BYTES = 1600
 # General JSON translation needs a smaller source budget on slower CPU runs.
 # This bounds the decoded source JSON, excluding instructions and HTTP JSON.
 MAX_JSON_TRANSLATION_INPUT_BYTES = 1000
+# Dense complete paragraphs are translated individually. A structured array
+# does not prevent the model from returning two pieces of the first paragraph.
+DENSE_TRANSLATION_PARAGRAPH_BYTES = MAX_JSON_TRANSLATION_INPUT_BYTES // 3
 MAX_TRANSLATION_BATCH_ITEMS = 12
 MAX_TRANSLATION_OUTPUT_BYTES = 16384
 # Bound LinkScribe requests between unload acknowledgements. This is not a
@@ -2885,7 +2888,7 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
             # echo the same JSON input again. Use the existing raw-paragraph
             # protocol without changing the output schema or retry count.
             if ((copied or near_copied) and partial_original is None
-                    and len(cores) == len(batch) > 1
+                    and len(cores) == len(batch) >= 1
                     and all(paragraph for _, _, _, _, paragraph in batch)
                     and len({index for index, _, _, _, _ in batch}) == 1
                     and all(mask is None for mask in (masked, name_mask, amount_mask, day_mask))
@@ -2896,13 +2899,20 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                               for _, leading, core, trailing, _ in batch).strip()
                 if len(raw.encode("utf-8")) <= MAX_JSON_TRANSLATION_INPUT_BYTES:
                     retry_user = {"role": "user", "content": raw}
-                    task += (
-                        f"Το μήνυμα χρήστη περιέχει ακριβώς {len(cores)} παραγράφους του πρωτοτύπου, όχι JSON. "
-                        "Μετάφρασε κάθε πλήρη παράγραφο ως ξεχωριστό στοιχείο του πίνακα translations, με την ίδια σειρά. "
-                        if target == "el" else
-                        f"The user message contains exactly {len(cores)} source paragraphs, not JSON. "
-                        "Translate each complete paragraph as a separate item in the translations array, in the same order. "
-                    )
+                    if len(cores) == 1:
+                        task += ("Το μήνυμα χρήστη είναι μία πλήρης παράγραφος του πρωτοτύπου, όχι JSON. "
+                                 "Μετάφρασε όλες τις προτάσεις ως το μοναδικό στοιχείο του πίνακα translations. "
+                                 if target == "el" else
+                                 "The user message is one complete source paragraph, not JSON. "
+                                 "Translate all its sentences as the sole item in the translations array. ")
+                    else:
+                        task += (
+                            f"Το μήνυμα χρήστη περιέχει ακριβώς {len(cores)} παραγράφους του πρωτοτύπου, όχι JSON. "
+                            "Μετάφρασε κάθε πλήρη παράγραφο ως ξεχωριστό στοιχείο του πίνακα translations, με την ίδια σειρά. "
+                            if target == "el" else
+                            f"The user message contains exactly {len(cores)} source paragraphs, not JSON. "
+                            "Translate each complete paragraph as a separate item in the translations array, in the same order. "
+                        )
             retry_messages = [
                 {"role": "system", "content": task + "Preserve names and technical terms. "
                  + retry_context + weekday_hint + entry_hint + retry_numeric + reference_hint
@@ -3048,6 +3058,15 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
             trailing = fragment[len(fragment.rstrip()):]
             core_end = len(fragment) - len(trailing) if trailing else len(fragment)
             core = fragment[len(leading):core_end]
+            # A dense paragraph is already a bounded semantic unit. Do not
+            # let the model satisfy array cardinality by splitting it across
+            # entries and skipping its neighbor. Flush on both sides; keep
+            # small paragraphs and ordinary timed segments batched as before.
+            if paragraph and len(core.encode("utf-8")) >= DENSE_TRANSLATION_PARAGRAPH_BYTES:
+                finish_batch()
+                batch.append((index, leading, core, trailing, paragraph))
+                finish_batch()
+                continue
             candidate = [part for _index, _leading, part, _trailing, _paragraph in batch] + [core]
             if batch and (len(candidate) > MAX_TRANSLATION_BATCH_ITEMS
                           or len(_translation_json(candidate).encode("utf-8")) > MAX_JSON_TRANSLATION_INPUT_BYTES):
