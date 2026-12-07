@@ -2011,8 +2011,10 @@ def _check_translation_greek_name_roles(
                     "It was not saved as a completed translation; the original transcript remains available."
                 )
         for name, peer in lone_pairs:
-            accepted = {name, *_GREEK_NAME_ENGLISH_ALTERNATIVES.get(name, ())}
-            if name in forms and peer in target_words and not accepted.intersection(target_words):
+            # A correct occurrence elsewhere in a long segment must not hide
+            # an introduced peer. The source-wide check already excludes cases
+            # where the peer is named anywhere in the original transcript.
+            if name in forms and peer in target_words:
                 raise EnhancementError(
                     "The translation substituted a different Greek personal name. "
                     "It was not saved as a completed translation; the original transcript remains available."

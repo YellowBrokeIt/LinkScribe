@@ -61,3 +61,47 @@ def test_only_relevant_request_gets_name_hint(monkeypatch):
                       segments("Η Ελένη και η Έλενα έστειλαν το κείμενο.")):
         assert "do not substitute" not in ai._translation_context_guidance(unrelated, "el", "en")
     assert "do not substitute" not in ai._translation_context_guidance(source, "el", "el")
+
+
+# Actual 68383d8 evaluation artifact 16027409989: the first occurrence
+# was correct, but the final paragraph changed the approval actor.
+OBSERVED_SOURCE = (
+    'Το μπλε βιβλίο με τη σκισμένη γωνία ανήκε στην Ελένη.\n\n'
+    'Στο τέλος συμφώνησαν ότι η καταχώριση B-19 θα έμενε πρόχειρη μέχρι να την εγκρίνει η Ελένη. '
+    'Αν δεν απαντούσε μέχρι τις 18:45 της Δευτέρας, θα περίμεναν· δεν θα θεωρούσαν τη σιωπή της αποδοχή. '
+    'Το κόκκινο κουτί θα έμενε δίπλα στο παράθυρο και το μπλε βιβλίο θα επέστρεφε στην ιδιοκτήτριά του την Παρασκευή. '
+    'Η Άννα θα ενημέρωνε τον κατάλογο μόνο μετά τον τελικό έλεγχο.'
+)
+OBSERVED_TARGET = (
+    'The blue book with the torn corner belonged to Eleni.\n\n'
+    'At the end, they agreed that the entry B-19 would remain provisional until Elena approved it. '
+    'If she did not respond by 18:45 on Monday, they would wait; they would not consider her silence as acceptance. '
+    'The red box would stay next to the window, and the blue book would return to its owner on Friday. '
+    'Anna would update the catalog only after the final check.'
+)
+
+
+@pytest.mark.parametrize('before,after', [
+    (OBSERVED_SOURCE, OBSERVED_TARGET),
+    ('Η Ελένη έστειλε το κείμενο. Η Ελένη το έλεγξε.', 'Eleni sent the text. Elena checked it.'),
+    ('Η Έλενα έστειλε το κείμενο. Η Έλενα το έλεγξε.', 'Elena sent the text. Eleni checked it.'),
+])
+def test_correct_occurrence_does_not_hide_unintroduced_peer(before, after):
+    source = segments(before)
+    unchanged = deepcopy(source)
+    with pytest.raises(ai.EnhancementError, match='substituted a different Greek personal name'):
+        ai._translation_result(source, segments(after), 'el', 'en')
+    assert source == unchanged
+
+
+@pytest.mark.parametrize('replacement', ['Eleni', 'Helen', 'she'])
+def test_corrected_occurrence_and_pronouns_remain_eligible(replacement):
+    source = segments(OBSERVED_SOURCE)
+    result = segments(OBSERVED_TARGET.replace('Elena', replacement))
+    assert ai._translation_result(source, result, 'el', 'en') == result
+
+
+def test_source_with_explicit_unmarked_peer_is_not_a_lone_name():
+    source = segments('Στο σημείωμα αναφερόταν: Έλενα.', 'Η Ελένη και η φίλη της έλεγξαν το κείμενο.')
+    target = segments('The note mentioned Elena.', 'Eleni and her friend Elena checked the text.')
+    assert ai._translation_result(source, target, 'el', 'en') == target
