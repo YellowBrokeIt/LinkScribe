@@ -91,12 +91,15 @@ def test_evaluator_accepts_exact_reductions_and_rejects_changed_reduction_input(
     notes.append("Note3 " + "α" * 400)
     requests = [event("map", evaluator.expected_source_request(group), note)
                 for group, note in zip(chunks, notes)]
-    requests += [event("reduce", "\n\n".join(notes[:3]), "Note0 Note1 Note2"),
-                 event("reduce", notes[3], "Note3")]
-    requests.append(event("synthesis", "Note0 Note1 Note2\n\nNote3" + MARKER + "[3.0s] Last."))
+    requests += [event("reduce", "\n\n".join(notes[:3]), "Note0 Note1 Note2")]
+    requests.append(event("synthesis", "Note0 Note1 Note2\n\n" + notes[3] + MARKER + "[3.0s] Last."))
     assert evaluator.synthesis_inputs_preserved(chunks, requests)
     changed = deepcopy(requests)
     changed[4]["request"]["messages"][-1]["content"] = notes[0]
+    assert not evaluator.synthesis_inputs_preserved(chunks, changed)
+    changed = deepcopy(requests)
+    changed.insert(-1, event("reduce", notes[3], "Note3"))
+    changed[-1]["request"]["messages"][-1]["content"] = "Note0 Note1 Note2\n\nNote3" + MARKER + "[3.0s] Last."
     assert not evaluator.synthesis_inputs_preserved(chunks, changed)
 
 
