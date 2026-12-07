@@ -71,6 +71,7 @@ _DEPENDENT_STARTS = set(("and but however otherwise therefore instead actually y
                          "ναι οχι αυτο αυτη αυτος αυτοι αυτες αυτα εκτος μονο αν εαν "
                          "εφοσον μεχρι διορθωση").split())
 _FILLER = set("welcome hello goodbye subscribe subscription thanks thank καλησπερα καλημερα ευχαριστω εγγραφη".split())
+_FINAL_CUES = set("final finally conclusion τελική τελικό τελικός τελικά τέλος".split())
 # Accents are folded only for ranking; original text is never normalized.
 _STOP = {_normalize(word) for word in _STOP}
 _NEGATION = {_normalize(word) for word in _NEGATION}
@@ -79,6 +80,7 @@ _ACTION = {_normalize(word) for word in _ACTION}
 _CORRECTION = {_normalize(word) for word in _CORRECTION}
 _DEPENDENT_STARTS = {_normalize(word) for word in _DEPENDENT_STARTS}
 _FILLER = {_normalize(word) for word in _FILLER}
+_FINAL_CUES = {_normalize(word) for word in _FINAL_CUES}
 
 
 class SourceHighlightsError(ValueError):
@@ -283,29 +285,59 @@ def select_highlights(segments: list[dict[str, Any]],
     if candidates and not any(_bytes(sizes, left, right) <= budget for left, right, *_ in candidates):
         budget = min(_bytes(sizes, left, right) for left, right, *_ in candidates)
         result["warnings"].append(WHOLE_NOTICE)
-    selected: list[tuple[int, int]] = []
-    selected_terms: set[str] = set()
-    selected_buckets: set[int] = set()
-    for _ in range(min(MAX_EXCERPTS, len(candidates))):
-        best = None
-        for order, (first, last, score, terms, bucket, context_first, context_last) in enumerate(candidates):
-            merged = _merged(selected + [(first, last)])
-            if merged == selected or len(merged) > MAX_EXCERPTS:
-                continue
-            if (sum(_bytes(sizes, left, right) for left, right in merged) > budget
-                    or sum(right - left + 1 for left, right in merged) > MAX_SELECTED_SEGMENTS):
-                continue
-            novelty = len(terms - selected_terms) / max(1, len(terms))
-            merit = score * (0.25 + 0.75 * novelty) * (1.35 if bucket not in selected_buckets else 1.0)
-            choice = (merit, -order)
-            if best is None or choice > best[0]:
-                best = (choice, merged, context_first, context_last, bucket)
-        if best is None:
-            break
-        _choice, selected, context_first, context_last, bucket = best
-        for position in range(context_first, context_last + 1):
-            selected_terms.update(feature_rows[position][0])
-        selected_buckets.add(bucket)
+    def choose(seed=None):
+        selected: list[tuple[int, int]] = []
+        selected_terms: set[str] = set()
+        selected_buckets: set[int] = set()
+        if seed is not None:
+            first, last, _score, _terms, bucket, context_first, context_last = seed
+            selected = [(first, last)]
+            for position in range(context_first, context_last + 1):
+                selected_terms.update(feature_rows[position][0])
+            selected_buckets.add(bucket)
+        for _ in range(min(MAX_EXCERPTS, len(candidates)) - int(seed is not None)):
+            best = None
+            for order, (first, last, score, terms, bucket, context_first, context_last) in enumerate(candidates):
+                merged = _merged(selected + [(first, last)])
+                if merged == selected or len(merged) > MAX_EXCERPTS:
+                    continue
+                if (sum(_bytes(sizes, left, right) for left, right in merged) > budget
+                        or sum(right - left + 1 for left, right in merged) > MAX_SELECTED_SEGMENTS):
+                    continue
+                novelty = len(terms - selected_terms) / max(1, len(terms))
+                merit = score * (0.25 + 0.75 * novelty) * (1.35 if bucket not in selected_buckets else 1.0)
+                choice = (merit, -order)
+                if best is None or choice > best[0]:
+                    best = (choice, merged, context_first, context_last, bucket)
+            if best is None:
+                break
+            _choice, selected, context_first, context_last, bucket = best
+            for position in range(context_first, context_last + 1):
+                selected_terms.update(feature_rows[position][0])
+            selected_buckets.add(bucket)
+        return selected
+
+    selected = choose()
+    # A highly scored middle section can exhaust the budget even when an
+    # explicit final decision is present. If the ordinary selection misses
+    # that closing passage entirely, reserve bounded nearby context and rerank
+    # the remaining budget. Do not privilege arbitrary closing filler.
+    closing = next(i for i in range(len(segments) - 1, -1, -1) if meaningful[i])
+    if not any(first <= closing <= last for first, last in selected):
+        final_position = next(i for i, (first, last) in enumerate(passages)
+                              if first <= closing <= last)
+        first, last = passages[final_position]
+        # Only inspect the bounded feature set, not unbounded concatenation.
+        terms, priority = feature_rows[final_position]
+        if terms.intersection(_FINAL_CUES) and priority >= 4:
+            eligible = [c for c in candidates if c[0] <= first and c[1] >= last
+                        and _bytes(sizes, c[0], c[1]) <= budget // 2
+                        and c[1] - c[0] + 1 <= MAX_SELECTED_SEGMENTS]
+            if eligible:
+                # Prefer the highest-scored complete context containing
+                # the ending, then more preceding context on equal scores.
+                seed = max(eligible, key=lambda c: (c[2], -c[0], c[1]))
+                selected = choose(seed)
     result["excerpts"] = [_excerpt(segments, first, last) for first, last in selected]
     result["selected_segment_count"] = sum(last - first + 1 for first, last in selected)
     whole_bytes = _bytes(sizes, 0, len(segments) - 1)

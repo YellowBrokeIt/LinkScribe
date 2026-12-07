@@ -111,6 +111,43 @@ class SourceHighlightsTests(unittest.TestCase):
         self.assertLess(len(selected), 100)
         self.assertLess(len(json.dumps(result).encode("utf-8")), 150_000)
 
+    def _exposed_archive_source(self):
+        fixture = Path(__file__).with_name("fixtures") / "summary_quality_cases.json"
+        return next(case["segments"] for case in json.loads(fixture.read_text(encoding="utf-8"))["cases"]
+                    if case["id"] == "summary-long-el-photo-archive")
+
+    def test_exposed_greek_archive_retains_final_permission_and_date_context(self):
+        # Regression from the actual long-summary development investigation.
+        # It is an already exposed fixture, not a fresh quality evaluation.
+        source = self._exposed_archive_source()
+        original = copy.deepcopy(source)
+        result = highlights.select_highlights(source, source_language="el")
+        selected = self.assert_bound(result, source)
+        self.assertTrue({17, 18, 19}.issubset(selected))
+        self.assertEqual(source, original)
+        budget = min(highlights.MAX_EXCERPT_BYTES,
+                     max(3000, math.ceil(sum(len(s["text"].encode("utf-8")) for s in source) * 0.4)))
+        self.assertLessEqual(sum(len(x["text"].encode("utf-8")) for x in result["excerpts"]), budget)
+        self.assertLess(len(selected), len(source))
+
+    def test_english_closing_decision_in_mixed_transcript(self):
+        source = self._exposed_archive_source()
+        source[-1]["text"] = ("The final decision was that 18 items may be published only with permission, not 30. " * 4)
+        self.assertIn(19, self.assert_bound(highlights.select_highlights(source), source))
+
+    def test_closing_filler_does_not_displace_existing_context(self):
+        source = self._exposed_archive_source()
+        source[-1]["text"] = "Ευχαριστώ για την παρουσία σας. " * 15
+        result = highlights.select_highlights(source)
+        self.assertEqual(self.assert_bound(result, source), [2, 3, 4, 13, 14, 15, 16])
+
+    def test_oversized_closing_decision_is_not_truncated_or_forced(self):
+        source = self._exposed_archive_source()
+        source[-1]["text"] = ("The final decision was that 18 items may be published only with permission, not 30. " * 1000)
+        result = highlights.select_highlights(source)
+        self.assertNotIn(19, self.assert_bound(result, source))
+        self.assertIn(highlights.LIMIT_NOTICE, result["warnings"])
+
     def test_blank_and_explicit_nonspeech_markers_do_not_produce_highlights(self):
         for source in ([], transcript(["", " \n", "...", "[Music]", "[Σιωπή]"])):
             with self.subTest(source=source):
