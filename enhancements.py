@@ -351,6 +351,31 @@ def _translation_fragments(text: str, max_input_bytes: int = MAX_TRANSLATION_INP
         yield text[start:start + length]
         start += length
 
+def _bilingual_request_fragments(text: str, source: str | None, target: str):
+    """Keep whole paragraphs independently addressable in long JSON requests.
+
+    Short segments retain their existing framing. Long bilingual segments may
+    batch multiple paragraph entries, but no entry combines distinct source
+    paragraphs. Preserve separators exactly; only apply paragraph-local value
+    validation to a paragraph that fits without a hard split.
+    """
+    limit = MAX_JSON_TRANSLATION_INPUT_BYTES
+    if {source, target} == {"en", "el"} and len(_translation_json([text]).encode("utf-8")) > limit:
+        pieces = re.split(r"(\r?\n[ \t]*(?:\r?\n[ \t]*)+)", text)
+        if len(pieces) > 1:
+            for i in range(0, len(pieces), 2):
+                paragraph = pieces[i]
+                separator = pieces[i + 1] if i + 1 < len(pieces) else ""
+                if paragraph and len(_translation_json([paragraph.strip()]).encode("utf-8")) <= limit:
+                    yield paragraph + separator, True
+                else:
+                    for part in _translation_fragments(paragraph + separator, limit):
+                        yield part, False
+            return
+    for part in _translation_fragments(text, limit):
+        yield part, False
+
+
 def _validate_translation_text(text: str) -> None:
     if not isinstance(text, str) or not text.strip():
         raise EnhancementError("Ollama returned an empty translation. Try a different model.")
@@ -2446,7 +2471,7 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
         return _translation_result(segments, results, source, target)
     translations: list[list[str]] = [[] for _segment in segments]
     lengths = [0] * len(segments)
-    batch: list[tuple[int, str, str, str]] = []
+    batch: list[tuple[int, str, str, str, bool]] = []
     def request_context(cores: list[str]) -> str:
         # Contextual examples describe only the source actually sent in this
         # request. Long recordings may contain unrelated topics in later cores.
@@ -2463,12 +2488,15 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
         nonlocal retry_used
         if not batch:
             return
-        cores = [core for _index, _leading, core, _trailing in batch]
+        cores = [core for _index, _leading, core, _trailing, _paragraph in batch]
         encoded = _translation_json(cores)
         context_guidance = request_context(cores)
         numeric_guidance = _translation_numeric_guidance(cores, source, target)
         weekday_hint = weekday_guidance(cores, source, target)
         entry_hint = _translation_entry_guidance(cores, source, target)
+        if any(paragraph for _, _, _, _, paragraph in batch):
+            entry_hint += ("Translate each input id independently and completely. Do not combine paragraphs "
+                           "or move sentences, reference identifiers or quantities between entries. ")
         # If the shared recovery was spent earlier, guide explicit color/object
         # pairs before inference. No extra call or output substitution.
         spent_color_hint = _color_retry_lexicon(cores, source, target) if retry_used else ""
@@ -2507,7 +2535,7 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
         # knowingly leaving that batch with no way to recover code corruption.
         # Do not add a call, change the schema, or infer a code at a split edge.
         whole_segments = [core == segments[index]["text"].strip()
-                          for index, _leading, core, _trailing in batch]
+                          for index, _leading, core, _trailing, _paragraph in batch]
         proactive = None
         if (retry_used and {source, target} == {"en", "el"} and len(cores) == 1
                 and len(_TRANSLATION_REFERENCE_CODE.findall(cores[0])) == 1
@@ -2978,13 +3006,16 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                 "It was not saved as a completed translation; the original transcript remains available."
             )
         _check_translation_silence_consent(cores, translated, source, target)
-        for (index, leading, _core, trailing), text in zip(batch, translated):
+        for (index, leading, core, trailing, paragraph), text in zip(batch, translated):
+            if paragraph:
+                _check_translation_numbers([{"text": core}], [{"text": text}], source, target)
+                _check_translation_reference_codes([{"text": core}], [{"text": text}], source, target)
             lengths[index] = _append_translation_part(
                 translations[index], lengths[index], leading + text.strip() + trailing)
         batch.clear()
 
     for index, segment in enumerate(segments):
-        for fragment in _translation_fragments(segment["text"], MAX_JSON_TRANSLATION_INPUT_BYTES):
+        for fragment, paragraph in _bilingual_request_fragments(segment["text"], source, target):
             if not fragment.strip():
                 # Flush earlier fragments for this segment before preserving a
                 # whitespace-only run in its original position.
@@ -2995,11 +3026,11 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
             trailing = fragment[len(fragment.rstrip()):]
             core_end = len(fragment) - len(trailing) if trailing else len(fragment)
             core = fragment[len(leading):core_end]
-            candidate = [part for _index, _leading, part, _trailing in batch] + [core]
+            candidate = [part for _index, _leading, part, _trailing, _paragraph in batch] + [core]
             if batch and (len(candidate) > MAX_TRANSLATION_BATCH_ITEMS
                           or len(_translation_json(candidate).encode("utf-8")) > MAX_JSON_TRANSLATION_INPUT_BYTES):
                 finish_batch()
-            batch.append((index, leading, core, trailing))
+            batch.append((index, leading, core, trailing, paragraph))
     finish_batch()
     results = [{**segment, "text": "".join(parts) if parts else segment["text"]}
                for segment, parts in zip(segments, translations)]
