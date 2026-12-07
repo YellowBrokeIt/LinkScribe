@@ -3179,14 +3179,16 @@ def summarize_segments(segments: list[dict[str, Any]],
         direct_source = " ".join(part["text"] for part in chunks[0])
         substantial = len(direct_source.strip()) >= 600
         direct_schema = _summary_result_schema(include_chapter=True)
-        # The default model copied a substantial English transcript twice,
-        # then spent all eight points on its opening. Constrain the first
-        # generation rather than add another expensive inference. Keep Greek
-        # unchanged: its native constrained direct experiments regressed.
+        # A native hard grammar cap cut the actual English summary at exactly
+        # 691 characters. Leave the generator room to finish a sentence; keep
+        # the same local admission ceiling and bounded generation options.
+        # Aim distinctly below that ceiling rather than inviting quota filling.
+        # Greek and short direct requests retain their existing contract.
         direct_limit = None
+        direct_target = None
         if substantial and source == "en":
             direct_limit = len(direct_source.strip()) * 3 // 4
-            direct_schema["properties"]["summary"]["maxLength"] = direct_limit
+            direct_target = len(direct_source.strip()) * 3 // 5
         response = _summary_call(
             f"Write a concise factual summary, at most {MAX_SUMMARY_KEY_POINTS} concise key points "
             "and a short chapter title "
@@ -3195,8 +3197,10 @@ def summarize_segments(segments: list[dict[str, Any]],
                if substantial else
                "The summary must state the important facts in sentences, not merely name the topic. ")
             + (f"Read all the source before writing. Combine facts from the whole transcript, "
-               f"including final decisions, in at most {direct_limit} characters. "
-               "Finish the last sentence before the limit. "
+               f"including final decisions. Aim for {direct_target} characters, at most {direct_limit} characters. "
+               "Use short complete sentences; do not fill the quota. "
+               "Select key points across the whole transcript, including the final decisions and pending actions, "
+               "before spending points on background. "
                if direct_limit is not None else "")
             + "Use chapter_title only as a short heading; do not copy it into summary. "
             "Return only JSON matching the supplied schema.",
@@ -3215,8 +3219,8 @@ def summarize_segments(segments: list[dict[str, Any]],
 
             if normalized_copy(result["summary"]) == normalized_copy(direct_source):
                 raise EnhancementError("Ollama returned the entire transcript instead of a concise summary.")
-        # Local runtimes may ignore schema constraints. Never truncate a
-        # response or accept a normal JSON stop mid-sentence at the new cap.
+        # The local ceiling is still mandatory even without a native grammar
+        # cap. Never truncate or accept a suspicious stop at the ceiling.
         if direct_limit is not None:
             raw_summary = response["summary"]
             if len(raw_summary) > direct_limit:
