@@ -194,3 +194,66 @@ def test_dense_paragraph_retry_isolates_source(monkeypatch, outcome):
             ai.translate_segments(source, 'el', 'en')
         assert len(calls) == 8
     assert source == before
+
+
+# Actual 0aa86df translation artifact 16024765591: third dense paragraph
+# was returned in English with an appended explicit truncation annotation.
+# Other replies below are synthetic references, not fresh model inference.
+TRUNCATED_ANNOTATED_COPY = ('The next discussion concerned a receipt showing €12.50 for replacement batteries. '
+    'Eleni said that it was not a charge of €125.00 and asked Maria to check the decimal point before entering the amount. '
+    'A separate donation was 3000 sats, not ... (truncated)')
+
+
+@pytest.mark.parametrize('outcome', ['success', 'repeat', 'wrong_number'])
+def test_annotated_copied_paragraph_uses_existing_raw_retry(monkeypatch, outcome):
+    source = deepcopy(CASE['segments'])
+    before = deepcopy(source)
+    originals = source[0]['text'].split('\n\n')
+    expected = CASE['reference_translations'][0].split('\n\n')
+    replies = dict(zip(originals, expected))
+    calls = []
+
+    def reply(payload):
+        calls.append(deepcopy(payload))
+        wire = payload['messages'][1]['content']
+        if len(calls) == 4:
+            assert wire == originals[2]
+            assert payload['response_schema']['properties']['translations']['maxItems'] == 1
+            if outcome == 'repeat':
+                return {'translations': [TRUNCATED_ANNOTATED_COPY]}
+            if outcome == 'wrong_number':
+                return {'translations': [expected[2].replace('3000', '4000')]}
+            return {'translations': [expected[2]]}
+        items = json.loads(wire.split('JSON input: ', 1)[1])
+        assert len(items) == 1
+        text = items[0]['text']
+        if len(calls) == 3:
+            assert text == originals[2]
+            return {'translations': [TRUNCATED_ANNOTATED_COPY]}
+        if text == originals[-1].replace('LA-27', '[[LSREF_A]]'):
+            return {'translations': [expected[-1].replace('LA-27', '[[LSREF_A]]')]}
+        return {'translations': [replies[text]]}
+
+    monkeypatch.setattr(ai, '_ollama', reply)
+    if outcome == 'success':
+        assert ai.translate_segments(source, 'el', 'en') == [{**source[0], 'text': CASE['reference_translations'][0]}]
+        assert len(calls) == 9
+    else:
+        with pytest.raises(ai.EnhancementError, match='substantially unchanged|numeric value'):
+            ai.translate_segments(source, 'el', 'en')
+        assert len(calls) == 4
+    assert source == before
+
+
+@pytest.mark.parametrize('suffix,expected', [
+    (' ... (truncated)', True),
+    ('… (TRUNCATED)', True),
+    (' ... (continued)', False),
+    (' ... (truncated) additional words', False),
+])
+def test_annotated_copy_detector_only_ignores_terminal_truncation_marker(suffix, expected):
+    original = CASE['segments'][0]['text'].split('\n\n')[2]
+    prefix = TRUNCATED_ANNOTATED_COPY.removesuffix(' ... (truncated)')
+    assert ai._near_copied_translation(original, prefix + suffix, 'en', 'el') is expected
+    assert not ai._near_copied_translation(original + ' ... (truncated)', prefix + suffix, 'en', 'el')
+    assert not ai._near_copied_translation(original, CASE['reference_translations'][0].split('\n\n')[2], 'en', 'el')
