@@ -12,7 +12,7 @@ BAD, GOOD = "a" * 32, "b" * 32
 
 
 @pytest.mark.parametrize("encoding", ["UTF-8", "UTF-16le", "UTF-16be"])
-@pytest.mark.parametrize("damage", ["{", "[]", "null", b"\xff", "invalid-text", "deep"])
+@pytest.mark.parametrize("damage", ["{", "[]", "null", b"\xff", "invalid-text", "deep", "duplicate", "nested-duplicate", "escaped-duplicate", "valid-blob"])
 def test_damaged_options_isolate_batch_reads(monkeypatch, tmp_path, encoding, damage):
     db = tmp_path / "journal.sqlite3"
     with sqlite3.connect(db) as conn:
@@ -31,6 +31,14 @@ def test_damaged_options_isolate_batch_reads(monkeypatch, tmp_path, encoding, da
         else:
             if damage == "deep":
                 damage = "[" * 2000 + "0" + "]" * 2000
+            elif damage == "duplicate":
+                damage = '{"mode":"captions","mode":"audio","language":"el"}'
+            elif damage == "nested-duplicate":
+                damage = '{"mode":"audio","language":"el","extra":{"x":1,"x":2}}'
+            elif damage == "escaped-duplicate":
+                damage = r'{"mode":"captions","m\u006fde":"audio","language":"el"}'
+            elif damage == "valid-blob":
+                damage = b'{"mode":"audio","language":"el"}'
             conn.execute("UPDATE batch_queue SET options=? WHERE id=?", (damage, BAD))
 
     def raw():

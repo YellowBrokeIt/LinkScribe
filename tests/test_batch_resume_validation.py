@@ -1,4 +1,6 @@
 """Restart must not submit malformed journal work or touch unrelated paths."""
+import json
+
 import pytest
 
 import app
@@ -13,7 +15,7 @@ OPTIONS = dict(mode="audio", language="el", model="small", speakers=False,
 
 @pytest.mark.parametrize("damage", ["speaker_string", "speaker_int", "summary_string",
     "summary_null", "highlight_int", "empty", "oversized", "duplicate", "alias_duplicate",
-    "job_path", "batch_path"])
+    "job_path", "batch_path", "duplicate_options", "blob_options"])
 def test_restart_rejects_malformed_journal_without_touching_other_work(monkeypatch, tmp_path, damage):
     monkeypatch.setattr(app, "DATA_DIR", tmp_path / "jobs")
     monkeypatch.setattr(library, "DB_FILE", tmp_path / "library.sqlite3")
@@ -40,6 +42,11 @@ def test_restart_rejects_malformed_journal_without_touching_other_work(monkeypat
             if damage == "alias_duplicate" else bad_items[0]["source"]), title="Duplicate"))
     if damage == "job_path": bad_items[0]["id"] = "../unrelated"
     batch_store.create(bad_id, bad_items, opts)
+    if damage in {"duplicate_options", "blob_options"}:
+        raw = json.dumps(opts)
+        raw = '{"mode":"captions",' + raw[1:] if damage == "duplicate_options" else raw.encode("utf-8")
+        with library._transaction() as conn:
+            conn.execute("UPDATE batch_queue SET options=? WHERE id=?", (raw, bad_id))
     good = dict(OPTIONS)
     # An older journal legitimately lacks this newly added optional setting.
     del good["highlights"]

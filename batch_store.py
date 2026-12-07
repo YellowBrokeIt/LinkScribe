@@ -19,7 +19,7 @@ UNREADABLE_OPTIONS = "Saved batch settings could not be read; completed transcri
 UNREADABLE_ITEM_METADATA = "Saved batch item title or error could not be read; stored item data was not changed."
 
 # Read options as bytes so invalid SQLite TEXT cannot abort the parent query.
-_BATCH_COLUMNS = "id, CAST(options AS BLOB) AS options, status, created_at, updated_at"
+_BATCH_COLUMNS = "id, CAST(options AS BLOB) AS options, typeof(options) AS options_type, status, created_at, updated_at"
 
 
 @contextmanager
@@ -158,15 +158,19 @@ def _read_batch(conn: sqlite3.Connection, batch: sqlite3.Row) -> dict[str, Any]:
                 item["journal_warning"] = UNREADABLE_ITEM_METADATA
         children.append(item)
     try:
-        options = json.loads(batch["options"])
+        if batch["options_type"] != "text":
+            raise ValueError("Invalid stored options type")
+        options = json.loads(batch["options"].decode(encoding, errors="strict"),
+                             object_pairs_hook=library._unique_json_object)
         if not isinstance(options, dict):
             options = None
     except (ValueError, TypeError, RecursionError):
         options = None
     # Never substitute default settings for a damaged journal. Recovery must
     # fail closed for this batch, while history and completed exports remain readable.
-    return {**dict(batch), "options": options,
-            "jobs": children}
+    result = dict(batch)
+    result.pop("options_type")
+    return {**result, "options": options, "jobs": children}
 
 
 def get(batch_id: str) -> dict[str, Any] | None:
