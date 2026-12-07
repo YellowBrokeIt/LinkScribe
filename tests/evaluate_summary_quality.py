@@ -890,7 +890,7 @@ def synthesis_inputs_preserved(chunks, effective):
                                and later_capacity > 0)
                 fixed = len(group) == 1 and group[0] in retained
                 deferred |= defer_short and not fixed
-                if fixed or defer_short or (retained and projected_size <= budget):
+                if fixed or defer_short or projected_size <= budget:
                     reduced.extend(group)
                     continue
                 untouched = []
@@ -928,10 +928,10 @@ def synthesis_inputs_preserved(chunks, effective):
                             return False
                         retained.add(note)
                 else:
-                    if (event["request"].get("format") == expected_greek_reduction_schema()
-                            and len(note.encode("utf-8")) >= len(user(event).encode("utf-8"))):
-                        stalled.add(attempt)
-                        wider |= bool(untouched)
+                    if len(note.encode("utf-8")) >= len(user(event).encode("utf-8")):
+                        if event["request"].get("format") == expected_greek_reduction_schema():
+                            stalled.add(attempt)
+                            wider |= bool(untouched)
                         reduced.extend(group + untouched)
                         cursor += 1
                         continue
