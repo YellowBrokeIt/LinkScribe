@@ -69,3 +69,44 @@ def test_backup_still_rejects_raw_damage(records):
     with pytest.raises(library_backup.BackupInconsistent):
         library_backup.write_backup(io.BytesIO())
     assert snapshot() == before
+
+
+@pytest.mark.parametrize("encoding", ["UTF-8", "UTF-16le", "UTF-16be"])
+@pytest.mark.parametrize("damage", [None, "text", "blob"])
+def test_cache_respects_database_encoding(tmp_path, monkeypatch, encoding, damage):
+    import sqlite3
+
+    monkeypatch.setattr(library, "DB_FILE", tmp_path / "encoded.sqlite3")
+    with sqlite3.connect(library.DB_FILE) as conn:
+        conn.execute(f"PRAGMA encoding='{encoding}'")
+        conn.execute("CREATE TABLE encoding_probe (value TEXT)")
+    # ASCII-only UTF-16 bytes can decode as UTF-8 without an exception,
+    # introducing NULs; Greek bytes may instead trigger a false warning.
+    source = [{"start": 0, "end": 1, "text": "ASCII text"}, *SOURCE]
+    library.save(ID, "uploaded:clip.wav", "Title", "el", "asr", source,
+                 processing_metadata={"warnings": ["Original warning."]})
+    library.save(OTHER, "uploaded:other.wav", "Peer", "en", "asr",
+                 [{"start": 0, "end": 1, "text": "ASCII peer"}])
+    expected = "ASCII text\n" + SOURCE[0]["text"]
+    if damage:
+        invalid = {"UTF-8": "FF", "UTF-16le": "00D8", "UTF-16be": "D800"}[encoding]
+        with library._transaction() as conn:
+            if damage == "text":
+                conn.execute(f"UPDATE transcripts SET plain_text=CAST(X'{invalid}' AS TEXT) WHERE id=?", (ID,))
+            else:
+                conn.execute("UPDATE transcripts SET plain_text=X'FF' WHERE id=?", (ID,))
+    before = snapshot()
+    record = library.get(ID)
+    assert record["plain_text"] == expected
+    assert record["segments"] == source
+    warnings = record["processing_metadata"]["warnings"]
+    assert warnings[0] == "Original warning."
+    assert len(warnings) == (2 if damage else 1)
+    if damage:
+        assert "search text was unreadable" in warnings[1]
+    assert library.get(OTHER)["plain_text"] == "ASCII peer"
+    rows = {r["id"]: r["preview"] for r in library.list_items()}
+    assert rows == {ID: expected, OTHER: "ASCII peer"}
+    for query, identifier in (("ΑΘΉΝΑ", ID), ("ascii text", ID), ("ASCII PEER", OTHER)):
+        assert [r["id"] for r in library.list_items(query)] == [identifier]
+    assert snapshot() == before

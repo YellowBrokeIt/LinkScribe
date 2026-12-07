@@ -194,7 +194,7 @@ def _row(row: sqlite3.Row) -> dict[str, Any]:
     data = dict(row)
     data["segments"] = _decode_source_segments(data["segments"])
     data["processing_metadata"] = _read_processing_metadata(data.get("processing_metadata"))
-    cached_plain = _utf8_text(data["plain_text"])
+    cached_plain = _decode_plain_text(data["plain_text"], data.pop("_plain_encoding"))
     if cached_plain is None:
         data["plain_text"] = _plain(data["segments"])
         warning = "Saved search text was unreadable; rebuilt from the transcript for this read. The library record was not changed."
@@ -241,12 +241,17 @@ def _plain(segments: list[dict[str, Any]]) -> str:
     return "\n".join(str(s.get("text", "")).strip().replace("\n", " ") for s in segments)
 
 
-def _utf8_text(value: Any) -> str | None:
+# CAST(TEXT AS BLOB) returns bytes in the database's native encoding, not
+# necessarily UTF-8. Legacy explicit BLOB caches retain their UTF-8 contract.
+_PLAIN_ENCODING_SQL = "CASE WHEN typeof(plain_text)='text' THEN (SELECT encoding FROM pragma_encoding) ELSE 'UTF-8' END"
+
+
+def _decode_plain_text(value: Any, encoding: str) -> str | None:
     if isinstance(value, str):
         return value
     if isinstance(value, bytes):
         try:
-            return value.decode("utf-8")
+            return value.decode(encoding)
         except UnicodeDecodeError:
             pass
     return None
@@ -357,7 +362,8 @@ def _select_record(connection: sqlite3.Connection, identifier: str) -> sqlite3.R
     # TEXT cannot prevent the original transcript from being decoded. Keep the
     # core columns and strict raw backup reader unchanged. Both ordinary
     # reads and batch exports use the caller's existing connection/snapshot.
-    return _fetch_source_row(connection, """SELECT id,source,title,language,method,segments,CAST(plain_text AS BLOB) AS plain_text,
+    return _fetch_source_row(connection, f"""SELECT id,source,title,language,method,segments,CAST(plain_text AS BLOB) AS plain_text,
+        {_PLAIN_ENCODING_SQL} AS _plain_encoding,
         CAST(translations AS BLOB) AS translations,CAST(summary AS BLOB) AS summary,
         CAST(highlights AS BLOB) AS highlights,
         CAST(processing_metadata AS BLOB) AS processing_metadata,
@@ -475,9 +481,10 @@ def list_page(query: str = "", limit: int = 50, *, before: tuple[float, str] | N
     with _transaction() as connection:
         # SQLite cannot pass malformed TEXT to Python callbacks. Use BLOBs
         # and a lazy fallback to the mandatory source only for unreadable caches.
-        connection.create_function("linkscribe_utf8", 1, _utf8_text, deterministic=True)
+        connection.create_function("linkscribe_decode_plain", 2, _decode_plain_text, deterministic=True)
         connection.create_function("linkscribe_recover_plain", 1, _recover_plain, deterministic=True)
-        plain = "coalesce(linkscribe_utf8(CAST(plain_text AS BLOB)), linkscribe_recover_plain(CAST(segments AS BLOB)))"
+        plain = (f"coalesce(linkscribe_decode_plain(CAST(plain_text AS BLOB), {_PLAIN_ENCODING_SQL}), "
+                 "linkscribe_recover_plain(CAST(segments AS BLOB)))")
         if query:
             # SQLite LIKE folds ASCII only; preserve literal Unicode search.
             connection.create_function("linkscribe_search_key", 1, _search_key, deterministic=True)
