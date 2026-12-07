@@ -128,7 +128,7 @@ def test_notes_reduction_and_final_keep_complete_inputs_coordinates_and_unloads(
     maps = [call["body"] for call in calls if call["stage"] == "notes"]
     reductions = [call["body"] for call in calls if call["stage"] == "reduce"]
     finals = [call["body"] for call in calls if call["stage"] == "final"]
-    assert len(maps) == 4 and len(reductions) == 2 and len(finals) == 1
+    assert len(maps) == 4 and len(reductions) == 1 and len(finals) == 1
     assert [body["messages"][1]["content"] for body in maps] == [
         f"[{segment['start']:.1f}s] [speaker=\"Speaker 3\"] {segment['text']}" for segment in source]
     assert all(LITERAL_EXAMPLES in body["messages"][1]["content"] for body in maps)
@@ -138,12 +138,12 @@ def test_notes_reduction_and_final_keep_complete_inputs_coordinates_and_unloads(
     assert all(body["format"] == enhancements._summary_note_schema()
                for body in reductions)
     assert [body["messages"][1]["content"] for body in reductions] == [
-        "\n\n".join(notes[:3]), notes[3]]
+        "\n\n".join(notes[:3])]
     assert finals[0]["messages"][1]["content"] == (
-        "\n\n".join(reduced) + "\n\n[Original closing transcript excerpt]\n"
+        "\n\n".join(reduced + [notes[3]]) + "\n\n[Original closing transcript excerpt]\n"
         + maps[-1]["messages"][1]["content"])
     assert "έγιναν, σχεδιάζονται ή εκκρεμούν" in finals[0]["messages"][0]["content"]
-    assert reduced == ["NOTE_0 NOTE_1 NOTE_2", "NOTE_3"]
+    assert reduced == ["NOTE_0 NOTE_1 NOTE_2"]
     assert_result_schema(finals[0]["format"], direct=False)
     assert finals[0]["messages"][0]["content"].endswith("Μόνο JSON σύμφωνα με το σχήμα.")
     inference = [call for call in calls if call["stage"] != "unload"]
