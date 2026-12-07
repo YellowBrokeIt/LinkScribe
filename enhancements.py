@@ -3178,6 +3178,15 @@ def summarize_segments(segments: list[dict[str, Any]],
     if len(chunks) == 1:
         direct_source = " ".join(part["text"] for part in chunks[0])
         substantial = len(direct_source.strip()) >= 600
+        direct_schema = _summary_result_schema(include_chapter=True)
+        # The default model copied a substantial English transcript twice,
+        # then spent all eight points on its opening. Constrain the first
+        # generation rather than add another expensive inference. Keep Greek
+        # unchanged: its native constrained direct experiments regressed.
+        direct_limit = None
+        if substantial and source == "en":
+            direct_limit = len(direct_source.strip()) * 3 // 4
+            direct_schema["properties"]["summary"]["maxLength"] = direct_limit
         response = _summary_call(
             f"Write a concise factual summary, at most {MAX_SUMMARY_KEY_POINTS} concise key points "
             "and a short chapter title "
@@ -3185,10 +3194,14 @@ def summarize_segments(segments: list[dict[str, Any]],
             + ("The summary must state the important facts in sentences, not the entire transcript. "
                if substantial else
                "The summary must state the important facts in sentences, not merely name the topic. ")
+            + (f"Read all the source before writing. Combine facts from the whole transcript, "
+               f"including final decisions, in at most {direct_limit} characters. "
+               "Finish the last sentence before the limit. "
+               if direct_limit is not None else "")
             + "Use chapter_title only as a short heading; do not copy it into summary. "
             "Return only JSON matching the supplied schema.",
             _summary_excerpt(chunks[0]),
-            response_schema=_summary_result_schema(include_chapter=True),
+            response_schema=direct_schema,
         )
         chapter = {"start": chunks[0][0]["start"],
                    "title": _summary_title(response, source)}
@@ -3202,6 +3215,15 @@ def summarize_segments(segments: list[dict[str, Any]],
 
             if normalized_copy(result["summary"]) == normalized_copy(direct_source):
                 raise EnhancementError("Ollama returned the entire transcript instead of a concise summary.")
+        # Local runtimes may ignore schema constraints. Never truncate a
+        # response or accept a normal JSON stop mid-sentence at the new cap.
+        if direct_limit is not None:
+            raw_summary = response["summary"]
+            if len(raw_summary) > direct_limit:
+                raise EnhancementError("Ollama returned an oversized direct summary.")
+            if (len(raw_summary) == direct_limit
+                    and not result["summary"].rstrip('”"’)]').rstrip().endswith(('.', '!', '?'))):
+                raise EnhancementError("Ollama returned a possibly truncated direct summary.")
         # A substantial excerpt needs a factual summary, not a second heading.
         # Very short sources can legitimately have the same title and summary.
         if sum(len(part["text"].strip()) for part in chunks[0]) >= 320:

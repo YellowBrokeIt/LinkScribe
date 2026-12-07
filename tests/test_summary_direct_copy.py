@@ -51,3 +51,55 @@ def test_brief_exact_statement_allowed(monkeypatch):
         return {'summary': brief, 'key_points': [brief], 'chapter_title': brief}
     monkeypatch.setattr(e, '_ollama', respond)
     assert e.summarize_segments([{'start': 0, 'text': brief}], 'en')['summary'] == brief
+
+
+def test_english_substantial_direct_requests_bounded_complete_summary(monkeypatch):
+    before = deepcopy(SOURCE)
+    calls = []
+    # Synthetic response only; deliberately includes the final decision.
+    concise = ('Beatrice plans an oral-history booth, pending room confirmation. '
+               'Eight of 12 volunteers permit edited quotations; four permit only private recordings. '
+               'Full recordings cannot be published. The approved budget is €84.75. '
+               'Beatrice must check each quotation with its speaker before publication. '
+               'Hana operates and returns Rowan’s recorder; no interview has taken place.')
+    def respond(payload):
+        calls.append(payload)
+        return {'summary': concise, 'key_points': ['Beatrice must confirm the room.', 'No interview has taken place.'],
+                'chapter_title': 'Event planning'}
+    monkeypatch.setattr(e, '_ollama', respond)
+    assert e.summarize_segments(SOURCE, 'en')['summary'] == concise
+    assert len(calls) == 1 and SOURCE == before
+    request = calls[0]
+    limit = len(' '.join(s['text'] for s in SOURCE).strip()) * 3 // 4
+    assert request['response_schema']['properties']['summary']['maxLength'] == limit
+    assert request['messages'][1]['content'] == e._summary_excerpt(e._summary_source_chunks(SOURCE, source_language='en')[0])
+    system = request['messages'][0]['content']
+    assert 'Read all the source before writing' in system and 'including final decisions' in system
+    assert f'at most {limit} characters' in system
+    assert 'permission limits' in system and 'Speaker labels' in system
+    assert 'num_predict' not in request
+
+
+@pytest.mark.parametrize('variant', ['oversize', 'unfinished', 'complete'])
+def test_english_direct_runtime_ignoring_bound_or_hitting_cap(monkeypatch, variant):
+    limit = len(' '.join(s['text'] for s in SOURCE).strip()) * 3 // 4
+    answer = 'A' * (limit - 1) + ('.' if variant == 'complete' else 'x')
+    if variant == 'oversize':
+        answer += '.'
+    monkeypatch.setattr(e, '_ollama', lambda payload: {'summary': answer, 'key_points': POINTS,
+                                                      'chapter_title': 'Event planning'})
+    if variant == 'complete':
+        assert e.summarize_segments(SOURCE, 'en')['summary'] == answer
+    else:
+        with pytest.raises(e.EnhancementError, match='oversized direct summary|possibly truncated direct summary'):
+            e.summarize_segments(SOURCE, 'en')
+
+
+def test_greek_substantial_direct_schema_unchanged(monkeypatch):
+    def respond(payload):
+        assert payload['response_schema'] == e._summary_result_schema(include_chapter=True)
+        assert 'Read all the source before writing' not in payload['messages'][0]['content']
+        return {'summary': GREEK[-1]['text'], 'key_points': ['Ο χώρος είναι διαθέσιμος.'],
+                'chapter_title': 'Εργαστήριο'}
+    monkeypatch.setattr(e, '_ollama', respond)
+    assert e.summarize_segments(GREEK, 'el')['summary'] == GREEK[-1]['text']
