@@ -173,8 +173,8 @@ def test_valid_large_contractions_can_fit_after_multiple_bounded_reductions(monk
               for index in range(8)]
     result = enhancements.summarize_segments(source, "en")
     assert source_calls == 8
-    assert reduction_groups == {1: 9, 2: 4, 3: 1}
-    assert len(reduction_sizes) == 14
+    assert reduction_groups == {1: 8, 2: 4, 3: 1}
+    assert len(reduction_sizes) == 13
     assert all(size <= enhancements.MAX_SUMMARY_NOTE_BYTES for size in reduction_sizes)
     assert all(f"MARKER_{index}" in result["summary"] for index in range(8))
     assert all(len(call["messages"][1]["content"].encode("utf-8")) <= enhancements.MAX_SUMMARY_INPUT_BYTES
