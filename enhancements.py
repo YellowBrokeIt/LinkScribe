@@ -1027,7 +1027,14 @@ def _near_copied_translation(original: str, translated: str,
     if " ".join(original.split()) == " ".join(translated.split()):
         return False  # Existing exact-copy guard handles this separately.
     before = list(_translation_letter_runs(original))
-    after = list(_translation_letter_runs(translated))
+    # A model may append an explicit truncation annotation to an otherwise
+    # exact source prefix. Ignore that annotation only for copy detection,
+    # never in saved output, and only if it was absent from the source.
+    annotation = r"(?:\.{3,}|…)\s*\(truncated\)\s*$"
+    candidate = translated
+    if not re.search(r"\(truncated\)", original, re.IGNORECASE):
+        candidate = re.sub(annotation, "", translated, flags=re.IGNORECASE)
+    after = list(_translation_letter_runs(candidate))
     if len(after) < 20 or len(after) > len(before):
         return False
     script = "LATIN " if source == "en" else "GREEK "
