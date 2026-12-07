@@ -159,17 +159,40 @@ class UnreadableTranscript(ValueError):
     """The mandatory source is damaged; never substitute or rewrite it."""
 
 
+_UNREADABLE_SOURCE = "Saved transcript data could not be read; the library record was not changed."
+
+
+def _decode_source_segments(raw: Any) -> list[dict[str, Any]]:
+    # Preserve readable legacy ordering, but never accept malformed source
+    # shape, timestamps, text or ambiguous JSON in a read or a write.
+    from library_backup import _validate_segments
+
+    try:
+        segments = _decode_optional_json(raw)
+        _validate_segments(segments)
+        return segments
+    except (ValueError, TypeError, RecursionError, OverflowError) as exc:
+        raise UnreadableTranscript(_UNREADABLE_SOURCE) from exc
+
+
+def _fetch_source_row(connection: sqlite3.Connection, query: str, identifier: str) -> sqlite3.Row | None:
+    try:
+        return connection.execute(query, (identifier,)).fetchone()
+    except sqlite3.OperationalError as exc:
+        # sqlite3 can fail while decoding stored TEXT, before JSON admission.
+        # Do not relabel locks, disk failures or unrelated columns as damage.
+        if str(exc).startswith("Could not decode to UTF-8 column 'segments' "):
+            raise UnreadableTranscript(_UNREADABLE_SOURCE) from exc
+        raise
+
+
 def _row(row: sqlite3.Row) -> dict[str, Any]:
     # Import lazily because the backup module also uses the library. Reuse its
     # existing admission contract rather than invent a second timestamp schema.
     from library_backup import BackupError, _validate_timed_enhancements
 
     data = dict(row)
-    try:
-        data["segments"] = _decode_optional_json(data["segments"])
-    except (ValueError, TypeError, RecursionError, OverflowError) as exc:
-        raise UnreadableTranscript(
-            "Saved transcript data could not be read; the library record was not changed.") from exc
+    data["segments"] = _decode_source_segments(data["segments"])
     data["processing_metadata"] = _read_processing_metadata(data.get("processing_metadata"))
     # Decode optional enhancements independently. A broken saved translation or
     # summary must not make intact source text or the other enhancement vanish.
@@ -292,10 +315,10 @@ def set_highlights(identifier: str, highlights: dict[str, Any]) -> bool:
     """Bind derived excerpts to the current source atomically, preserving edits."""
     with _transaction() as connection:
         connection.execute("BEGIN IMMEDIATE")
-        row = connection.execute("SELECT segments,updated_at FROM transcripts WHERE id=?", (identifier,)).fetchone()
+        row = _fetch_source_row(connection, "SELECT segments,updated_at FROM transcripts WHERE id=?", identifier)
         if row is None:
             return False
-        validate_highlights(highlights, json.loads(row["segments"]))
+        validate_highlights(highlights, _decode_source_segments(row["segments"]))
         connection.execute("UPDATE transcripts SET highlights=?, updated_at=? WHERE id=?",
                            (json.dumps(highlights, ensure_ascii=False, allow_nan=False),
                             _next_revision(row["updated_at"]), identifier))
@@ -307,11 +330,11 @@ def _select_record(connection: sqlite3.Connection, identifier: str) -> sqlite3.R
     # TEXT cannot prevent the original transcript from being decoded. Keep the
     # core columns and strict raw backup reader unchanged. Both ordinary
     # reads and batch exports use the caller's existing connection/snapshot.
-    return connection.execute("""SELECT id,source,title,language,method,segments,plain_text,
+    return _fetch_source_row(connection, """SELECT id,source,title,language,method,segments,plain_text,
         CAST(translations AS BLOB) AS translations,CAST(summary AS BLOB) AS summary,
         CAST(highlights AS BLOB) AS highlights,
         CAST(processing_metadata AS BLOB) AS processing_metadata,
-        created_at,updated_at FROM transcripts WHERE id=?""", (identifier,)).fetchone()
+        created_at,updated_at FROM transcripts WHERE id=?""", identifier)
 
 
 def get(identifier: str) -> dict[str, Any] | None:
@@ -464,13 +487,13 @@ def update_revision(identifier: str, title: str, segments: list[dict[str, Any]],
     # Caller validates IDs, segment count, timestamps, and text constraints.
     with _transaction() as connection:
         connection.execute("BEGIN IMMEDIATE")
-        existing = connection.execute("SELECT segments,updated_at FROM transcripts WHERE id=?", (identifier,)).fetchone()
+        existing = _fetch_source_row(connection, "SELECT segments,updated_at FROM transcripts WHERE id=?", identifier)
         if existing is None:
             return None
         if expected_updated_at is not None and existing["updated_at"] != expected_updated_at:
             raise EditConflict("The saved transcript changed. Reload it before saving again.")
         now = _next_revision(existing["updated_at"])
-        if json.loads(existing["segments"]) == segments:
+        if _decode_source_segments(existing["segments"]) == segments:
             # Renaming or saving unchanged source must not discard derived work.
             cursor = connection.execute("UPDATE transcripts SET title=?, updated_at=? WHERE id=?",
                                         (title, now, identifier))

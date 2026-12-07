@@ -94,5 +94,6 @@ def test_core_damage_is_not_hidden(tmp_path, monkeypatch):
     put(None)
     with library._transaction() as conn:
         conn.execute("UPDATE transcripts SET segments=CAST(X'FF' AS TEXT)")
-    with pytest.raises(sqlite3.OperationalError):
+    with pytest.raises(library.UnreadableTranscript) as exc:
         library.get('a')
+    assert isinstance(exc.value.__cause__, sqlite3.OperationalError)
