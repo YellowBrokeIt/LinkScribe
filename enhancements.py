@@ -3377,7 +3377,7 @@ def summarize_segments(segments: list[dict[str, Any]],
                            and _compact_defer_short_selection(
                                group, later_groups, selected_contexts, excess))
             deferred_short |= bool(defer_short)
-            if preserve or defer_short or (retained_contexts and current_size <= MAX_SUMMARY_INPUT_BYTES):
+            if preserve or defer_short or current_size <= MAX_SUMMARY_INPUT_BYTES:
                 compressed.extend(group)
                 continue
             untouched = []
@@ -3421,11 +3421,13 @@ def summarize_segments(segments: list[dict[str, Any]],
                     # No repeated inference on this failed exact-source rewrite.
                     retained_contexts.add(note)
             else:
-                if compact_mode and len(note.encode("utf-8")) >= len(reduction_input.encode("utf-8")):
-                    # No byte gain: do not replace evidence with a longer or
-                    # equally large generated paraphrase, or repeat this task.
-                    stalled_compact_groups.add(attempt)
-                    wider_prefix_available |= bool(untouched)
+                if len(note.encode("utf-8")) >= len(reduction_input.encode("utf-8")):
+                    # No byte gain: never exchange evidence for a longer or
+                    # equally large generated paraphrase. Compact scheduling
+                    # also tracks stalled requests for alternative prefixes.
+                    if compact_mode:
+                        stalled_compact_groups.add(attempt)
+                        wider_prefix_available |= bool(untouched)
                     compressed.extend(group + untouched)
                     continue
             compressed.append(note)
