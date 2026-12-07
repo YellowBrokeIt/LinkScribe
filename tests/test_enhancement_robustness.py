@@ -136,7 +136,10 @@ def test_long_summary_keeps_every_note_during_reduction(monkeypatch):
     assert len(notes) == 8
     assert all(len(note) == enhancements.MAX_SUMMARY_NOTE_CHARS for note in notes)
     assert all(f"MARKER_{i}" in result["summary"] for i in range(8))
-    assert len(reductions) >= 2  # Eight bounded notes exceed the 3,200-byte reduction input.
+    # Once the first seven notes shrink, the untouched eighth note fits.
+    assert reductions == ["\n\n".join(notes[:7])]
+    assert result["summary"].split("\n\n[Original closing transcript excerpt]\n", 1)[0] == (
+        " ".join(f"MARKER_{i}" for i in range(7)) + "\n\n" + notes[7])
     assert all(len(request.encode("utf-8")) <= enhancements.MAX_SUMMARY_INPUT_BYTES
                for request in reductions)
     assert [chapter["start"] for chapter in result["chapters"]] == list(range(0, 80, 10))
