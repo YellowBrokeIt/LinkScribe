@@ -99,8 +99,9 @@ def test_mandatory_damage_still_propagates(tmp_path, monkeypatch):
         conn.execute("UPDATE transcripts SET segments='{' WHERE id='a'")
     before = raw_snapshot()
     with batch_store.archive_snapshot("batch") as (_, read):
-        with pytest.raises(json.JSONDecodeError):
+        with pytest.raises(library.UnreadableTranscript) as exc:
             read("a")
+        assert isinstance(exc.value.__cause__, json.JSONDecodeError)
         assert read("b")["segments"] == SEGMENTS
     assert raw_snapshot() == before
 

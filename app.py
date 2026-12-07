@@ -50,7 +50,7 @@ from source_highlights import select_highlights, validate_highlights
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
 ROOT = Path(__file__).resolve().parent
@@ -84,6 +84,13 @@ async def _linkscr_lifespan(_application: FastAPI):
 app = FastAPI(title="LinkScribe", version="0.3.0", docs_url=None, redoc_url=None,
               lifespan=_linkscr_lifespan)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
+
+
+@app.exception_handler(library.UnreadableTranscript)
+async def _unreadable_transcript(_request: Request, exc: library.UnreadableTranscript):
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+
 pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="linkscr")
 lock = threading.RLock()
 
@@ -1043,6 +1050,8 @@ def _write_batch_archive(batch_id: str, stream: BinaryIO) -> None:
                         raise UnicodeError("Unreadable stored TEXT") from exc
                     # Render before writing any member. A parseable but damaged
                     # segment or enhancement can fail during serialization.
+                    if record:
+                        library_backup._validate_timed_enhancements(record["segments"], {}, None)
                     available = _exports(record, include_zip=False) if record else {}
                 except (ValueError, TypeError, KeyError, AttributeError, RecursionError, OverflowError):
                     # A damaged saved value is local to this transcript.
@@ -1161,7 +1170,12 @@ def _process_batch(batch_id: str, items: list[Source], mode: str, language: str,
             with lock:
                 try:
                     saved = library.get(job_id)
-                except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
+                    if saved is not None:
+                        # Reuse the source-only backup admission contract; a
+                        # damaged saved row is not a completed batch item.
+                        library_backup._validate_timed_enhancements(saved["segments"], {}, None)
+                except (library.UnreadableTranscript, library_backup.BackupError,
+                        json.JSONDecodeError, UnicodeDecodeError, RecursionError):
                     unreadable = True
                 except sqlite3.OperationalError as exc:
                     # sqlite3 can report invalid TEXT as an OperationalError
@@ -1170,7 +1184,7 @@ def _process_batch(batch_id: str, items: list[Source], mode: str, language: str,
                             or not str(exc).startswith("Could not decode to UTF-8 column ")):
                         raise
                     unreadable = True
-                if saved is not None:
+                if saved is not None and not unreadable:
                     # Even parseable JSON can contain the wrong top-level
                     # shape. Do not publish a broken preview or export as done.
                     if (not isinstance(saved["segments"], list)

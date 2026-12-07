@@ -4,6 +4,7 @@ import sys
 from types import SimpleNamespace
 
 import pytest
+from fastapi.testclient import TestClient
 
 import app
 import batch_store
@@ -63,7 +64,8 @@ def raw_record(identifier):
 
 
 @pytest.mark.parametrize("state", ["working", "done"])
-@pytest.mark.parametrize("damage", ["segments", "translations", "summary", "deep", "invalid_text", "shape", "translation_shape", "summary_shape"])
+@pytest.mark.parametrize("damage", ["segments", "translations", "summary", "deep", "invalid_text", "shape", "translation_shape", "summary_shape",
+    "duplicate_text", "surrogate", "nan", "missing_time", "backwards", "empty_source"])
 def test_damaged_saved_item_does_not_stop_recovery(recovery, state, damage):
     run, processed, save, items = recovery
     save(IDS[0], items[0]["source"])
@@ -79,6 +81,16 @@ def test_damaged_saved_item_does_not_stop_recovery(recovery, state, damage):
             conn.execute("UPDATE transcripts SET translations='[]' WHERE id=?", (IDS[0],))
         elif damage == "summary_shape":
             conn.execute("UPDATE transcripts SET summary='[1]' WHERE id=?", (IDS[0],))
+        elif damage in {"duplicate_text", "surrogate", "nan", "missing_time", "backwards", "empty_source"}:
+            raw = {
+                "duplicate_text": '[{"start":0,"end":1,"text":"Original","text":"Changed"}]',
+                "surrogate": r'[{"start":0,"end":1,"text":"\ud800"}]',
+                "nan": '[{"start":0,"end":1,"text":"Original","extra":NaN}]',
+                "missing_time": '[{"text":"Original"}]',
+                "backwards": '[{"start":2,"end":3,"text":"First"},{"start":0,"end":1,"text":"Second"}]',
+                "empty_source": '[]',
+            }[damage]
+            conn.execute("UPDATE transcripts SET segments=? WHERE id=?", (raw, IDS[0]))
         else:
             conn.execute(f"UPDATE transcripts SET {damage}='{{' WHERE id=?", (IDS[0],))
     before = raw_record(IDS[0])
@@ -138,3 +150,19 @@ def test_unexpected_database_error_still_aborts(recovery, monkeypatch):
         run()
     assert not processed
     assert batch_store.get(BID)["jobs"][0]["status"] == "queued"
+
+
+def test_ambiguous_source_is_explicit_in_library_api(recovery):
+    _, _, save, items = recovery
+    save(IDS[0], items[0]["source"])
+    with library._transaction() as conn:
+        conn.execute("UPDATE transcripts SET segments=? WHERE id=?", (
+            '[{"start":0,"end":1,"text":"Original","text":"Changed"}]', IDS[0]))
+    before = raw_record(IDS[0])
+    client = TestClient(app.app)
+    for suffix in ("", "/download/txt", "/download/zip"):
+        response = client.get(f"/api/library/{IDS[0]}{suffix}")
+        assert response.status_code == 409
+        assert "library record was not changed" in response.json()["detail"]
+    assert client.get(f"/api/library/{IDS[1]}").json()["segments"] == SEGMENTS
+    assert raw_record(IDS[0]) == before

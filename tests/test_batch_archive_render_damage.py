@@ -46,6 +46,9 @@ def raw_rows():
 
 @pytest.mark.parametrize("column,damage", [
     ("segments", None), ("translations", None), ("summary", None),
+    ("segments", '[{"start":0,"end":1,"text":"Original","text":"Changed"}]'),
+    ("segments", '[{"start":2,"end":3,"text":"First"},{"start":0,"end":1,"text":"Second"}]'),
+    ("segments", '[]'),
     ("segments", "[[]]"), ("segments", '[{"text":"missing times"}]'),
     ("translations", "[]"), ("translations", '{"en":null}'),
     ("summary", "[1]"), ("summary", '{"summary":"missing chapters"}'),

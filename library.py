@@ -126,7 +126,7 @@ def _read_processing_metadata(raw: Any) -> dict[str, Any]:
 
 
 def _decode_optional_json(raw: Any) -> Any:
-    """Reject JSON values that cannot be represented faithfully in UTF-8 exports."""
+    """Reject stored JSON values that cannot be represented faithfully in UTF-8 exports."""
     def reject_constant(_value: str) -> Any:
         raise ValueError("Non-finite optional JSON number")
 
@@ -155,13 +155,21 @@ def _decode_optional_json(raw: Any) -> Any:
     return decoded
 
 
+class UnreadableTranscript(ValueError):
+    """The mandatory source is damaged; never substitute or rewrite it."""
+
+
 def _row(row: sqlite3.Row) -> dict[str, Any]:
     # Import lazily because the backup module also uses the library. Reuse its
     # existing admission contract rather than invent a second timestamp schema.
     from library_backup import BackupError, _validate_timed_enhancements
 
     data = dict(row)
-    data["segments"] = json.loads(data["segments"])
+    try:
+        data["segments"] = _decode_optional_json(data["segments"])
+    except (ValueError, TypeError, RecursionError, OverflowError) as exc:
+        raise UnreadableTranscript(
+            "Saved transcript data could not be read; the library record was not changed.") from exc
     data["processing_metadata"] = _read_processing_metadata(data.get("processing_metadata"))
     # Decode optional enhancements independently. A broken saved translation or
     # summary must not make intact source text or the other enhancement vanish.
