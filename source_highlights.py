@@ -255,7 +255,9 @@ def select_highlights(segments: list[dict[str, Any]],
         for term in sorted(terms):
             if term in frequency or len(frequency) < MAX_VOCABULARY:
                 frequency[term] += 1
+    budget = min(MAX_EXCERPT_BYTES, max(3000, math.ceil(sizes[-1] * 0.4)))
     candidates = []
+    core_candidates = []
     omitted_oversized = False
     for index, ((first, last), (terms, priority)) in enumerate(zip(passages, feature_rows)):
         if not any(meaningful[first:last + 1]):
@@ -279,12 +281,17 @@ def select_highlights(segments: list[dict[str, Any]],
         score = topicality + priority + 0.2 * index / max(1, len(passages) - 1)
         # Keep only the context range. Materializing a union for every
         # candidate duplicates many term sets on long transcripts.
-        candidates.append((left, right, score, terms, min(2, index * 3 // len(passages)),
-                           context_first, context_last))
-    budget = min(MAX_EXCERPT_BYTES, max(3000, math.ceil(sizes[-1] * 0.4)))
+        bucket = min(2, index * 3 // len(passages))
+        candidates.append((left, right, score, terms, bucket, context_first, context_last))
+        # Grouped passages already contain mandatory dependent context. Keep
+        # a compact alternative without optional neighboring passages.
+        if _bytes(sizes, left, right) > budget:
+            core_candidates.append((first, last, score, terms, bucket, index, index))
     if candidates and not any(_bytes(sizes, left, right) <= budget for left, right, *_ in candidates):
-        budget = min(_bytes(sizes, left, right) for left, right, *_ in candidates)
-        result["warnings"].append(WHOLE_NOTICE)
+        candidates = core_candidates
+        if not any(_bytes(sizes, left, right) <= budget for left, right, *_ in candidates):
+            budget = min(_bytes(sizes, left, right) for left, right, *_ in candidates)
+            result["warnings"].append(WHOLE_NOTICE)
     def choose(seed=None):
         selected: list[tuple[int, int]] = []
         selected_terms: set[str] = set()

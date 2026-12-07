@@ -171,6 +171,36 @@ class SourceHighlightsTests(unittest.TestCase):
                                                        env=environment, timeout=15))
         self.assertEqual(responses[0], responses[1])
 
+    def test_optional_context_cannot_force_budget_expansion(self):
+        source = transcript([
+            "Routine inventory record. " * 70,
+            "The team approved a budget of 90 euros, not 900 euros. " * 30,
+            "Warehouse storage details. " * 66,
+            "Delivery schedule notes. " * 72,
+        ])
+        result = highlights.select_highlights(source)
+        self.assertIn(1, self.assert_bound(result, source))
+        self.assertLessEqual(sum(len(e["text"].encode("utf-8")) for e in result["excerpts"]), 3000)
+        self.assertNotIn(highlights.WHOLE_NOTICE, result["warnings"])
+
+    def test_optional_context_fallback_preserves_grouped_correction(self):
+        source = transcript([
+            "Routine inventory record. " * 100,
+            "The draft budget was 900 euros. " * 25,
+            "Correction: the approved budget is only 90 euros, not 900. " * 20,
+            "Warehouse storage details. " * 100,
+        ])
+        result = highlights.select_highlights(source)
+        selected = self.assert_bound(result, source)
+        self.assertEqual(selected, [1, 2])
+        self.assertNotIn(highlights.WHOLE_NOTICE, result["warnings"])
+
+    def test_genuinely_indivisible_passage_can_still_expand_budget(self):
+        source = transcript(["The approved budget is 90 euros. " * 200])
+        result = highlights.select_highlights(source)
+        self.assertEqual(self.assert_bound(result, source), [0])
+        self.assertIn(highlights.WHOLE_NOTICE, result["warnings"])
+
     def test_an_indivisible_oversized_segment_is_not_silently_truncated(self):
         source = transcript(["Keep the original legal condition intact without truncation. " * 1000])
         result = highlights.select_highlights(source)
