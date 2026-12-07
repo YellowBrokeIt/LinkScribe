@@ -194,6 +194,15 @@ def _row(row: sqlite3.Row) -> dict[str, Any]:
     data = dict(row)
     data["segments"] = _decode_source_segments(data["segments"])
     data["processing_metadata"] = _read_processing_metadata(data.get("processing_metadata"))
+    cached_plain = _utf8_text(data["plain_text"])
+    if cached_plain is None:
+        data["plain_text"] = _plain(data["segments"])
+        warning = "Saved search text was unreadable; rebuilt from the transcript for this read. The library record was not changed."
+        warnings = data["processing_metadata"].setdefault("warnings", [])
+        if warning not in warnings:
+            warnings.append(warning)
+    else:
+        data["plain_text"] = cached_plain
     # Decode optional enhancements independently. A broken saved translation or
     # summary must not make intact source text or the other enhancement vanish.
     # This is a read-only recovery view; strict backups still inspect raw rows.
@@ -230,6 +239,24 @@ def _row(row: sqlite3.Row) -> dict[str, Any]:
 
 def _plain(segments: list[dict[str, Any]]) -> str:
     return "\n".join(str(s.get("text", "")).strip().replace("\n", " ") for s in segments)
+
+
+def _utf8_text(value: Any) -> str | None:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, bytes):
+        try:
+            return value.decode("utf-8")
+        except UnicodeDecodeError:
+            pass
+    return None
+
+
+def _recover_plain(raw: Any) -> str | None:
+    try:
+        return _plain(_decode_source_segments(raw))
+    except UnreadableTranscript:
+        return None
 
 
 def _processing_metadata_json(value: Any) -> str:
@@ -330,7 +357,7 @@ def _select_record(connection: sqlite3.Connection, identifier: str) -> sqlite3.R
     # TEXT cannot prevent the original transcript from being decoded. Keep the
     # core columns and strict raw backup reader unchanged. Both ordinary
     # reads and batch exports use the caller's existing connection/snapshot.
-    return _fetch_source_row(connection, """SELECT id,source,title,language,method,segments,plain_text,
+    return _fetch_source_row(connection, """SELECT id,source,title,language,method,segments,CAST(plain_text AS BLOB) AS plain_text,
         CAST(translations AS BLOB) AS translations,CAST(summary AS BLOB) AS summary,
         CAST(highlights AS BLOB) AS highlights,
         CAST(processing_metadata AS BLOB) AS processing_metadata,
@@ -433,8 +460,10 @@ def get_processing_warnings(identifiers: list[str]) -> dict[str, list[str]]:
     return result
 
 
-def _search_key(value: str) -> str:
+def _search_key(value: str | None) -> str | None:
     """Canonical, Unicode caseless search without changing stored text."""
+    if value is None:
+        return None
     return unicodedata.normalize("NFC", unicodedata.normalize("NFD", value).casefold())
 
 
@@ -444,17 +473,22 @@ def list_page(query: str = "", limit: int = 50, *, before: tuple[float, str] | N
     clauses = []
     parameters = []
     with _transaction() as connection:
+        # SQLite cannot pass malformed TEXT to Python callbacks. Use BLOBs
+        # and a lazy fallback to the mandatory source only for unreadable caches.
+        connection.create_function("linkscribe_utf8", 1, _utf8_text, deterministic=True)
+        connection.create_function("linkscribe_recover_plain", 1, _recover_plain, deterministic=True)
+        plain = "coalesce(linkscribe_utf8(CAST(plain_text AS BLOB)), linkscribe_recover_plain(CAST(segments AS BLOB)))"
         if query:
             # SQLite LIKE folds ASCII only; preserve literal Unicode search.
             connection.create_function("linkscribe_search_key", 1, _search_key, deterministic=True)
             term = _search_key(query)
-            clauses.append("(instr(linkscribe_search_key(title), ?) > 0 OR instr(linkscribe_search_key(plain_text), ?) > 0)")
+            clauses.append(f"(instr(linkscribe_search_key(title), ?) > 0 OR instr(linkscribe_search_key({plain}), ?) > 0)")
             parameters.extend((term, term))
         if before is not None:
             clauses.append("(created_at, id) < (?, ?)")
             parameters.extend(before)
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
-        rows = connection.execute("""SELECT id,source,title,language,method,substr(plain_text,1,180) preview,
+        rows = connection.execute(f"""SELECT id,source,title,language,method,coalesce(substr({plain},1,180), 'Saved search text and transcript unreadable.') preview,
                 created_at,updated_at FROM transcripts""" + where +
                 " ORDER BY created_at DESC, id DESC LIMIT ?", (*parameters, limit + 1)).fetchall()
     items = [dict(row) for row in rows[:limit]]
