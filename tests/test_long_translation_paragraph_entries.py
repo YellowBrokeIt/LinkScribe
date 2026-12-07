@@ -92,3 +92,48 @@ def test_reference_recovery_rejects_actual_omitted_entry(monkeypatch):
     with pytest.raises(ai.EnhancementError, match='protected reference markers'):
         ai.translate_segments(source, 'el', 'en')
     assert source == before and len(calls) == 5
+
+
+@pytest.mark.parametrize('outcome', ['translated', 'copied', 'partial', 'number'])
+def test_copied_long_paragraph_batch_changes_retry_protocol(monkeypatch, outcome):
+    # Exact final two ordinary/retry replies from the 2fba9ca translation
+    # artifact 16018284094. Earlier replies use synthetic references; a
+    # successful raw response is synthetic, not a new inference result.
+    source = deepcopy(CASE['segments'])
+    before = deepcopy(source)
+    originals = source[0]['text'].split('\n\n')
+    expected = CASE['reference_translations'][0].split('\n\n')
+    replies = dict(zip(originals, expected))
+    copied = [originals[-2].replace('for 14 June', 'for :14 June'), originals[-1]]
+    copied_retry = [originals[-2].replace('for 14 June', 'for  14 June'), originals[-1]]
+    calls = []
+
+    def reply(payload):
+        calls.append(deepcopy(payload))
+        wire = payload['messages'][1]['content']
+        if len(calls) == 5:
+            if outcome == 'copied':
+                return {'translations': copied_retry}
+            if outcome == 'partial':
+                return {'translations': [expected[-2], originals[-1]]}
+            if outcome == 'number':
+                return {'translations': [expected[-2].replace('14', '15'), expected[-1]]}
+            return {'translations': expected[-2:]}
+        items = json.loads(wire.split('JSON input: ', 1)[1])
+        if len(calls) == 4:
+            assert [item['text'] for item in items] == originals[-2:]
+            return {'translations': copied}
+        return {'translations': [replies[item['text']] for item in items]}
+
+    monkeypatch.setattr(ai, '_ollama', reply)
+    if outcome == 'translated':
+        assert ai.translate_segments(source, 'el', 'en') == [
+            {**source[0], 'text': CASE['reference_translations'][0]}]
+    else:
+        match = 'original text unchanged|substantially unchanged|source.language prose|numeric value|untranslated'
+        with pytest.raises(ai.EnhancementError, match=match):
+            ai.translate_segments(source, 'el', 'en')
+    assert len(calls) == 5 and source == before
+    assert calls[-1]['messages'][1]['content'] == '\n\n'.join(originals[-2:])
+    assert 'ακριβώς 2 παραγράφους' in calls[-1]['messages'][0]['content']
+    assert calls[-1]['response_schema'] == calls[-2]['response_schema']

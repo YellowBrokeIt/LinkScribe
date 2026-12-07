@@ -2881,6 +2881,28 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                                   "in their original order and entry, preserving the associated event. "
                                   "Do not add other named weekdays. Markers by input id: " + inventory + ". ")
                 retry_user = {"role": "user", "content": f"Translate each text into {target_name}. Keep all content, never summarize. JSON input: {_translation_json(protected)}"}
+            # A fully copied batch of independently framed paragraphs can
+            # echo the same JSON input again. Use the existing raw-paragraph
+            # protocol without changing the output schema or retry count.
+            if ((copied or near_copied) and partial_original is None
+                    and len(cores) == len(batch) > 1
+                    and all(paragraph for _, _, _, _, paragraph in batch)
+                    and len({index for index, _, _, _, _ in batch}) == 1
+                    and all(mask is None for mask in (masked, name_mask, amount_mask, day_mask))
+                    and all(_copied_translation_batch([a], [b], source, target)
+                            or _near_copied_translation(a, b, source, target)
+                            for a, b in zip(cores, translated))):
+                raw = "".join(leading + core + trailing
+                              for _, leading, core, trailing, _ in batch).strip()
+                if len(raw.encode("utf-8")) <= MAX_JSON_TRANSLATION_INPUT_BYTES:
+                    retry_user = {"role": "user", "content": raw}
+                    task += (
+                        f"Το μήνυμα χρήστη περιέχει ακριβώς {len(cores)} παραγράφους του πρωτοτύπου, όχι JSON. "
+                        "Μετάφρασε κάθε πλήρη παράγραφο ως ξεχωριστό στοιχείο του πίνακα translations, με την ίδια σειρά. "
+                        if target == "el" else
+                        f"The user message contains exactly {len(cores)} source paragraphs, not JSON. "
+                        "Translate each complete paragraph as a separate item in the translations array, in the same order. "
+                    )
             retry_messages = [
                 {"role": "system", "content": task + "Preserve names and technical terms. "
                  + retry_context + weekday_hint + entry_hint + retry_numeric + reference_hint
