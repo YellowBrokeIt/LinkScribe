@@ -71,11 +71,21 @@ def _transaction():
         connection.close()
 
 
+def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Reject ambiguous keys instead of silently retaining the last value."""
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate stored JSON object key")
+        result[key] = value
+    return result
+
+
 def _read_processing_metadata(raw: Any) -> dict[str, Any]:
     """Recover a JSON-safe read view without changing saved provenance."""
     notice = "Saved processing metadata could not be fully read; the library record was not changed."
     try:
-        metadata = json.loads(raw)
+        metadata = json.loads(raw, object_pairs_hook=_unique_json_object)
         if not isinstance(metadata, dict):
             raise ValueError("Invalid metadata object")
     except (ValueError, TypeError, RecursionError):
@@ -126,14 +136,6 @@ def _decode_optional_json(raw: Any) -> Any:
             reject_constant(value)
         return number
 
-    def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-        result = {}
-        for key, value in pairs:
-            if key in result:
-                raise ValueError("Duplicate optional JSON object key")
-            result[key] = value
-        return result
-
     def check_unicode(value: Any) -> None:
         # Avoid serializing a second copy of the complete enhancement just to
         # check Unicode. Escaped lone surrogates can survive json.loads().
@@ -148,7 +150,7 @@ def _decode_optional_json(raw: Any) -> Any:
                 check_unicode(item)
 
     decoded = json.loads(raw, parse_constant=reject_constant,
-                         parse_float=finite_float, object_pairs_hook=unique_object)
+                         parse_float=finite_float, object_pairs_hook=_unique_json_object)
     check_unicode(decoded)
     return decoded
 
@@ -183,7 +185,8 @@ def _row(row: sqlite3.Row) -> dict[str, Any]:
             if warning not in warnings:
                 warnings.append(warning)
     try:
-        data["highlights"] = json.loads(data["highlights"]) if data.get("highlights") else None
+        data["highlights"] = (_decode_optional_json(data["highlights"])
+                              if data.get("highlights") is not None else None)
         if data["highlights"] is not None:
             validate_highlights(data["highlights"], data["segments"])
     except (ValueError, RecursionError):
@@ -360,7 +363,7 @@ def get_processing_warnings(identifiers: list[str]) -> dict[str, list[str]]:
                         raw.encode("utf-8")
                     elif not isinstance(raw, bytes):
                         raise ValueError("Invalid metadata type")
-                    metadata = json.loads(raw)
+                    metadata = json.loads(raw, object_pairs_hook=_unique_json_object)
                     if not isinstance(metadata, dict):
                         raise ValueError("Invalid metadata object")
                     warnings = metadata.get("warnings", [])
@@ -469,7 +472,7 @@ def update_revision(identifier: str, title: str, segments: list[dict[str, Any]],
             raw = connection.execute("SELECT CAST(processing_metadata AS BLOB) FROM transcripts WHERE id=?",
                                      (identifier,)).fetchone()[0]
             try:
-                metadata = json.loads(raw)
+                metadata = _decode_optional_json(raw)
                 if not isinstance(metadata, dict):
                     raise ValueError("Invalid metadata object")
                 _processing_metadata_json(metadata)
