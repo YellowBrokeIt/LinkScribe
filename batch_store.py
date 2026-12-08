@@ -114,6 +114,17 @@ def _admit_item_write(conn: sqlite3.Connection, job_id: str) -> dict[str, Any]:
     return {"status": row["status"], "error": decoded["error"]}
 
 
+def _decode_options(raw: bytes, storage: str, encoding: str) -> dict[str, Any] | None:
+    try:
+        if storage != "text":
+            return None
+        options = json.loads(raw.decode(encoding, errors="strict"),
+                             object_pairs_hook=library._unique_json_object)
+        return options if isinstance(options, dict) else None
+    except (ValueError, TypeError, RecursionError):
+        return None
+
+
 def claim_item(job_id: str) -> dict[str, Any] | None:
     """Start a pending item, or return its terminal journal state unchanged."""
     with _db() as conn:
@@ -121,6 +132,16 @@ def claim_item(job_id: str) -> dict[str, Any] | None:
         row = _admit_item_write(conn, job_id)
         if row["status"] in {"done", "error"}:
             return dict(row)
+        # A submitted or recovered worker may hold an earlier settings
+        # snapshot. Do not start new media work if its durable settings have
+        # become unreadable. Keep acknowledgements of in-flight work separate.
+        settings = conn.execute("""SELECT CAST(b.options AS BLOB) AS options,
+            typeof(b.options) AS options_type FROM batch_queue b
+            JOIN batch_queue_items i ON i.batch_id=b.id WHERE i.job_id=?""",
+            (job_id,)).fetchone()
+        encoding = conn.execute("PRAGMA encoding").fetchone()[0]
+        if settings is None or _decode_options(settings["options"], settings["options_type"], encoding) is None:
+            raise ValueError(UNREADABLE_OPTIONS)
         conn.execute("UPDATE batch_queue_items SET status='working',error='',library_id='',updated_at=? WHERE job_id=?",
                      (time.time(), job_id))
         return None
@@ -201,15 +222,7 @@ def _read_batch(conn: sqlite3.Connection, batch: sqlite3.Row) -> dict[str, Any]:
             item["error"] = UNREADABLE_ITEM_METADATA
             item["journal_warning"] = UNREADABLE_ITEM_METADATA
         children.append(item)
-    try:
-        if batch["options_type"] != "text":
-            raise ValueError("Invalid stored options type")
-        options = json.loads(batch["options"].decode(encoding, errors="strict"),
-                             object_pairs_hook=library._unique_json_object)
-        if not isinstance(options, dict):
-            options = None
-    except (ValueError, TypeError, RecursionError):
-        options = None
+    options = _decode_options(batch["options"], batch["options_type"], encoding)
     # Never substitute default settings for a damaged journal. Recovery must
     # fail closed for this batch, while history and completed exports remain readable.
     result = dict(batch)
