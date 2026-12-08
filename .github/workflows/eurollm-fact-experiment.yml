@@ -22,7 +22,7 @@ jobs:
       - name: Verify isolated factual proposition admission
         run: |
           python -m pip install pytest psutil
-          python -m pytest -q docs/greek-direct-window-2026-12-08/test_fact_probe.py docs/greek-direct-window-2026-12-08/test_verify_model.py docs/greek-direct-window-2026-12-08/test_manifest_layout.py docs/greek-direct-window-2026-12-08/test_v2.py
+          python -m pytest -q docs/greek-direct-window-2026-12-08/test_fact_probe.py docs/greek-direct-window-2026-12-08/test_verify_model.py docs/greek-direct-window-2026-12-08/test_manifest_layout.py docs/greek-direct-window-2026-12-08/test_v2.py docs/greek-direct-window-2026-12-08/test_segment_probe.py
       - name: Download the same pinned CPU runtime as the parent QA
         run: |
           set -euo pipefail
@@ -35,7 +35,7 @@ jobs:
           printf '%s  %s\n' f8adcb7e08d272283a4bd3abc18cf581afe37e64b2aee04fda4f407f215485ba "$archive" | sha256sum --check
           tar --zstd -xf "$archive" -C "$runtime_dir" \
             --exclude='lib/ollama/cuda_v12' --exclude='lib/ollama/cuda_v13' --exclude='lib/ollama/vulkan'
-      - name: Run one direct factual proposition request
+      - name: Run isolated source-part factual proposition requests
         env:
           OLLAMA_HOST: 127.0.0.1:11434
           OLLAMA_NO_CLOUD: '1'
@@ -46,6 +46,7 @@ jobs:
           LINKSCRIBE_OLLAMA_MODEL: linkscribe-eurollm:1.7b-q8
           LINKSCRIBE_OLLAMA_THREADS: '4'
           LINKSCRIBE_OLLAMA_RETAIN_MODELS: '0'
+          LINKSCRIBE_EXPERIMENT_SEGMENT_FACTS: '1'
         run: |
           set -euo pipefail
           export OLLAMA_MODELS="$RUNNER_TEMP/linkscr-ollama-models"
@@ -83,7 +84,7 @@ jobs:
           MODELFILE
           cp "$modelfile" "$RUNNER_TEMP/greek-direct-window/Modelfile"
           "$RUNNER_TEMP/linkscr-ollama/bin/ollama" create linkscribe-eurollm:1.7b-q8 -f "$modelfile"
-          sha256sum docs/greek-direct-window-2026-12-08/{fact_probe,verify_model,test_verify_model,test_manifest_layout,test_v2}.py > "$RUNNER_TEMP/greek-direct-window/probe-source.sha256"
+          sha256sum docs/greek-direct-window-2026-12-08/{fact_probe,verify_model,test_verify_model,test_manifest_layout,test_v2,segment_probe,test_segment_probe,test_fact_probe}.py > "$RUNNER_TEMP/greek-direct-window/probe-source.sha256"
           export EURO_MODEL_EVIDENCE="$RUNNER_TEMP/greek-direct-window/model-identity.json"
           timeout --signal=INT --kill-after=15s 6m python docs/greek-direct-window-2026-12-08/verify_model.py \
             --ollama-pid "$ollama_pid" --output "$RUNNER_TEMP/greek-direct-window/report.json"

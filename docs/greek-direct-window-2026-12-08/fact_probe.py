@@ -5,6 +5,7 @@ This is a development screen, not an application summary or a release gate.
 import argparse
 from copy import deepcopy
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -48,9 +49,9 @@ def first_window(segments):
     return group, text
 
 
-def admit(response, group):
+def admit(response, group, minimum=3, maximum=10):
     facts = response.get('facts') if isinstance(response, dict) and set(response) == {'facts'} else None
-    if not isinstance(facts, list) or not 3 <= len(facts) <= 10:
+    if not isinstance(facts, list) or not minimum <= len(facts) <= maximum:
         raise ValueError('Expected only the bounded factual proposition array.')
     seen = set()
     for fact in facts:
@@ -80,6 +81,13 @@ def experiment(segments):
     return admit(e._summary_call(PROMPT, text, response_schema=schema()), group)
 
 
+@e._ollama_phase('summary')
+def segment_experiment(segments):
+    from segment_probe import collect
+    group, _ = first_window(segments)
+    return collect(group, e._summary_call, admit, schema, e.MAX_SUMMARY_INPUT_BYTES)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True)
@@ -92,8 +100,11 @@ def main():
     original = deepcopy(segments)
     group, text = first_window(segments)
     files = [CORPUS, ROOT / 'enhancements.py', ROOT / 'translation_weekdays.py', Path(__file__)]
+    segmented = os.getenv('LINKSCRIBE_EXPERIMENT_SEGMENT_FACTS') == '1'
+    if segmented:
+        files.append(Path(__file__).with_name('segment_probe.py'))
     bindings = lambda: {str(f.relative_to(ROOT)): file_sha(f) for f in files}
-    report = {'case': CASE, 'evidence_type': 'first_window_fact_screen', 'semantic_quality': 'unreviewed',
+    report = {'case': CASE, 'evidence_type': 'isolated_segment_fact_screen' if segmented else 'first_window_fact_screen', 'semantic_quality': 'unreviewed',
               'source_sha256_before': bindings(), 'source_segments': original, 'source_window': text,
               'source_window_bytes': len(text.encode()), 'events': [], 'complete': False,
               'resource_budget_mib': 6144, 'whole_machine_fit_approved': False}
@@ -133,7 +144,7 @@ def main():
         sampler.start()
         started = True
         with patch.object(e, 'local_ollama_json', recorded):
-            report['facts'] = experiment(segments)
+            report['facts'] = (segment_experiment if segmented else experiment)(segments)
         report['complete'] = True
     except Exception as exc:
         report['error'] = {'type': type(exc).__name__, 'message': str(exc)}

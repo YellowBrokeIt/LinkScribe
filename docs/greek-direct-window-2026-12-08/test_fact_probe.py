@@ -43,3 +43,34 @@ def test_reject_invalid_or_incomplete_development_response(bad):
     group, _ = p.first_window(fixture())
     with pytest.raises((ValueError, p.e.EnhancementError)):
         p.admit(bad, group)
+
+
+def test_segment_experiment_real_admission(monkeypatch):
+    source = fixture()
+    before = deepcopy(source)
+    group, _ = p.first_window(source)
+    replies = [
+        ['Η ομάδα παρέλαβε 96 αρχεία.', 'Η ημερομηνία 26 Οκτωβρίου δεν επιβεβαιώθηκε.'],
+        ['Ο Ευθύμης βρήκε 24 διπλότυπα.', 'Οι διαφορετικές φωτογραφίες ήταν 72.'],
+        ['Η Δανάη συγκέντρωνε τις άδειες.', 'Δεν ήταν όλες οι 72 φωτογραφίες έτοιμες για δημοσίευση.'],
+    ]
+    calls = []
+    def model(system, actual, **kwargs):
+        calls.append((actual, kwargs))
+        return {'facts': replies[len(calls)-1]}
+    monkeypatch.setattr(p.e, '_summary_call', model)
+    assert p.segment_experiment(source) == sum(replies, [])
+    assert [item[0] for item in calls] == [part['text'] for part in group]
+    assert source == before
+
+
+def test_segment_experiment_rejects_moved_number(monkeypatch):
+    source = fixture()
+    calls = []
+    def model(system, actual, **kwargs):
+        calls.append(actual)
+        return {'facts': ['Η ομάδα παρέλαβε 24 αρχεία.', 'Η ημερομηνία 26 Οκτωβρίου δεν επιβεβαιώθηκε.']}
+    monkeypatch.setattr(p.e, '_summary_call', model)
+    with pytest.raises(ValueError, match='Source number coverage'):
+        p.segment_experiment(source)
+    assert len(calls) == 1
