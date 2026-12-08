@@ -190,16 +190,24 @@ def _cleanup_expired() -> None:
     old_jobs: list[Job] = []
     old_batches: list[Batch] = []
     with lock:
+        now = time.time()
+        expired_batches = {identifier for identifier, batch in batches.items()
+                           if batch.status in {"done", "error"} and batch.finished_at
+                           and now - batch.finished_at > JOB_TTL}
+        # An aborted batch can leave unstarted children without finished_at.
+        # Expire those with their terminal parent, but retain the parent while
+        # any child still owns temporary media during cleanup.
+        expired_batches.difference_update(job.batch_id for job in jobs.values()
+                                          if job.cleanup_pending)
         for identifier, job in list(jobs.items()):
-            if (not job.cleanup_pending and job.finished_at and time.time() - job.finished_at > JOB_TTL
-                    and (not job.batch_id or batches.get(job.batch_id) is None
-                         or batches[job.batch_id].status in {"done", "error"})):
+            parent = batches.get(job.batch_id)
+            if (not job.cleanup_pending and (job.batch_id in expired_batches
+                    or (job.finished_at and now - job.finished_at > JOB_TTL
+                        and (parent is None or parent.status in {"done", "error"})))):
                 old_jobs.append(job)
                 del jobs[identifier]
-        for identifier, batch in list(batches.items()):
-            if batch.finished_at and time.time() - batch.finished_at > JOB_TTL:
-                old_batches.append(batch)
-                del batches[identifier]
+        for identifier in expired_batches:
+            old_batches.append(batches.pop(identifier))
     for job in old_jobs:
         shutil.rmtree(job.workdir, ignore_errors=True)
     for batch in old_batches:
