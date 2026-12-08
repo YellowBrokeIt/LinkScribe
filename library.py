@@ -196,6 +196,13 @@ def _row(row: sqlite3.Row) -> dict[str, Any]:
         data[field] = _read_core_text(data[field], data.pop(f"_{field}_encoding"), field)
     data["segments"] = _decode_source_segments(data["segments"])
     data["processing_metadata"] = _read_processing_metadata(data.get("processing_metadata"))
+    for field in ("created_at", "updated_at"):
+        if data[field] is None:
+            label = "creation time" if field == "created_at" else "revision"
+            warning = f"Saved transcript {label} is unreadable; the library record was not changed."
+            warnings = data["processing_metadata"].setdefault("warnings", [])
+            if warning not in warnings:
+                warnings.append(warning)
     cached_plain = _decode_plain_text(data["plain_text"], data.pop("_plain_encoding"))
     if cached_plain is None:
         data["plain_text"] = _plain(data["segments"])
@@ -247,6 +254,12 @@ def _plain(segments: list[dict[str, Any]]) -> str:
 # necessarily UTF-8. Legacy explicit BLOB caches retain their UTF-8 contract.
 _PLAIN_ENCODING_SQL = "CASE WHEN typeof(plain_text)='text' THEN (SELECT encoding FROM pragma_encoding) ELSE 'UTF-8' END"
 _CORE_TEXT_FIELDS = ("source", "title", "language", "method")
+
+
+def _timestamp_sql(field: str) -> str:
+    """Project only finite nonnegative native numbers, never decode damaged TEXT."""
+    return (f"CASE WHEN typeof({field}) IN ('integer','real') AND {field} >= 0 "
+            f"AND {field} <= 1.7976931348623157e308 THEN {field} END")
 
 
 def _core_encoding_sql(field: str) -> str:
@@ -378,7 +391,7 @@ def _core_projection() -> str:
 
 def _select_mutation_source(connection: sqlite3.Connection, identifier: str) -> sqlite3.Row | None:
     """Recheck mandatory metadata inside the source write transaction."""
-    row = _fetch_source_row(connection, f"SELECT segments,updated_at,{_core_projection()} "
+    row = _fetch_source_row(connection, f"SELECT segments,{_timestamp_sql('updated_at')} AS updated_at,{_core_projection()} "
                             "FROM transcripts WHERE id=?", identifier)
     if row is not None:
         for field in _CORE_TEXT_FIELDS:
@@ -398,7 +411,7 @@ def _select_record(connection: sqlite3.Connection, identifier: str) -> sqlite3.R
         CAST(translations AS BLOB) AS translations,CAST(summary AS BLOB) AS summary,
         CAST(highlights AS BLOB) AS highlights,
         CAST(processing_metadata AS BLOB) AS processing_metadata,
-        created_at,updated_at FROM transcripts WHERE id=?""", identifier)
+        {_timestamp_sql("created_at")} AS created_at,{_timestamp_sql("updated_at")} AS updated_at FROM transcripts WHERE id=?""", identifier)
 
 
 def get(identifier: str) -> dict[str, Any] | None:
@@ -411,7 +424,7 @@ def append_processing_warning(identifier: str, warning: str) -> bool:
     """Append a post-save warning without touching source or derived content."""
     with _transaction() as connection:
         connection.execute("BEGIN IMMEDIATE")
-        row = connection.execute("SELECT CAST(processing_metadata AS BLOB),updated_at "
+        row = connection.execute(f"SELECT CAST(processing_metadata AS BLOB),{_timestamp_sql('updated_at')} AS updated_at "
                                  "FROM transcripts WHERE id=?", (identifier,)).fetchone()
         if row is None:
             return False
@@ -530,17 +543,23 @@ def list_page(query: str = "", limit: int = 50, *, before: tuple[float, str] | N
             term = _search_key(query)
             clauses.append(f"(instr(linkscribe_search_key({title}), ?) > 0 OR instr(linkscribe_search_key({plain}), ?) > 0)")
             parameters.extend((term, term))
+        created = _timestamp_sql("created_at")
+        updated = _timestamp_sql("updated_at")
+        # -1 is only a seek key: all admissible creation times are >= 0.
+        # Keep damaged rows visible after healthy ones, ordered by ID.
+        sort_key = f"coalesce({created}, -1)"
         if before is not None:
-            clauses.append("(created_at, id) < (?, ?)")
+            clauses.append(f"({sort_key}, id) < (?, ?)")
             parameters.extend(before)
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
         rows = connection.execute(f"""SELECT id,{core},coalesce(substr({plain},1,180), 'Saved search text and transcript unreadable.') preview,
-                created_at,updated_at FROM transcripts""" + where +
-                " ORDER BY created_at DESC, id DESC LIMIT ?", (*parameters, limit + 1)).fetchall()
+                {created} AS created_at,{updated} AS updated_at FROM transcripts""" + where +
+                f" ORDER BY {sort_key} DESC, id DESC LIMIT ?", (*parameters, limit + 1)).fetchall()
     items = [dict(row) for row in rows[:limit]]
     cursor = None
     if len(rows) > limit:
-        cursor = {"created_at": items[-1]["created_at"], "id": items[-1]["id"]}
+        last = items[-1]
+        cursor = {"created_at": last["created_at"] if last["created_at"] is not None else -1, "id": last["id"]}
     return {"items": items, "next_cursor": cursor}
 
 

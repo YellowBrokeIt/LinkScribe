@@ -482,7 +482,7 @@
      for(const item of data.items){
        const row=document.createElement("div");row.className="library-item";
        const text=document.createElement("div");const title=document.createElement("strong");title.textContent=item.title;
-       const meta=document.createElement("small");meta.textContent=`${item.language} · ${new Date(item.created_at*1000).toLocaleString()} · ${item.preview||""}`;
+       const meta=document.createElement("small");meta.textContent=`${item.language} · ${item.created_at===null?"Saved creation time unreadable":new Date(item.created_at*1000).toLocaleString()} · ${item.preview||""}`;
        text.append(title,meta);row.appendChild(text);
        addButton(row,"Open / edit",()=>openEditor(item.id));container.appendChild(row);
      }
