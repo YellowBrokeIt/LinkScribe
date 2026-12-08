@@ -21,19 +21,37 @@ def verify_manifest(raw, tags):
 
 
 def read_imported_manifest(root, tags):
-    """Resolve the exact local model under the runtime's registry directory."""
-    base = root / 'manifests'
-    candidates = sorted(base.glob('*/library/linkscribe-eurollm/1.7b-q8'))
+    """Verify legacy files or v2 content-addressed links for the exact tag."""
+    bases = [root / 'manifests', root / 'manifests-v2']
+    candidates = sorted(p for base in bases for p in base.glob('*/library/linkscribe-eurollm/1.7b-q8'))
     if len(candidates) != 1:
-        registries = sorted(p.name for p in base.iterdir())[:20] if base.is_dir() else []
-        raise ValueError(f'Expected one imported manifest, found {len(candidates)}; registries={registries!r}')
+        layouts = {base.name: sorted(p.name for p in base.iterdir())[:20] if base.is_dir() else [] for base in bases}
+        raise ValueError(f'Expected one imported manifest, found {len(candidates)}; layouts={layouts!r}')
     path = candidates[0]
-    if not path.is_file() or any(p.is_symlink() for p in (base, *[path, path.parent, path.parent.parent, path.parent.parent.parent])):
+    if any(p.is_symlink() for p in (root, *path.parents[:4])):
         raise ValueError('Imported manifest is not a regular local file.')
-    with path.open('rb') as stream:
+    target = path
+    expected_blob = None
+    if path.is_symlink():
+        if path.parents[3].name != 'manifests-v2':
+            raise ValueError('Imported manifest is not a regular local file.')
+        matching = [item for item in tags['models'] if item.get('name') == MODEL]
+        if len(matching) != 1:
+            raise ValueError('Serving model identity differs from verified manifest.')
+        expected_blob = matching[0].get('digest', '').removeprefix('sha256:')
+        if len(expected_blob) != 64 or any(c not in '0123456789abcdef' for c in expected_blob):
+            raise ValueError('Invalid served manifest digest.')
+        target = root / 'blobs' / ('sha256-' + expected_blob)
+        if target.parent.is_symlink() or target.is_symlink() or path.resolve() != target.absolute():
+            raise ValueError('V2 manifest link does not target the exact local digest blob.')
+    if not target.is_file():
+        raise ValueError('Imported manifest is not a regular local file.')
+    with target.open('rb') as stream:
         raw = stream.read(1024 * 1024 + 1)
     if len(raw) > 1024 * 1024:
         raise ValueError('Imported manifest exceeds 1 MiB.')
+    if expected_blob is not None and hashlib.sha256(raw).hexdigest() != expected_blob:
+        raise ValueError('V2 manifest blob digest mismatch.')
     return path, raw, verify_manifest(raw, tags)
 
 
