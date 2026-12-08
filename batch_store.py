@@ -16,14 +16,15 @@ import library
 
 REMOVED_ERROR = "Transcript was removed from the library after processing."
 UNREADABLE_OPTIONS = "Saved batch settings could not be read; completed transcripts remain available."
+UNREADABLE_BATCH_STATUS = "Saved batch status could not be read; stored batch data was not changed."
 UNREADABLE_ITEM_METADATA = "Saved batch item source, title, error or status could not be read; stored item data was not changed."
-
-# Read options as bytes so invalid SQLite TEXT cannot abort the parent query.
-_BATCH_COLUMNS = "id, CAST(options AS BLOB) AS options, typeof(options) AS options_type, status, created_at, updated_at"
 
 # Only native, recognized states can be read or admitted for worker claims.
 # SQL projection avoids decoding malformed TEXT or interpreting BLOB states.
-_ITEM_STATUS_SQL = "CASE WHEN typeof(status)='text' AND status IN ('queued','working','done','error') THEN status END AS status"
+_STATUS_SQL = "CASE WHEN typeof(status)='text' AND status IN ('queued','working','done','error') THEN status END AS status"
+
+# Read options as bytes so invalid SQLite TEXT cannot abort the parent query.
+_BATCH_COLUMNS = f"id, CAST(options AS BLOB) AS options, typeof(options) AS options_type, {_STATUS_SQL}, created_at, updated_at"
 
 
 @contextmanager
@@ -73,6 +74,12 @@ def create(batch_id: str, items: list[dict[str, str]], options: dict[str, Any]) 
 def mark_batch(batch_id: str, status: str) -> None:
     assert status in {"queued", "working", "done", "error"}
     with _db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(f"SELECT {_STATUS_SQL} FROM batch_queue WHERE id=?", (batch_id,)).fetchone()
+        if row is None:
+            raise KeyError(f"Missing batch: {batch_id}")
+        if row["status"] is None:
+            raise ValueError(UNREADABLE_BATCH_STATUS)
         cursor = conn.execute("UPDATE batch_queue SET status=?,updated_at=? WHERE id=?",
                               (status, time.time(), batch_id))
         if cursor.rowcount != 1:
@@ -83,7 +90,7 @@ def claim_item(job_id: str) -> dict[str, Any] | None:
     """Start a pending item, or return its terminal journal state unchanged."""
     with _db() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute(f"SELECT {_ITEM_STATUS_SQL},error FROM batch_queue_items WHERE job_id=?",
+        row = conn.execute(f"SELECT {_STATUS_SQL},error FROM batch_queue_items WHERE job_id=?",
                            (job_id,)).fetchone()
         if row is None:
             raise KeyError(f"Missing batch job: {job_id}")
@@ -146,7 +153,7 @@ def _read_batch(conn: sqlite3.Connection, batch: sqlite3.Row) -> dict[str, Any]:
     # Never use substituted text to resume or update a damaged journal.
     encoding = conn.execute("PRAGMA encoding").fetchone()[0]
     children = []
-    for row in conn.execute(f"""SELECT job_id id, position, {_ITEM_STATUS_SQL}, library_id,
+    for row in conn.execute(f"""SELECT job_id id, position, {_STATUS_SQL}, library_id,
                      CAST(source AS BLOB) source, typeof(source) source_type,
                      CAST(title AS BLOB) title, typeof(title) title_type,
                      CAST(error AS BLOB) error, typeof(error) error_type
@@ -184,6 +191,9 @@ def _read_batch(conn: sqlite3.Connection, batch: sqlite3.Row) -> dict[str, Any]:
     # fail closed for this batch, while history and completed exports remain readable.
     result = dict(batch)
     result.pop("options_type")
+    if result["status"] is None:
+        result["status"] = "error"
+        result["journal_warning"] = UNREADABLE_BATCH_STATUS
     return {**result, "options": options, "jobs": children}
 
 
@@ -199,7 +209,7 @@ def get(batch_id: str) -> dict[str, Any] | None:
 def unfinished() -> list[dict[str, Any]]:
     with _db() as conn:
         conn.execute("BEGIN")
-        rows = conn.execute(f"""SELECT {_BATCH_COLUMNS} FROM batch_queue WHERE status IN ('queued','working')
+        rows = conn.execute(f"""SELECT {_BATCH_COLUMNS} FROM batch_queue WHERE typeof(status)='text' AND status IN ('queued','working')
                                  ORDER BY created_at""").fetchall()
         return [_read_batch(conn, row) for row in rows]
 

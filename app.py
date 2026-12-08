@@ -1090,6 +1090,8 @@ def _write_batch_archive(batch_id: str, stream: BinaryIO) -> None:
                         "failed": sum(item["status"] == "error" for item in records), "items": records}
             if stored["options"] is None:
                 manifest["options_warning"] = batch_store.UNREADABLE_OPTIONS
+            if stored.get("journal_warning"):
+                manifest["batch_status_warning"] = stored["journal_warning"]
             archive.writestr("batch-report.json", json.dumps(manifest, ensure_ascii=False, indent=2))
 
 def _batch_archive(batch_id: str) -> bytes:
@@ -1151,6 +1153,8 @@ def _process_batch(batch_id: str, items: list[Source], mode: str, language: str,
     batch.status = "working"
     persisted = batch_store.get(batch_id)
     assert persisted is not None
+    if persisted.get("journal_warning"):
+        raise ReadableError(batch_store.UNREADABLE_BATCH_STATUS)
     if any(item.get("journal_warning") for item in persisted["jobs"]):
         raise ReadableError(batch_store.UNREADABLE_ITEM_METADATA)
     previous = {item["id"]: item for item in persisted["jobs"]}
@@ -1534,6 +1538,8 @@ def batch_status(batch_id: str):
             batch_store.UNREADABLE_OPTIONS if saved["options"] is None else "Saved batch")
     if any(item.get("journal_warning") for item in saved["jobs"]):
         stage = batch_store.UNREADABLE_ITEM_METADATA
+    if saved.get("journal_warning"):
+        status, stage = "error", saved["journal_warning"]
     # Completed-job objects expire and do not survive a process restart. Their
     # saved transcript remains the durable source of processing warnings.
     warnings = library.get_processing_warnings([

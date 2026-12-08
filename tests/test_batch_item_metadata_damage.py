@@ -133,3 +133,45 @@ def test_worker_refuses_damaged_snapshot_before_media_or_acknowledgement(monkeyp
     assert batch.status == 'error'
     assert batch_store.get(GOOD)['status'] == 'error'
     assert raw_children() == before
+
+
+@pytest.mark.parametrize('expression', ["CAST(X'FF' AS TEXT)", "X'717565756564'"])
+def test_damaged_parent_status_is_visible_preserved_and_exportable(monkeypatch, tmp_path, expression):
+    items = setup_journal(monkeypatch, tmp_path, 'UTF-8')
+    baseline = archive_contents()
+    with library._transaction() as conn:
+        conn.execute(f'UPDATE batch_queue SET status={expression} WHERE id=?', (BAD,))
+
+    def raw_parents():
+        with library._transaction() as conn:
+            return [tuple(row) for row in conn.execute('SELECT id, typeof(status), hex(status), updated_at FROM batch_queue ORDER BY id')]
+
+    before, children = raw_parents(), raw_children()
+    submitted = []
+    monkeypatch.setattr(app.pool, 'submit', lambda fn, *args: submitted.append(args))
+    app._restore_pending_batches()
+    assert [args[0] for args in submitted] == [GOOD]
+    batch = app.Batch(id=BAD, workdir=tmp_path / 'unused', job_ids=IDS[:2])
+    batch.status = 'working'
+    app.batches[BAD] = batch
+    client = TestClient(app.app)
+    detail = client.get(f'/api/batches/{BAD}').json()
+    assert detail['status'] == 'error'
+    assert detail['stage'] == batch_store.UNREADABLE_BATCH_STATUS
+    history = client.get('/api/batches').json()['items']
+    assert next(item for item in history if item['id'] == BAD)['status'] == 'error'
+    response = client.get(f'/api/batches/{BAD}/download')
+    assert response.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        exported = {name: archive.read(name) for name in archive.namelist()}
+    manifest = json.loads(exported.pop('batch-report.json'))
+    assert manifest['batch_status_warning'] == batch_store.UNREADABLE_BATCH_STATUS
+    assert manifest['batch_status'] == 'error'
+    baseline.pop('batch-report.json')
+    assert exported == baseline
+    monkeypatch.setattr(app, '_guarded_worker', lambda *args: pytest.fail('must not fetch media'))
+    app._guarded_batch(BAD, [app.parse_source(item['source']) for item in items[:2]],
+                       'audio', 'el', 'small', False, 'none', False)
+    assert batch.status == 'error'
+    assert raw_parents() == before
+    assert raw_children() == children
