@@ -1217,7 +1217,10 @@ def _process_batch(batch_id: str, items: list[Source], mode: str, language: str,
             _set(job_id, status="error", error=old["error"], stage="Previous attempt failed",
                  finished_at=time.time())
         else:
-            terminal = batch_store.claim_item(job_id)
+            terminal = batch_store.claim_item(job_id, expected_source=source.url,
+                expected_options={"mode": mode, "language": language, "model": model,
+                                  "speakers": speakers, "target": target, "summary": summary_enabled,
+                                  "highlights": highlights_enabled})
             if terminal is not None:
                 # The journal may have changed since the batch snapshot, e.g.
                 # a user deleted a later saved item while this batch resumed.

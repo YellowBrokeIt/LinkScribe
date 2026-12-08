@@ -111,7 +111,7 @@ def _admit_item_write(conn: sqlite3.Connection, job_id: str) -> dict[str, Any]:
             decoded[field].encode("utf-8", errors="strict")
         except (UnicodeError, ValueError):
             raise ValueError(UNREADABLE_ITEM_METADATA) from None
-    return {"status": row["status"], "error": decoded["error"]}
+    return {"status": row["status"], "error": decoded["error"], "source": decoded["source"]}
 
 
 def _decode_options(raw: bytes, storage: str, encoding: str) -> dict[str, Any] | None:
@@ -125,13 +125,16 @@ def _decode_options(raw: bytes, storage: str, encoding: str) -> dict[str, Any] |
         return None
 
 
-def claim_item(job_id: str) -> dict[str, Any] | None:
+def claim_item(job_id: str, *, expected_source: str | None = None,
+               expected_options: dict[str, Any] | None = None) -> dict[str, Any] | None:
     """Start a pending item, or return its terminal journal state unchanged."""
     with _db() as conn:
         conn.execute("BEGIN IMMEDIATE")
         row = _admit_item_write(conn, job_id)
         if row["status"] in {"done", "error"}:
-            return dict(row)
+            return {"status": row["status"], "error": row["error"]}
+        if expected_source is not None and row["source"] != expected_source:
+            raise ValueError("Saved batch source changed before processing; no media was retrieved.")
         # A submitted or recovered worker may hold an earlier settings
         # snapshot. Do not start new media work if its durable settings have
         # become unreadable. Keep acknowledgements of in-flight work separate.
@@ -140,8 +143,17 @@ def claim_item(job_id: str) -> dict[str, Any] | None:
             JOIN batch_queue_items i ON i.batch_id=b.id WHERE i.job_id=?""",
             (job_id,)).fetchone()
         encoding = conn.execute("PRAGMA encoding").fetchone()[0]
-        if settings is None or _decode_options(settings["options"], settings["options_type"], encoding) is None:
+        options = None if settings is None else _decode_options(settings["options"], settings["options_type"], encoding)
+        if options is None:
             raise ValueError(UNREADABLE_OPTIONS)
+        if expected_options is not None:
+            # Older journals predate the optional highlights setting. Other
+            # worker inputs must match exactly, including their types (bool
+            # must not compare equal to an integer). Ignore unused extra keys.
+            for key, expected in expected_options.items():
+                actual = options.get(key, False if key == "highlights" else None)
+                if type(actual) is not type(expected) or actual != expected:
+                    raise ValueError("Saved batch settings changed before processing; no media was retrieved.")
         conn.execute("UPDATE batch_queue_items SET status='working',error='',library_id='',updated_at=? WHERE job_id=?",
                      (time.time(), job_id))
         return None
