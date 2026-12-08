@@ -1,4 +1,4 @@
-name: Experimental direct Greek source windows
+name: Experimental Greek first-window factual propositions
 on:
   push:
     branches: ['experiment/greek-direct-window-2026-12-08']
@@ -13,16 +13,16 @@ concurrency:
 jobs:
   direct-windows:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Verify experimental source partition and admission
+      - name: Verify isolated factual proposition admission
         run: |
           python -m pip install pytest psutil
-          python -m pytest -q docs/greek-direct-window-2026-12-08/test_probe.py
+          python -m pytest -q docs/greek-direct-window-2026-12-08/test_fact_probe.py
       - name: Download the same pinned CPU runtime as the parent QA
         run: |
           set -euo pipefail
@@ -35,7 +35,7 @@ jobs:
           printf '%s  %s\n' f8adcb7e08d272283a4bd3abc18cf581afe37e64b2aee04fda4f407f215485ba "$archive" | sha256sum --check
           tar --zstd -xf "$archive" -C "$runtime_dir" \
             --exclude='lib/ollama/cuda_v12' --exclude='lib/ollama/cuda_v13' --exclude='lib/ollama/vulkan'
-      - name: Run at most eight direct source-window requests, no recursive synthesis
+      - name: Run one direct factual proposition request
         env:
           OLLAMA_HOST: 127.0.0.1:11434
           OLLAMA_NO_CLOUD: '1'
@@ -72,7 +72,7 @@ jobs:
               result = json.load(response)
               assert result.get('status') == 'success', result
           PY
-          timeout --signal=INT --kill-after=15s 30m python docs/greek-direct-window-2026-12-08/probe.py \
+          timeout --signal=INT --kill-after=15s 6m python docs/greek-direct-window-2026-12-08/fact_probe.py \
             --ollama-pid "$ollama_pid" --output "$RUNNER_TEMP/greek-direct-window/report.json"
       - name: Retain bounded diagnostics
         if: always()
