@@ -54,6 +54,7 @@ def _connect():
                 if "highlights" not in {row[1] for row in connection.execute("PRAGMA table_info(transcripts)")}:
                     raise
         connection.execute("CREATE INDEX IF NOT EXISTS idx_transcripts_created ON transcripts(created_at DESC)")
+        connection.execute(f"CREATE INDEX IF NOT EXISTS idx_transcripts_seek ON transcripts({_creation_seek_sql()} DESC, id DESC)")
     except BaseException:
         connection.close()
         raise
@@ -260,6 +261,10 @@ def _timestamp_sql(field: str) -> str:
     """Project only finite nonnegative native numbers, never decode damaged TEXT."""
     return (f"CASE WHEN typeof({field}) IN ('integer','real') AND {field} >= 0 "
             f"AND {field} <= 1.7976931348623157e308 THEN {field} END")
+
+
+def _creation_seek_sql() -> str:
+    return f"coalesce({_timestamp_sql('created_at')}, -1)"
 
 
 def _core_encoding_sql(field: str) -> str:
@@ -547,14 +552,28 @@ def list_page(query: str = "", limit: int = 50, *, before: tuple[float, str] | N
         updated = _timestamp_sql("updated_at")
         # -1 is only a seek key: all admissible creation times are >= 0.
         # Keep damaged rows visible after healthy ones, ordered by ID.
-        sort_key = f"coalesce({created}, -1)"
-        if before is not None:
-            clauses.append(f"({sort_key}, id) < (?, ?)")
-            parameters.extend(before)
-        where = " WHERE " + " AND ".join(clauses) if clauses else ""
-        rows = connection.execute(f"""SELECT id,{core},coalesce(substr({plain},1,180), 'Saved search text and transcript unreadable.') preview,
-                {created} AS created_at,{updated} AS updated_at FROM transcripts""" + where +
-                f" ORDER BY {sort_key} DESC, id DESC LIMIT ?", (*parameters, limit + 1)).fetchall()
+        sort_key = _creation_seek_sql()
+        select = f"""SELECT id,{core},coalesce(substr({plain},1,180), 'Saved search text and transcript unreadable.') preview,
+                {created} AS created_at,{updated} AS updated_at FROM transcripts"""
+        order = f"{sort_key} DESC, id DESC"
+
+        def fetch(extra, args, ordering, count):
+            conditions = clauses + extra
+            where = " WHERE " + " AND ".join(conditions) if conditions else ""
+            return connection.execute(select + where + f" ORDER BY {ordering} LIMIT ?",
+                                      (*parameters, *args, count)).fetchall()
+
+        if before is None:
+            rows = fetch([], (), order, limit + 1)
+        else:
+            # One snapshot across both disjoint index ranges. The equal-time
+            # range can seek by ID even if thousands of rows share a timestamp.
+            connection.execute("BEGIN")
+            timestamp, identifier = before
+            rows = fetch([f"{sort_key} = ?", "id < ?"], (timestamp, identifier),
+                         "id DESC", limit + 1)
+            if len(rows) < limit + 1:
+                rows += fetch([f"{sort_key} < ?"], (timestamp,), order, limit + 1 - len(rows))
     items = [dict(row) for row in rows[:limit]]
     cursor = None
     if len(rows) > limit:
