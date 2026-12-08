@@ -1285,6 +1285,26 @@ def _restore_pending_batches() -> None:
                 continue
         batch = None
         reserved: list[Job] = []
+        created_directories: set[Path] = set()
+
+        def reserve_directory(path: Path) -> None:
+            try:
+                path.mkdir(parents=True)
+            except FileExistsError:
+                if not path.is_dir():
+                    raise
+            else:
+                created_directories.add(path)
+
+        def release_directory(path: Path) -> None:
+            # Never recursively delete a recovered directory: it may contain
+            # retained exports or files which failed media cleanup.
+            if path in created_directories:
+                try:
+                    path.rmdir()
+                except OSError:
+                    pass
+
         try:
             cfg = stored["options"]
             if cfg is None:
@@ -1321,13 +1341,13 @@ def _restore_pending_batches() -> None:
                     continue
                 if any(identifier in jobs for identifier in identifiers):
                     raise ValueError("Recovered batch overlaps an existing job")
-                directory.mkdir(parents=True, exist_ok=True)
+                reserve_directory(directory)
                 batch = Batch(id=batch_id, workdir=directory, job_ids=identifiers)
                 batches[batch_id] = batch
                 for item in stored["jobs"]:
                     identifier = item["id"]
                     workdir = DATA_DIR / identifier
-                    workdir.mkdir(parents=True, exist_ok=True)
+                    reserve_directory(workdir)
                     job = Job(id=identifier, workdir=workdir,
                         source=item["source"], title=item["title"], batch_id=batch_id,
                         stage="Resuming interrupted batch...", status="queued")
@@ -1346,10 +1366,10 @@ def _restore_pending_batches() -> None:
                 for job in reserved:
                     if jobs.get(job.id) is job:
                         del jobs[job.id]
-                        shutil.rmtree(job.workdir, ignore_errors=True)
+                        release_directory(job.workdir)
                 if batch is not None and batches.get(batch_id) is batch:
                     del batches[batch_id]
-                    shutil.rmtree(batch.workdir, ignore_errors=True)
+                    release_directory(batch.workdir)
             try:
                 batch_store.mark_batch(batch_id, "error")
             except Exception as journal_exc:
