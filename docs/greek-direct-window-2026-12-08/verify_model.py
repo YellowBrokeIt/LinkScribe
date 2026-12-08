@@ -20,6 +20,23 @@ def verify_manifest(raw, tags):
     return matching[0]['digest']
 
 
+def read_imported_manifest(root, tags):
+    """Resolve the exact local model under the runtime's registry directory."""
+    base = root / 'manifests'
+    candidates = sorted(base.glob('*/library/linkscribe-eurollm/1.7b-q8'))
+    if len(candidates) != 1:
+        registries = sorted(p.name for p in base.iterdir())[:20] if base.is_dir() else []
+        raise ValueError(f'Expected one imported manifest, found {len(candidates)}; registries={registries!r}')
+    path = candidates[0]
+    if not path.is_file() or any(p.is_symlink() for p in (base, *[path, path.parent, path.parent.parent, path.parent.parent.parent])):
+        raise ValueError('Imported manifest is not a regular local file.')
+    with path.open('rb') as stream:
+        raw = stream.read(1024 * 1024 + 1)
+    if len(raw) > 1024 * 1024:
+        raise ValueError('Imported manifest exceeds 1 MiB.')
+    return path, raw, verify_manifest(raw, tags)
+
+
 def main():
     import os
     import sys
@@ -27,12 +44,11 @@ def main():
     from unittest.mock import patch
     import fact_probe
     root = Path(os.environ['OLLAMA_MODELS'])
-    manifest = root / 'manifests/registry.ollama.ai/library/linkscribe-eurollm/1.7b-q8'
     tags = fact_probe.e.local_ollama_json('/api/tags')
-    raw = manifest.read_bytes()
-    digest = verify_manifest(raw, tags)
+    manifest, raw, digest = read_imported_manifest(root, tags)
     evidence = {'manifest': json.loads(raw), 'manifest_sha256': hashlib.sha256(raw).hexdigest(),
-                'weights_sha256': WEIGHTS, 'served_digest': digest, 'tags': tags}
+                'weights_sha256': WEIGHTS, 'served_digest': digest, 'tags': tags,
+                'manifest_path': str(manifest.relative_to(root))}
     destination = Path(os.environ['EURO_MODEL_EVIDENCE'])
     with destination.open('x', encoding='utf-8') as stream:
         json.dump(evidence, stream, indent=2)
