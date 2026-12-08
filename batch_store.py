@@ -86,16 +86,39 @@ def mark_batch(batch_id: str, status: str) -> None:
             raise KeyError(f"Missing batch: {batch_id}")
 
 
+def _admit_item_write(conn: sqlite3.Connection, job_id: str) -> dict[str, Any]:
+    """Recheck journal admission inside the same transaction as the write."""
+    row = conn.execute(f"""SELECT {_STATUS_SQL}, batch_id,
+        CAST(source AS BLOB) source, typeof(source) source_type,
+        CAST(title AS BLOB) title, typeof(title) title_type,
+        CAST(error AS BLOB) error, typeof(error) error_type
+        FROM batch_queue_items WHERE job_id=?""", (job_id,)).fetchone()
+    if row is None:
+        raise KeyError(f"Missing batch job: {job_id}")
+    if row["status"] is None:
+        raise ValueError(UNREADABLE_ITEM_METADATA)
+    parent = conn.execute(f"SELECT {_STATUS_SQL} FROM batch_queue WHERE id=?",
+                          (row["batch_id"],)).fetchone()
+    if parent is None or parent["status"] is None:
+        raise ValueError(UNREADABLE_BATCH_STATUS)
+    encoding = conn.execute("PRAGMA encoding").fetchone()[0]
+    decoded = {}
+    for field in ("source", "title", "error"):
+        try:
+            if row[field + "_type"] != "text":
+                raise ValueError("Invalid stored display text type")
+            decoded[field] = row[field].decode(encoding, errors="strict")
+            decoded[field].encode("utf-8", errors="strict")
+        except (UnicodeError, ValueError):
+            raise ValueError(UNREADABLE_ITEM_METADATA) from None
+    return {"status": row["status"], "error": decoded["error"]}
+
+
 def claim_item(job_id: str) -> dict[str, Any] | None:
     """Start a pending item, or return its terminal journal state unchanged."""
     with _db() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute(f"SELECT {_STATUS_SQL},error FROM batch_queue_items WHERE job_id=?",
-                           (job_id,)).fetchone()
-        if row is None:
-            raise KeyError(f"Missing batch job: {job_id}")
-        if row["status"] is None:
-            raise ValueError(UNREADABLE_ITEM_METADATA)
+        row = _admit_item_write(conn, job_id)
         if row["status"] in {"done", "error"}:
             return dict(row)
         conn.execute("UPDATE batch_queue_items SET status='working',error='',library_id='',updated_at=? WHERE job_id=?",
@@ -109,6 +132,7 @@ def mark_item(job_id: str, status: str, title: str = "", error: str = "", librar
         # Serialize the saved-record check with edits and deletion. A late
         # worker must not acknowledge a transcript that no longer exists.
         conn.execute("BEGIN IMMEDIATE")
+        previous = _admit_item_write(conn, job_id)
         if status == "done":
             saved = conn.execute("SELECT title FROM transcripts WHERE id=?", (library_id,)).fetchone()
             if saved is not None:
@@ -117,8 +141,7 @@ def mark_item(job_id: str, status: str, title: str = "", error: str = "", librar
                 status, error, library_id = "error", REMOVED_ERROR, ""
                 title = ""  # Preserve the latest journal title.
         if status == "error":
-            previous = conn.execute("SELECT error FROM batch_queue_items WHERE job_id=?", (job_id,)).fetchone()
-            if previous is not None and previous["error"] == REMOVED_ERROR:
+            if previous["error"] == REMOVED_ERROR:
                 error, library_id, title = REMOVED_ERROR, "", ""
         cursor = conn.execute("""UPDATE batch_queue_items
             SET status=?,title=CASE WHEN ?!='' THEN ? ELSE title END,
