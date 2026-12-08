@@ -16,7 +16,7 @@ import library
 
 REMOVED_ERROR = "Transcript was removed from the library after processing."
 UNREADABLE_OPTIONS = "Saved batch settings could not be read; completed transcripts remain available."
-UNREADABLE_ITEM_METADATA = "Saved batch item title or error could not be read; stored item data was not changed."
+UNREADABLE_ITEM_METADATA = "Saved batch item source, title or error could not be read; stored item data was not changed."
 
 # Read options as bytes so invalid SQLite TEXT cannot abort the parent query.
 _BATCH_COLUMNS = "id, CAST(options AS BLOB) AS options, typeof(options) AS options_type, status, created_at, updated_at"
@@ -136,16 +136,17 @@ def delete_library_record(identifier: str) -> bool:
 def _read_batch(conn: sqlite3.Connection, batch: sqlite3.Row) -> dict[str, Any]:
     # SQLite's default TEXT decoder can abort the whole query on one damaged
     # display field. Inspect the raw bytes in the database's declared encoding
-    # and keep identity, source and status on their original strict read path.
+    # and keep identity and status on their original strict read path.
     # Never use substituted text to resume or update a damaged journal.
     encoding = conn.execute("PRAGMA encoding").fetchone()[0]
     children = []
-    for row in conn.execute("""SELECT job_id id, position, source, status, library_id,
+    for row in conn.execute("""SELECT job_id id, position, status, library_id,
+                     CAST(source AS BLOB) source, typeof(source) source_type,
                      CAST(title AS BLOB) title, typeof(title) title_type,
                      CAST(error AS BLOB) error, typeof(error) error_type
                      FROM batch_queue_items WHERE batch_id=? ORDER BY position""", (batch["id"],)):
         item = dict(row)
-        for field in ("title", "error"):
+        for field in ("source", "title", "error"):
             storage = item.pop(field + "_type")
             try:
                 if storage != "text":
@@ -153,8 +154,9 @@ def _read_batch(conn: sqlite3.Connection, batch: sqlite3.Row) -> dict[str, Any]:
                 item[field] = item[field].decode(encoding, errors="strict")
                 item[field].encode("utf-8", errors="strict")
             except (UnicodeError, ValueError):
-                item[field] = ("(Unreadable saved title)" if field == "title" else
-                               UNREADABLE_ITEM_METADATA)
+                item[field] = {"source": "(Unreadable saved source)",
+                               "title": "(Unreadable saved title)",
+                               "error": UNREADABLE_ITEM_METADATA}[field]
                 item["journal_warning"] = UNREADABLE_ITEM_METADATA
         children.append(item)
     try:

@@ -38,7 +38,7 @@ def setup_journal(monkeypatch, tmp_path, encoding):
 
 def raw_children():
     with library._transaction() as conn:
-        return [tuple(row) for row in conn.execute('''SELECT job_id, source, typeof(title), hex(title),
+        return [tuple(row) for row in conn.execute('''SELECT job_id, typeof(source), hex(source), typeof(title), hex(title),
             typeof(error), hex(error), status, library_id, updated_at FROM batch_queue_items ORDER BY job_id''')]
 
 
@@ -48,7 +48,7 @@ def archive_contents():
         return {name: z.read(name) for name in z.namelist()}
 
 
-@pytest.mark.parametrize('column', ['title', 'error'])
+@pytest.mark.parametrize('column', ['source', 'title', 'error'])
 @pytest.mark.parametrize('encoding,storage', [('UTF-8','text'), ('UTF-8','blob'),
     ('UTF-16le','blob'), ('UTF-16be','blob')])
 def test_damaged_child_metadata_is_explicit_non_destructive_and_other_work_survives(monkeypatch, tmp_path, encoding, storage, column):
@@ -60,7 +60,7 @@ def test_damaged_child_metadata_is_explicit_non_destructive_and_other_work_survi
         expression = 'CAST(? AS TEXT)' if storage == 'text' else '?'
         conn.execute(f'UPDATE batch_queue_items SET {column}={expression} WHERE job_id=?', (b'\xff', IDS[0]))
     before = raw_children()
-    expected_notice = 'Saved batch item title or error could not be read; stored item data was not changed.'
+    expected_notice = 'Saved batch item source, title or error could not be read; stored item data was not changed.'
     # The previously unhandled sqlite3 decoding error aborted the entire read.
     projected = batch_store.get(BAD)
     assert projected['jobs'][0]['journal_warning'] == expected_notice
