@@ -553,8 +553,12 @@ class EditConflict(ValueError):
 
 
 def _next_revision(previous: float) -> float:
-    """Advance the persisted optimistic-lock token even if wall time retreats."""
+    """Advance only a valid persisted token, even if wall time retreats."""
+    if type(previous) not in (int, float) or not math.isfinite(previous) or previous < 0:
+        raise EditConflict("The saved transcript revision is damaged; the original record is retained.")
     now = time.time()
+    if not math.isfinite(now) or now < 0:
+        raise EditConflict("The current clock cannot produce a safe transcript revision.")
     if now <= previous:
         now = math.nextafter(previous, math.inf)
     if not math.isfinite(now):
