@@ -471,7 +471,9 @@ def get_processing_warnings(identifiers: list[str]) -> dict[str, list[str]]:
                 ",".join("?" for _ in selected) + ")", selected).fetchall()
             for row in rows:
                 try:
-                    raw = row["processing_metadata"] or "{}"
+                    # Only an actual empty JSON object is warning-free; empty
+                    # stored bytes or text are damaged provenance.
+                    raw = row["processing_metadata"]
                     if isinstance(raw, str):
                         raw.encode("utf-8")
                     elif not isinstance(raw, bytes):
