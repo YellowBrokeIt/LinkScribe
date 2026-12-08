@@ -192,6 +192,7 @@ def _row(row: sqlite3.Row) -> dict[str, Any]:
     from library_backup import BackupError, _validate_timed_enhancements
 
     data = dict(row)
+    data["title"] = _read_title(data["title"], data.pop("_title_encoding"))
     data["segments"] = _decode_source_segments(data["segments"])
     data["processing_metadata"] = _read_processing_metadata(data.get("processing_metadata"))
     cached_plain = _decode_plain_text(data["plain_text"], data.pop("_plain_encoding"))
@@ -244,6 +245,7 @@ def _plain(segments: list[dict[str, Any]]) -> str:
 # CAST(TEXT AS BLOB) returns bytes in the database's native encoding, not
 # necessarily UTF-8. Legacy explicit BLOB caches retain their UTF-8 contract.
 _PLAIN_ENCODING_SQL = "CASE WHEN typeof(plain_text)='text' THEN (SELECT encoding FROM pragma_encoding) ELSE 'UTF-8' END"
+_TITLE_ENCODING_SQL = "CASE WHEN typeof(title)='text' THEN (SELECT encoding FROM pragma_encoding) END"
 
 
 def _decode_plain_text(value: Any, encoding: str) -> str | None:
@@ -255,6 +257,13 @@ def _decode_plain_text(value: Any, encoding: str) -> str | None:
         except UnicodeDecodeError:
             pass
     return None
+
+
+def _read_title(value: Any, encoding: str | None) -> str:
+    title = _decode_plain_text(value, encoding) if encoding is not None else None
+    if title is None:
+        raise UnreadableTranscript("Saved transcript title could not be read; the library record was not changed.")
+    return title
 
 
 def _recover_plain(raw: Any) -> str | None:
@@ -362,7 +371,8 @@ def _select_record(connection: sqlite3.Connection, identifier: str) -> sqlite3.R
     # TEXT cannot prevent the original transcript from being decoded. Keep the
     # core columns and strict raw backup reader unchanged. Both ordinary
     # reads and batch exports use the caller's existing connection/snapshot.
-    return _fetch_source_row(connection, f"""SELECT id,source,title,language,method,segments,CAST(plain_text AS BLOB) AS plain_text,
+    return _fetch_source_row(connection, f"""SELECT id,source,CAST(title AS BLOB) AS title,language,method,segments,CAST(plain_text AS BLOB) AS plain_text,
+        {_TITLE_ENCODING_SQL} AS _title_encoding,
         {_PLAIN_ENCODING_SQL} AS _plain_encoding,
         CAST(translations AS BLOB) AS translations,CAST(summary AS BLOB) AS summary,
         CAST(highlights AS BLOB) AS highlights,
@@ -485,17 +495,21 @@ def list_page(query: str = "", limit: int = 50, *, before: tuple[float, str] | N
         connection.create_function("linkscribe_recover_plain", 1, _recover_plain, deterministic=True)
         plain = (f"coalesce(linkscribe_decode_plain(CAST(plain_text AS BLOB), {_PLAIN_ENCODING_SQL}), "
                  "linkscribe_recover_plain(CAST(segments AS BLOB)))")
+        # Titles are mandatory metadata, not a derived cache. Do not search
+        # a fabricated placeholder or let a damaged title hide healthy peers.
+        title = ("CASE WHEN typeof(title)='text' THEN "
+                 "linkscribe_decode_plain(CAST(title AS BLOB), (SELECT encoding FROM pragma_encoding)) END")
         if query:
             # SQLite LIKE folds ASCII only; preserve literal Unicode search.
             connection.create_function("linkscribe_search_key", 1, _search_key, deterministic=True)
             term = _search_key(query)
-            clauses.append(f"(instr(linkscribe_search_key(title), ?) > 0 OR instr(linkscribe_search_key({plain}), ?) > 0)")
+            clauses.append(f"(instr(linkscribe_search_key({title}), ?) > 0 OR instr(linkscribe_search_key({plain}), ?) > 0)")
             parameters.extend((term, term))
         if before is not None:
             clauses.append("(created_at, id) < (?, ?)")
             parameters.extend(before)
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
-        rows = connection.execute(f"""SELECT id,source,title,language,method,coalesce(substr({plain},1,180), 'Saved search text and transcript unreadable.') preview,
+        rows = connection.execute(f"""SELECT id,source,coalesce({title}, 'Saved title unreadable.') AS title,language,method,coalesce(substr({plain},1,180), 'Saved search text and transcript unreadable.') preview,
                 created_at,updated_at FROM transcripts""" + where +
                 " ORDER BY created_at DESC, id DESC LIMIT ?", (*parameters, limit + 1)).fetchall()
     items = [dict(row) for row in rows[:limit]]
