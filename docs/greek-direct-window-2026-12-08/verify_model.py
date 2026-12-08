@@ -23,7 +23,17 @@ def verify_manifest(raw, tags):
 def read_imported_manifest(root, tags):
     """Verify legacy files or v2 content-addressed links for the exact tag."""
     bases = [root / 'manifests', root / 'manifests-v2']
-    candidates = sorted(p for base in bases for p in base.glob('*/library/linkscribe-eurollm/1.7b-q8'))
+    # Terminal literal Path.glob() on Python 3.11 omits dangling links.
+    # Count them too, so an invalid link cannot disappear from ambiguity checks.
+    candidates = []
+    for base in bases:
+        if not base.is_dir():
+            continue
+        for registry in base.iterdir():
+            candidate = registry / 'library/linkscribe-eurollm/1.7b-q8'
+            if candidate.is_symlink() or candidate.exists():
+                candidates.append(candidate)
+    candidates.sort()
     if len(candidates) != 1:
         layouts = {base.name: sorted(p.name for p in base.iterdir())[:20] if base.is_dir() else [] for base in bases}
         raise ValueError(f'Expected one imported manifest, found {len(candidates)}; layouts={layouts!r}')

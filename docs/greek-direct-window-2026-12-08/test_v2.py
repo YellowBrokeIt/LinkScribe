@@ -3,6 +3,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from verify_model import MODEL, WEIGHTS, read_imported_manifest
 
 
@@ -40,6 +41,33 @@ class V2ManifestTests(unittest.TestCase):
     def test_wrong_link_target(self):
         self.path.symlink_to(self.blob.parent / 'unrelated')
         with self.assertRaisesRegex(ValueError, 'exact local digest blob'):
+            read_imported_manifest(self.root, self.tags)
+
+    def test_dangling_link_with_legacy_glob_semantics(self):
+        self.path.symlink_to(self.blob.parent / 'unrelated')
+        original_glob = Path.glob
+
+        def existing_only(path, pattern):
+            return (candidate for candidate in original_glob(path, pattern)
+                    if candidate.exists())
+
+        # Python 3.11's terminal literal glob omits dangling symlinks.
+        with patch.object(Path, 'glob', existing_only):
+            with self.assertRaisesRegex(ValueError, 'exact local digest blob'):
+                read_imported_manifest(self.root, self.tags)
+
+    def test_dangling_expected_blob(self):
+        self.link()
+        self.blob.unlink()
+        with self.assertRaisesRegex(ValueError, 'regular local file'):
+            read_imported_manifest(self.root, self.tags)
+
+    def test_dangling_link_and_legacy_are_ambiguous(self):
+        self.path.symlink_to(self.blob.parent / 'unrelated')
+        legacy = self.root / 'manifests/registry.ollama.ai/library/linkscribe-eurollm/1.7b-q8'
+        legacy.parent.mkdir(parents=True)
+        legacy.write_bytes(self.raw)
+        with self.assertRaisesRegex(ValueError, 'found 2'):
             read_imported_manifest(self.root, self.tags)
 
     def test_legacy_and_v2_ambiguous(self):
