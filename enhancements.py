@@ -1412,8 +1412,10 @@ def _literal_answer_conflict(before, after, source, target):
 # Limit the check to a complete literal after an explicit answer-only cue;
 # ordinary uses of "accept" or ambiguous lists are not evidence of substitution.
 _ACKNOWLEDGEMENT_LITERALS = {
-    "en": {"ok": "ok", "okay": "ok", "all right": "ok", "accept": "accept"},
-    "el": {"ενταξει": "ok", "οκ": "ok", "αποδεχομαι": "accept", "δεχομαι": "accept"},
+    "en": {"ok": "ok", "okay": "ok", "all right": "ok", "accept": "accept",
+           "accepted": "accept", "approve": "accept", "approved": "accept"},
+    "el": {"ενταξει": "ok", "οκ": "ok", "αποδεχομαι": "accept", "δεχομαι": "accept",
+           "αποδεκτο": "accept", "εγκρινω": "accept", "εγκριθηκε": "accept"},
 }
 
 
