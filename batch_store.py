@@ -16,10 +16,14 @@ import library
 
 REMOVED_ERROR = "Transcript was removed from the library after processing."
 UNREADABLE_OPTIONS = "Saved batch settings could not be read; completed transcripts remain available."
-UNREADABLE_ITEM_METADATA = "Saved batch item source, title or error could not be read; stored item data was not changed."
+UNREADABLE_ITEM_METADATA = "Saved batch item source, title, error or status could not be read; stored item data was not changed."
 
 # Read options as bytes so invalid SQLite TEXT cannot abort the parent query.
 _BATCH_COLUMNS = "id, CAST(options AS BLOB) AS options, typeof(options) AS options_type, status, created_at, updated_at"
+
+# Only native, recognized states can be read or admitted for worker claims.
+# SQL projection avoids decoding malformed TEXT or interpreting BLOB states.
+_ITEM_STATUS_SQL = "CASE WHEN typeof(status)='text' AND status IN ('queued','working','done','error') THEN status END AS status"
 
 
 @contextmanager
@@ -79,10 +83,12 @@ def claim_item(job_id: str) -> dict[str, Any] | None:
     """Start a pending item, or return its terminal journal state unchanged."""
     with _db() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute("SELECT status,error FROM batch_queue_items WHERE job_id=?",
+        row = conn.execute(f"SELECT {_ITEM_STATUS_SQL},error FROM batch_queue_items WHERE job_id=?",
                            (job_id,)).fetchone()
         if row is None:
             raise KeyError(f"Missing batch job: {job_id}")
+        if row["status"] is None:
+            raise ValueError(UNREADABLE_ITEM_METADATA)
         if row["status"] in {"done", "error"}:
             return dict(row)
         conn.execute("UPDATE batch_queue_items SET status='working',error='',library_id='',updated_at=? WHERE job_id=?",
@@ -136,11 +142,11 @@ def delete_library_record(identifier: str) -> bool:
 def _read_batch(conn: sqlite3.Connection, batch: sqlite3.Row) -> dict[str, Any]:
     # SQLite's default TEXT decoder can abort the whole query on one damaged
     # display field. Inspect the raw bytes in the database's declared encoding
-    # and keep identity and status on their original strict read path.
+    # and keep identity on its original strict read path.
     # Never use substituted text to resume or update a damaged journal.
     encoding = conn.execute("PRAGMA encoding").fetchone()[0]
     children = []
-    for row in conn.execute("""SELECT job_id id, position, status, library_id,
+    for row in conn.execute(f"""SELECT job_id id, position, {_ITEM_STATUS_SQL}, library_id,
                      CAST(source AS BLOB) source, typeof(source) source_type,
                      CAST(title AS BLOB) title, typeof(title) title_type,
                      CAST(error AS BLOB) error, typeof(error) error_type
@@ -158,6 +164,12 @@ def _read_batch(conn: sqlite3.Connection, batch: sqlite3.Row) -> dict[str, Any]:
                                "title": "(Unreadable saved title)",
                                "error": UNREADABLE_ITEM_METADATA}[field]
                 item["journal_warning"] = UNREADABLE_ITEM_METADATA
+        if item["status"] is None:
+            # A damaged status is not evidence that the item was pending.
+            # Expose an explicit error view, without changing its durable state.
+            item["status"] = "error"
+            item["error"] = UNREADABLE_ITEM_METADATA
+            item["journal_warning"] = UNREADABLE_ITEM_METADATA
         children.append(item)
     try:
         if batch["options_type"] != "text":

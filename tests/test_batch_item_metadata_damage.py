@@ -60,7 +60,7 @@ def test_damaged_child_metadata_is_explicit_non_destructive_and_other_work_survi
         expression = 'CAST(? AS TEXT)' if storage == 'text' else '?'
         conn.execute(f'UPDATE batch_queue_items SET {column}={expression} WHERE job_id=?', (b'\xff', IDS[0]))
     before = raw_children()
-    expected_notice = 'Saved batch item source, title or error could not be read; stored item data was not changed.'
+    expected_notice = 'Saved batch item source, title, error or status could not be read; stored item data was not changed.'
     # The previously unhandled sqlite3 decoding error aborted the entire read.
     projected = batch_store.get(BAD)
     assert projected['jobs'][0]['journal_warning'] == expected_notice
