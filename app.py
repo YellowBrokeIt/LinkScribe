@@ -20,6 +20,7 @@ os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
 import re
 import shutil
 import sqlite3
+import stat
 import sys
 import tempfile
 import threading
@@ -279,6 +280,12 @@ def _start_job(job: Job, worker, *args: Any) -> dict[str, str]:
 def _cleanup_job_inputs(job: Job) -> None:
     """Discard media/parts, attempting every file even if one unlink fails."""
     try:
+        # A stale/replaced workdir may point at unrelated user files.
+        # Unlike unlinking a child symlink, iterating this directory follows it.
+        info = job.workdir.lstat()
+        if (stat.S_ISLNK(info.st_mode) or
+                getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise OSError("Temporary job directory is a link or reparse point.")
         paths = list(job.workdir.iterdir())
     except FileNotFoundError:
         # A concurrent user deletion may have already removed the directory.
