@@ -1,0 +1,104 @@
+name: Experimental EuroLLM first-window factual propositions
+on:
+  push:
+    branches: ['experiment/eurollm-fact-screen-2026-12-08']
+    paths:
+      - '.github/workflows/eurollm-fact-experiment.yml'
+      - 'docs/greek-direct-window-2026-12-08/**'
+permissions:
+  contents: read
+concurrency:
+  group: eurollm-fact-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  direct-windows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify isolated factual proposition admission
+        run: |
+          python -m pip install pytest psutil
+          python -m pytest -q docs/greek-direct-window-2026-12-08/test_fact_probe.py docs/greek-direct-window-2026-12-08/test_verify_model.py
+      - name: Download the same pinned CPU runtime as the parent QA
+        run: |
+          set -euo pipefail
+          runtime_dir="$RUNNER_TEMP/linkscr-ollama"
+          archive="$RUNNER_TEMP/linkscr-ollama.tar.zst"
+          mkdir -p "$runtime_dir"
+          curl --fail --location --retry 2 --max-time 300 \
+            https://github.com/ollama/ollama/releases/download/v0.40.12/ollama-linux-amd64.tar.zst \
+            --output "$archive"
+          printf '%s  %s\n' f8adcb7e08d272283a4bd3abc18cf581afe37e64b2aee04fda4f407f215485ba "$archive" | sha256sum --check
+          tar --zstd -xf "$archive" -C "$runtime_dir" \
+            --exclude='lib/ollama/cuda_v12' --exclude='lib/ollama/cuda_v13' --exclude='lib/ollama/vulkan'
+      - name: Run one direct factual proposition request
+        env:
+          OLLAMA_HOST: 127.0.0.1:11434
+          OLLAMA_NO_CLOUD: '1'
+          OLLAMA_NUM_PARALLEL: '1'
+          OLLAMA_MAX_LOADED_MODELS: '1'
+          OLLAMA_CONTEXT_LENGTH: '4096'
+          OLLAMA_KEEP_ALIVE: 1m
+          LINKSCRIBE_OLLAMA_MODEL: linkscribe-eurollm:1.7b-q8
+          LINKSCRIBE_OLLAMA_THREADS: '4'
+          LINKSCRIBE_OLLAMA_RETAIN_MODELS: '0'
+        run: |
+          set -euo pipefail
+          export OLLAMA_MODELS="$RUNNER_TEMP/linkscr-ollama-models"
+          mkdir -p "$RUNNER_TEMP/greek-direct-window"
+          "$RUNNER_TEMP/linkscr-ollama/bin/ollama" serve > "$RUNNER_TEMP/linkscr-ollama.log" 2>&1 &
+          ollama_pid=$!
+          trap 'kill "$ollama_pid" 2>/dev/null || true' EXIT
+          python - <<'PY'
+          import json, time, urllib.request
+          opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+          for attempt in range(60):
+              try:
+                  with opener.open('http://127.0.0.1:11434/api/version', timeout=2) as response:
+                      print(json.load(response))
+                  break
+              except OSError:
+                  time.sleep(0.5)
+          else:
+              raise AssertionError('Local Ollama did not start')
+          PY
+          weights="$RUNNER_TEMP/EuroLLM-1.7B-Instruct.Q8_0.gguf"
+          curl --fail --location --retry 1 --max-time 300 --max-filesize 1800000000 \
+            https://huggingface.co/QuantFactory/EuroLLM-1.7B-Instruct-GGUF/resolve/4126f034ddfe7fd39ca3378ae58d3b1d74065315/EuroLLM-1.7B-Instruct.Q8_0.gguf \
+            --output "$weights"
+          printf '%s  %s\n' c3672eb97ff1eeac40f8cb227802467f7ba99264b7df0cf0a86995a4f3faf0ac "$weights" | sha256sum --check
+          modelfile="$RUNNER_TEMP/EuroLLM.Modelfile"
+          printf 'FROM %s\n' "$weights" > "$modelfile"
+          cat >> "$modelfile" <<'MODELFILE'
+          TEMPLATE """{{ range .Messages }}<|im_start|>{{ .Role }}
+          {{ .Content }}<|im_end|>
+          {{ end }}<|im_start|>assistant
+          """
+          PARAMETER stop "<|im_end|>"
+          PARAMETER stop "<|im_start|>"
+          MODELFILE
+          cp "$modelfile" "$RUNNER_TEMP/greek-direct-window/Modelfile"
+          "$RUNNER_TEMP/linkscr-ollama/bin/ollama" create linkscribe-eurollm:1.7b-q8 -f "$modelfile"
+          sha256sum docs/greek-direct-window-2026-12-08/{fact_probe,verify_model,test_verify_model}.py > "$RUNNER_TEMP/greek-direct-window/probe-source.sha256"
+          export EURO_MODEL_EVIDENCE="$RUNNER_TEMP/greek-direct-window/model-identity.json"
+          timeout --signal=INT --kill-after=15s 6m python docs/greek-direct-window-2026-12-08/verify_model.py \
+            --ollama-pid "$ollama_pid" --output "$RUNNER_TEMP/greek-direct-window/report.json"
+      - name: Retain bounded diagnostics
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/greek-direct-window"
+          if [[ -f "$RUNNER_TEMP/linkscr-ollama.log" ]]; then
+            tail -c 1048576 -- "$RUNNER_TEMP/linkscr-ollama.log" > "$RUNNER_TEMP/greek-direct-window/ollama-server.log"
+          fi
+      - name: Preserve experimental evidence, including failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eurollm-fact-${{ github.sha }}
+          path: ${{ runner.temp }}/greek-direct-window/
+          if-no-files-found: warn
+          retention-days: 30
