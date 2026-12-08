@@ -361,7 +361,7 @@ def set_highlights(identifier: str, highlights: dict[str, Any]) -> bool:
     """Bind derived excerpts to the current source atomically, preserving edits."""
     with _transaction() as connection:
         connection.execute("BEGIN IMMEDIATE")
-        row = _fetch_source_row(connection, "SELECT segments,updated_at FROM transcripts WHERE id=?", identifier)
+        row = _select_mutation_source(connection, identifier)
         if row is None:
             return False
         validate_highlights(highlights, _decode_source_segments(row["segments"]))
@@ -371,14 +371,28 @@ def set_highlights(identifier: str, highlights: dict[str, Any]) -> bool:
     return True
 
 
+def _core_projection() -> str:
+    return ",".join(f"CAST({f} AS BLOB) AS {f},{_core_encoding_sql(f)} AS _{f}_encoding"
+                    for f in _CORE_TEXT_FIELDS)
+
+
+def _select_mutation_source(connection: sqlite3.Connection, identifier: str) -> sqlite3.Row | None:
+    """Recheck mandatory metadata inside the source write transaction."""
+    row = _fetch_source_row(connection, f"SELECT segments,updated_at,{_core_projection()} "
+                            "FROM transcripts WHERE id=?", identifier)
+    if row is not None:
+        for field in _CORE_TEXT_FIELDS:
+            _read_core_text(row[field], row[f"_{field}_encoding"], field)
+    return row
+
+
 def _select_record(connection: sqlite3.Connection, identifier: str) -> sqlite3.Row | None:
     # Fetch optional derived data and provenance as bytes so malformed SQLite
     # TEXT cannot prevent the original transcript from being decoded. Decode
     # mandatory text strictly in the database's native encoding; keep the
     # strict raw backup reader unchanged. Both ordinary reads and batch
     # exports use the caller's existing connection/snapshot.
-    core = ",".join(f"CAST({f} AS BLOB) AS {f},{_core_encoding_sql(f)} AS _{f}_encoding"
-                    for f in _CORE_TEXT_FIELDS)
+    core = _core_projection()
     return _fetch_source_row(connection, f"""SELECT id,{core},segments,CAST(plain_text AS BLOB) AS plain_text,
         {_PLAIN_ENCODING_SQL} AS _plain_encoding,
         CAST(translations AS BLOB) AS translations,CAST(summary AS BLOB) AS summary,
@@ -553,7 +567,7 @@ def update_revision(identifier: str, title: str, segments: list[dict[str, Any]],
     # Caller validates IDs, segment count, timestamps, and text constraints.
     with _transaction() as connection:
         connection.execute("BEGIN IMMEDIATE")
-        existing = _fetch_source_row(connection, "SELECT segments,updated_at FROM transcripts WHERE id=?", identifier)
+        existing = _select_mutation_source(connection, identifier)
         if existing is None:
             return None
         if expected_updated_at is not None and existing["updated_at"] != expected_updated_at:
