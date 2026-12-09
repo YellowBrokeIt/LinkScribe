@@ -50,7 +50,10 @@ from enhancements import EnhancementError, assign_speakers, translate_segments, 
 from source_highlights import select_highlights, validate_highlights
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.formparsers import MultiPartException
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
@@ -82,9 +85,62 @@ async def _linkscr_lifespan(_application: FastAPI):
     yield
 
 
+class _MultipartBodyLimit:
+    """Bound the multipart envelope before Starlette spools the entire upload."""
+
+    def __init__(self, app, *, limits):
+        self.app = app
+        self.limits = limits
+
+    async def __call__(self, scope, receive, send):
+        rule = (self.limits.get(scope.get("path")) if scope["type"] == "http"
+                and scope.get("method") == "POST" else None)
+        if rule is None:
+            return await self.app(scope, receive, send)
+        limit, detail = rule
+        ceiling = str(limit).encode("ascii")
+        for name, value in scope.get("headers", ()):
+            if name.lower() == b"content-length" and value.isdigit():
+                digits = value.lstrip(b"0") or b"0"
+                if (len(digits), digits) > (len(ceiling), ceiling):
+                    return await JSONResponse(status_code=413, content={"detail": detail})(scope, receive, send)
+        seen = 0
+
+        async def bounded_receive():
+            nonlocal seen
+            message = await receive()
+            if message["type"] == "http.request":
+                seen += len(message.get("body", b""))
+                if seen > limit:
+                    scope["linkscribe.multipart_overflow"] = detail
+                    # Starlette's multipart parser closes its partial spools on
+                    # MultiPartException. Raising a generic exception would not
+                    # reliably exercise that cleanup path.
+                    raise MultiPartException(detail)
+            return message
+
+        await self.app(scope, bounded_receive, send)
+
+
+async def _multipart_http_error(request: Request, exc: StarletteHTTPException):
+    detail = request.scope.get("linkscribe.multipart_overflow")
+    if detail is not None and exc.status_code == 400:
+        return JSONResponse(status_code=413, content={"detail": detail})
+    return await http_exception_handler(request, exc)
+
+
 app = FastAPI(title="LinkScribe", version="0.3.0", docs_url=None, redoc_url=None,
               lifespan=_linkscr_lifespan)
+# Allow ordinary multipart headers and settings above the exact file limit.
+# The handlers still enforce the unchanged per-file limits.
+_MULTIPART_OVERHEAD = 1024 * 1024
+app.add_middleware(_MultipartBodyLimit, limits={
+    "/api/upload": (MAX_BYTES + _MULTIPART_OVERHEAD, "The upload limit is 150 MB."),
+    "/api/library/restore": (library_backup.MAX_ARCHIVE_BYTES + _MULTIPART_OVERHEAD,
+                             "Backup upload exceeds the 50 MB limit."),
+})
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
+app.add_exception_handler(StarletteHTTPException, _multipart_http_error)
 
 
 @app.exception_handler(library.UnreadableTranscript)
