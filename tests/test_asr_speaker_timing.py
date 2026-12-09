@@ -161,7 +161,7 @@ def test_one_baseline_pass_and_separate_timing_share_same_full_array(monkeypatch
     def decode(path, sampling_rate):
         decodes.append((path, sampling_rate))
         return audio
-    monkeypatch.setattr(importlib.import_module("faster_whisper.audio"), "decode_audio", decode)
+    monkeypatch.setattr(app, "_decode_bounded_audio", decode)
     loads = []
     monkeypatch.setattr(app, "_whisper_model", lambda name: (loads.append(name), engine)[1])
     result = app._recognize(tmp_path / "owned.wav", "auto", "small", speaker_timing=speaker_timing)
@@ -178,7 +178,7 @@ def test_one_baseline_pass_and_separate_timing_share_same_full_array(monkeypatch
 
 def test_late_timing_failure_discards_partial_candidate_and_retains_entire_baseline(monkeypatch, tmp_path):
     engine, audio, raw, baseline, events = fake_runtime(monkeypatch, fail_window=2)
-    monkeypatch.setattr(importlib.import_module("faster_whisper.audio"), "decode_audio", lambda *a, **k: audio)
+    monkeypatch.setattr(app, "_decode_bounded_audio", lambda *a, **k: audio)
     monkeypatch.setattr(app, "_whisper_model", lambda _: engine)
     result = app._recognize(tmp_path / "owned.wav", "auto", "small", speaker_timing=True)
     assert result.segments == baseline
@@ -191,7 +191,7 @@ def test_late_timing_failure_discards_partial_candidate_and_retains_entire_basel
 def test_optional_helper_cannot_mutate_or_replace_authoritative_baseline(monkeypatch, tmp_path, failure):
     engine, audio, raw, baseline, events = fake_runtime(monkeypatch)
     original_raw = deepcopy(raw)
-    monkeypatch.setattr(importlib.import_module("faster_whisper.audio"), "decode_audio", lambda *a, **k: audio)
+    monkeypatch.setattr(app, "_decode_bounded_audio", lambda *a, **k: audio)
     monkeypatch.setattr(app, "_whisper_model", lambda _: engine)
     def broken(engine, audio, language, items, native, **kwargs):
         native[0]["tokens"].clear()
@@ -214,7 +214,7 @@ def test_optional_helper_cannot_mutate_or_replace_authoritative_baseline(monkeyp
 def test_unreviewed_runtime_falls_back_before_frontend(monkeypatch, tmp_path):
     audio = np.ones(16000, dtype=np.float32)
     monkeypatch.setattr(timing, "version", lambda name: "unreviewed")
-    monkeypatch.setattr(importlib.import_module("faster_whisper.audio"), "decode_audio", lambda *a, **k: audio)
+    monkeypatch.setattr(app, "_decode_bounded_audio", lambda *a, **k: audio)
     engine = SimpleNamespace(transcribe=lambda *a, **k: (iter([SimpleNamespace(
         start=0, end=1, text="Original source", tokens=[1], seek=0)]), SimpleNamespace(language="en")))
     monkeypatch.setattr(app, "_whisper_model", lambda _: engine)
@@ -228,7 +228,7 @@ def test_rejected_baseline_never_runs_optional_timing(monkeypatch, tmp_path, fai
     audio = np.ones(16000, dtype=np.float32)
     source = [] if failure == "empty" else [SimpleNamespace(start=0, end=0 if failure == "invalid_bounds" else 1,
         text="Original", no_speech_prob=0.99, tokens=[1], seek=0)]
-    monkeypatch.setattr(importlib.import_module("faster_whisper.audio"), "decode_audio", lambda *a, **k: audio)
+    monkeypatch.setattr(app, "_decode_bounded_audio", lambda *a, **k: audio)
     monkeypatch.setattr(importlib.import_module("faster_whisper.vad"), "get_speech_timestamps", lambda *a, **k: [])
     monkeypatch.setattr(app, "_whisper_model", lambda _: SimpleNamespace(
         transcribe=lambda *a, **k: (iter(source), SimpleNamespace(language="en"))))
@@ -329,7 +329,7 @@ def test_result_does_not_hold_audio_or_model_after_audio_phase_release(monkeypat
         engine = Engine()
         references.append(weakref.ref(engine))
         return engine
-    monkeypatch.setattr(importlib.import_module("faster_whisper.audio"), "decode_audio", decode)
+    monkeypatch.setattr(app, "_decode_bounded_audio", decode)
     monkeypatch.setattr(app, "_whisper_model", load)
     def fail(*args, **kwargs):
         raise RuntimeError("Synthetic exception traceback must not escape")

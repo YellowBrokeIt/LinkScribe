@@ -48,7 +48,7 @@ def configure(monkeypatch, scores, *, speech=None, failure=None):
             raise failure
         return speech or []
 
-    monkeypatch.setattr(importlib.import_module("faster_whisper.audio"), "decode_audio", decode)
+    monkeypatch.setattr(app, "_decode_bounded_audio", decode)
     monkeypatch.setattr(importlib.import_module("faster_whisper.vad"), "get_speech_timestamps", vad)
     monkeypatch.setattr(app, "_whisper_model", lambda _: SimpleNamespace(transcribe=transcribe))
     return audio, before, segments, events

@@ -614,10 +614,59 @@ def _bounded_asr_interval(start: Any, end: Any, duration: float) -> tuple[float,
     return start, min(end, duration)
 
 
+def _decode_bounded_audio(path: str, sampling_rate: int = 16000):
+    """Match the mono PCM frontend while enforcing the decoded sample cap incrementally."""
+    import av
+    import numpy as np
+
+    maximum_samples = sampling_rate * MAX_SECONDS
+    samples = 0
+    resampler = av.audio.resampler.AudioResampler(format="s16", layout="mono", rate=sampling_rate)
+    fifo = av.audio.fifo.AudioFifo()
+    with io.BytesIO() as raw:
+        def append(frames):
+            nonlocal samples
+            for frame in frames:
+                # Check the native sample count before converting/copying the PCM.
+                if frame.samples > maximum_samples - samples:
+                    raise ReadableError("The recording exceeds the 2-hour limit.")
+                values = frame.to_ndarray()
+                if values.dtype != np.int16 or values.size != frame.samples:
+                    raise ValueError("Invalid mono PCM frame")
+                raw.write(values)
+                samples += frame.samples
+
+        with av.open(path, mode="r", metadata_errors="ignore") as container:
+            frames = iter(container.decode(audio=0))
+            while True:
+                try:
+                    frame = next(frames)
+                except StopIteration:
+                    break
+                except av.error.InvalidDataError:
+                    # Preserve faster-whisper's invalid-frame policy.
+                    continue
+                frame.pts = None
+                fifo.write(frame)
+                if fifo.samples >= 500000:
+                    append(resampler.resample(fifo.read()))
+            if fifo.samples:
+                append(resampler.resample(fifo.read()))
+            append(resampler.resample(None))
+        del fifo, resampler
+        if not samples:
+            raise ValueError("No decodable audio samples")
+        # One float32 allocation; the in-place division avoids another full copy.
+        audio = np.frombuffer(raw.getbuffer(), dtype=np.int16).astype(np.float32)
+        audio /= 32768.0
+    return audio
+
+
 def _recognize(path: Path, language: str, model: str, *, speaker_timing: bool = False) -> RecognitionResult:
     try:
-        from faster_whisper.audio import decode_audio
-        audio = decode_audio(str(path), sampling_rate=16000)
+        audio = _decode_bounded_audio(str(path), sampling_rate=16000)
+    except ReadableError:
+        raise
     except Exception as exc:
         raise ReadableError("The speech model could not decode this file. Try another recording or a smaller model.") from exc
     if len(audio) > 16000 * MAX_SECONDS:

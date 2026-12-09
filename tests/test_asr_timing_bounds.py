@@ -46,7 +46,7 @@ def replay(monkeypatch, path, audio, segments, *, language="en"):
         def transcribe(self, waveform, **options):
             calls.append((waveform, options))
             return iter(native), SimpleNamespace(language=language)
-    monkeypatch.setattr(importlib.import_module("faster_whisper.audio"), "decode_audio", decode)
+    monkeypatch.setattr(app, "_decode_bounded_audio", decode)
     monkeypatch.setattr(app, "_whisper_model", lambda _: Engine())
     result = app._recognize(path, "auto", "large-v3")
     assert decodes == [(str(path), 16000)]

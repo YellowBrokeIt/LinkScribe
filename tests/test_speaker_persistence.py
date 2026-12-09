@@ -129,7 +129,7 @@ def test_batch_title_and_transcript_edit_rollback_together(local):
 def test_app_requests_separate_timing_and_persists_speaker_report(local, monkeypatch):
     import importlib
     import numpy as np
-    monkeypatch.setattr(importlib.import_module("faster_whisper.audio"), "decode_audio",
+    monkeypatch.setattr(app, "_decode_bounded_audio",
                         lambda *_args, **_kwargs: np.ones(16000, dtype=np.float32))
     requests = []
     class Engine:

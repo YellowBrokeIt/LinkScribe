@@ -15,7 +15,7 @@ def stub_decode(monkeypatch, audio):
         calls.append((path, sampling_rate))
         return audio
 
-    monkeypatch.setattr(importlib.import_module("faster_whisper.audio"), "decode_audio", decode)
+    monkeypatch.setattr(app, "_decode_bounded_audio", decode)
     return calls
 
 
@@ -127,8 +127,7 @@ def test_decoded_duration_limit_is_exact_and_never_trims(monkeypatch, tmp_path, 
 def test_real_pyav_silence_decode_runs_once_without_model_loading(monkeypatch, tmp_path):
     import importlib
     import wave
-    module = importlib.import_module("faster_whisper.audio")
-    original = module.decode_audio
+    original = app._decode_bounded_audio
     path = tmp_path / "owned-stereo-silence.wav"
     with wave.open(str(path), "wb") as output:
         output.setnchannels(2)
@@ -142,7 +141,7 @@ def test_real_pyav_silence_decode_runs_once_without_model_loading(monkeypatch, t
         calls.append(result)
         return result
 
-    monkeypatch.setattr(module, "decode_audio", observed)
+    monkeypatch.setattr(app, "_decode_bounded_audio", observed)
     monkeypatch.setattr(app, "_whisper_model", lambda *_: pytest.fail("Real digital silence reached the model loader"))
     with pytest.raises(app.ReadableError, match=r"^No spoken words were detected in this recording\.$"):
         app._recognize(path, "auto", "small")
@@ -156,7 +155,7 @@ def test_decoder_failure_preserves_its_cause_without_loading_model(monkeypatch, 
     def decode(*args, **kwargs):
         raise failure
 
-    monkeypatch.setattr(importlib.import_module("faster_whisper.audio"), "decode_audio", decode)
+    monkeypatch.setattr(app, "_decode_bounded_audio", decode)
     monkeypatch.setattr(app, "_whisper_model", lambda *_: pytest.fail("Decoder failure reached the model loader"))
     with pytest.raises(app.ReadableError, match="speech model could not decode") as caught:
         app._recognize(tmp_path / "invalid.wav", "auto", "small")

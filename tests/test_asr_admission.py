@@ -19,9 +19,7 @@ def segment(text="Καλημέρα", start=0.0, end=1.0):
 
 
 def install(monkeypatch, segments, language="el"):
-    audio = SimpleNamespace(decode_audio=lambda *a, **k: Audio())
-    monkeypatch.setitem(sys.modules, "faster_whisper", SimpleNamespace(audio=audio))
-    monkeypatch.setitem(sys.modules, "faster_whisper.audio", audio)
+    monkeypatch.setattr(module, "_decode_bounded_audio", lambda *a, **k: Audio())
     engine = SimpleNamespace(transcribe=lambda *a, **k: (iter(segments), SimpleNamespace(language=language)))
     monkeypatch.setattr(module, "_whisper_model", lambda *a: engine)
 
