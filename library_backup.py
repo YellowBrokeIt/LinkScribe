@@ -5,6 +5,7 @@ can be restored into an existing local library without overwriting edits.
 """
 from __future__ import annotations
 
+from copy import copy
 import hashlib
 import io
 import json
@@ -304,6 +305,22 @@ def restore_backup(archive_bytes: bytes) -> dict[str, int]:
     return restore_backup_file(io.BytesIO(archive_bytes))
 
 
+def _read_bounded_zip_member(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> bytes:
+    """Verify actual member length without trusting a forged ZIP size."""
+    # ZipFile.read() uses an unbounded read, and ZipExtFile truncates output
+    # at the central directory's declared size before checking its CRC. A
+    # forged size/CRC can otherwise hide extra decompressed data. Give a
+    # copied descriptor one extra byte of headroom and bound the read: an
+    # unexpected byte must fail either the CRC or the exact length check.
+    probe = copy(info)
+    probe.file_size += 1
+    with archive.open(probe) as member:
+        data = member.read(probe.file_size)
+    if len(data) != info.file_size:
+        raise BackupError("Backup ZIP member length does not match its declared size.")
+    return data
+
+
 def restore_backup_file(archive_file: BinaryIO) -> dict[str, int]:
     """Restore a seekable binary archive without copying or closing the input."""
     try:
@@ -319,12 +336,19 @@ def restore_backup_file(archive_file: BinaryIO) -> dict[str, int]:
                     or any(x.is_dir() or x.flag_bits & 1 or x.orig_filename != x.filename
                            for x in files)):
                 raise BackupError("Backup ZIP must contain only manifest.json and transcripts.json.")
-            if next(x for x in files if x.filename == "manifest.json").file_size > 8192:
+            # Application-generated backups use DEFLATE; also accept ordinary
+            # uncompressed ZIPs. Other codecs in ZipExtFile can decompress a
+            # whole input chunk without respecting the requested output size.
+            if any(x.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED) for x in files):
+                raise BackupError("Backup ZIP must use standard DEFLATE compression or no compression.")
+            manifest_info = archive.getinfo("manifest.json")
+            payload_info = archive.getinfo("transcripts.json")
+            if manifest_info.file_size > 8192:
                 raise BackupError("Backup manifest is too large.")
-            if next(x for x in files if x.filename == "transcripts.json").file_size > MAX_JSON_BYTES:
+            if payload_info.file_size > MAX_JSON_BYTES:
                 raise BackupError("Backup transcript data exceeds 100 MB.")
-            manifest = _load_json(archive.read("manifest.json"))
-            payload = archive.read("transcripts.json")
+            manifest = _load_json(_read_bounded_zip_member(archive, manifest_info))
+            payload = _read_bounded_zip_member(archive, payload_info)
     except (zipfile.BadZipFile, EOFError, OSError, RuntimeError, NotImplementedError,
             UnicodeDecodeError, zlib.error) as exc:
         raise BackupError("Invalid or damaged LinkScribe backup ZIP.") from exc

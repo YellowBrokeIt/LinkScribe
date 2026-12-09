@@ -1302,3 +1302,8 @@ See [backup chronology admission](backup-chronology-2026-12-04/README.md) for ex
 ## Continuation checkpoint — 9 December 2026: saved highlight coverage notices
 
 [Evidence](highlight-notice-integrity-2026-12-09/README.md): reject stored excerpts with contradictory speech/coverage notices, and admit cumulative source bytes and segments before reconstruction. Exact extracted production validation and helper regression 10/23 parent, 23/23 candidate; no full app or fresh model evaluation. Exact-parent hosted workflows failed with unavailable logs. No acceptance gate weakened or closed.
+
+
+## Continuation checkpoint — 9 December 2026: bounded ZIP backup members
+
+[Evidence](backup-zip-member-bounds-2026-12-09/README.md): reject forged stored/DEFLATE member sizes before restore and bound the read to the admitted size plus one byte. Full production backup module with actual SQLite and extracted library helpers: 18/31 parent, 31/31 candidate; a malformed 8,819-byte archive formerly expanded 8 MiB of hidden manifest content and imported a row, now rejected with much lower measured Python allocation. Generated v1/v2 and uncompressed ZIPs still supported; externally recompressed alternate codecs explicitly rejected. No full app or cross-platform verification, no release gate weakened or closed.

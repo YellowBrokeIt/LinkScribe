@@ -475,6 +475,8 @@ also imports older version 1 backups. Older app revisions cannot import version
 2; use this revision or later to restore a new backup. Highlights are checked
 against the exact source text, indices and timestamps before any record is inserted.
 
+LinkScribe-generated backups use standard DEFLATE compression. Uncompressed ZIPs are also supported; externally repacked archives using BZIP2, LZMA or other compression methods are rejected to keep member decompression bounded. Keep the original application-generated ZIP. Both version 1 and version 2 retain the same restore contract.
+
 To restore, select the saved ZIP and choose **Restore backup**. LinkScribe checks its SHA-256 integrity hash and validates the records **before any insertion**, including translated segments, summaries, chapter times and finite numeric values. One invalid record rejects the whole import without partially adding transcripts. Existing IDs and edits are never overwritten; only missing transcripts are imported. ZIP entries are allowlisted and bounded to 50 MB compressed / 100 MB transcript data; generated backups obey the same limits. This protects against accidental or malformed imports, but is not a substitute for protecting your device and backups.
 
 Translation timestamps and segment counts must match the original transcript; chapter times must be actual source segment starts. Both legacy and current backups use this contract. A browser backup is refused if saved data violates it, rather than producing a misleading archive. The saved library is left untouched.
