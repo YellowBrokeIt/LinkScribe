@@ -1282,3 +1282,8 @@ See [backup chronology admission](backup-chronology-2026-12-04/README.md) for ex
 ## Continuation checkpoint — 9 December 2026: new batch journal admission
 
 [Evidence](batch-create-admission-2026-12-09/README.md): strict round-trip validation before durable batch creation and cleanup of failed in-memory reservations. Local real SQLite 3/66 parent, 66/66 candidate; isolated route 4/5 parent, 5/5 candidate. Full integration and actual media/model results remain unverified. No acceptance gate weakened or closed.
+
+
+## Continuation checkpoint — 9 December 2026: library edit journal identity
+
+[Evidence](library-batch-edit-identity-2026-12-09/README.md): isolate title propagation to the edited transcript's own job and preserve damaged pointers. Actual SQLite regression 3/36 parent, 36/36 candidate with extracted production helpers. Full app, browser and live media/model verification remain open; no acceptance gate weakened or closed.

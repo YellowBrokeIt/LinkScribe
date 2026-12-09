@@ -643,8 +643,11 @@ def update_revision(identifier: str, title: str, segments: list[dict[str, Any]],
                 (title, json.dumps(segments,ensure_ascii=False), _plain(segments),
                  metadata_json, now, identifier))
         if connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='batch_queue_items'").fetchone():
-            connection.execute("UPDATE batch_queue_items SET title=?,updated_at=? WHERE library_id=? OR job_id=?",
-                               (title, now, identifier, identifier))
+            # A journal pointer is not an independent identity. Match the job
+            # itself, and do not rewrite rows with damaged/cross-job pointers.
+            connection.execute("""UPDATE batch_queue_items SET title=?,updated_at=?
+                WHERE job_id=? AND typeof(library_id)='text' AND library_id IN ('', job_id)""",
+                               (title, now, identifier))
         return now if cursor.rowcount > 0 else None
 
 
