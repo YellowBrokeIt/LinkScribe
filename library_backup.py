@@ -5,12 +5,12 @@ can be restored into an existing local library without overwriting edits.
 """
 from __future__ import annotations
 
-from copy import copy
 import hashlib
 import io
 import json
 import math
 import re
+import struct
 import zipfile
 import zlib
 from typing import Any, BinaryIO
@@ -305,20 +305,61 @@ def restore_backup(archive_bytes: bytes) -> dict[str, int]:
     return restore_backup_file(io.BytesIO(archive_bytes))
 
 
-def _read_bounded_zip_member(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> bytes:
-    """Verify actual member length without trusting a forged ZIP size."""
-    # ZipFile.read() uses an unbounded read, and ZipExtFile truncates output
-    # at the central directory's declared size before checking its CRC. A
-    # forged size/CRC can otherwise hide extra decompressed data. Give a
-    # copied descriptor one extra byte of headroom and bound the read: an
-    # unexpected byte must fail either the CRC or the exact length check.
-    probe = copy(info)
-    probe.file_size += 1
-    with archive.open(probe) as member:
-        data = member.read(probe.file_size)
-    if len(data) != info.file_size:
-        raise BackupError("Backup ZIP member length does not match its declared size.")
-    return data
+def _read_bounded_zip_member(archive: zipfile.ZipFile, info: zipfile.ZipInfo,
+                             archive_file: BinaryIO) -> bytes:
+    """Read exactly one complete, bounded ZIP member and verify its CRC."""
+    if info.compress_type == zipfile.ZIP_STORED:
+        if info.compress_size != info.file_size:
+            raise BackupError("Stored ZIP member lengths do not match.")
+        with archive.open(info) as member:
+            data = member.read(info.file_size + 1)
+        if len(data) != info.file_size or zlib.crc32(data) != info.CRC:
+            raise BackupError("Backup ZIP member length or checksum does not match.")
+        return data
+
+    # Let the standard reader validate the local name, flags it supports,
+    # and member overlap before accessing the raw compressed byte range.
+    # ZipExtFile can return a CRC-valid prefix even when DEFLATE never reached
+    # its end marker, or silently ignore bytes after the end marker.
+    with archive.open(info):
+        pass
+    archive_file.seek(info.header_offset)
+    header = archive_file.read(30)
+    if len(header) != 30 or header[:4] != b"PK\x03\x04":
+        raise BackupError("Invalid backup ZIP member header.")
+    flags, codec = struct.unpack_from("<HH", header, 6)
+    if flags != info.flag_bits or codec != info.compress_type:
+        raise BackupError("Backup ZIP local and central member headers disagree.")
+    name_size, extra_size = struct.unpack_from("<HH", header, 26)
+    archive_file.seek(name_size + extra_size, io.SEEK_CUR)
+
+    decoder = zlib.decompressobj(-zlib.MAX_WBITS)
+    remaining = info.compress_size
+    chunk = b""
+    size = crc = 0
+    with io.BytesIO() as output:
+        while not decoder.eof:
+            if not chunk and remaining:
+                chunk = archive_file.read(min(65536, remaining))
+                if not chunk:
+                    raise BackupError("Truncated backup ZIP member.")
+                remaining -= len(chunk)
+            # Bound each expansion and retain one byte of headroom to detect
+            # underclaimed sizes without expanding attacker-controlled tails.
+            data = decoder.decompress(chunk, min(65536, info.file_size - size + 1))
+            chunk = decoder.unconsumed_tail
+            size += len(data)
+            if size > info.file_size:
+                raise BackupError("Backup ZIP member length does not match its declared size.")
+            output.write(data)
+            crc = zlib.crc32(data, crc)
+            if not decoder.eof and not chunk and not remaining and not data:
+                raise BackupError("Incomplete DEFLATE stream in backup ZIP member.")
+        if remaining or decoder.unused_data or chunk:
+            raise BackupError("Trailing compressed data in backup ZIP member.")
+        if size != info.file_size or crc != info.CRC:
+            raise BackupError("Backup ZIP member length or checksum does not match.")
+        return output.getvalue()
 
 
 def restore_backup_file(archive_file: BinaryIO) -> dict[str, int]:
@@ -347,8 +388,8 @@ def restore_backup_file(archive_file: BinaryIO) -> dict[str, int]:
                 raise BackupError("Backup manifest is too large.")
             if payload_info.file_size > MAX_JSON_BYTES:
                 raise BackupError("Backup transcript data exceeds 100 MB.")
-            manifest = _load_json(_read_bounded_zip_member(archive, manifest_info))
-            payload = _read_bounded_zip_member(archive, payload_info)
+            manifest = _load_json(_read_bounded_zip_member(archive, manifest_info, archive_file))
+            payload = _read_bounded_zip_member(archive, payload_info, archive_file)
     except (zipfile.BadZipFile, EOFError, OSError, RuntimeError, NotImplementedError,
             UnicodeDecodeError, zlib.error) as exc:
         raise BackupError("Invalid or damaged LinkScribe backup ZIP.") from exc
