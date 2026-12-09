@@ -258,6 +258,8 @@ def select_highlights(segments: list[dict[str, Any]],
     budget = min(MAX_EXCERPT_BYTES, max(3000, math.ceil(sizes[-1] * 0.4)))
     candidates = []
     core_candidates = []
+    closing = next(i for i in range(len(segments) - 1, -1, -1) if meaningful[i])
+    closing_core = None
     omitted_oversized = False
     for index, ((first, last), (terms, priority)) in enumerate(zip(passages, feature_rows)):
         if not any(meaningful[first:last + 1]):
@@ -283,6 +285,8 @@ def select_highlights(segments: list[dict[str, Any]],
         # candidate duplicates many term sets on long transcripts.
         bucket = min(2, index * 3 // len(passages))
         candidates.append((left, right, score, terms, bucket, context_first, context_last))
+        if first <= closing <= last:
+            closing_core = (first, last, score, terms, bucket, index, index)
         # Grouped passages already contain mandatory dependent context. Keep
         # a compact alternative without optional neighboring passages.
         if _bytes(sizes, left, right) > budget:
@@ -329,7 +333,6 @@ def select_highlights(segments: list[dict[str, Any]],
     # explicit final decision is present. If the ordinary selection misses
     # that closing passage entirely, reserve bounded nearby context and rerank
     # the remaining budget. Do not privilege arbitrary closing filler.
-    closing = next(i for i in range(len(segments) - 1, -1, -1) if meaningful[i])
     if not any(first <= closing <= last for first, last in selected):
         final_position = next(i for i, (first, last) in enumerate(passages)
                               if first <= closing <= last)
@@ -340,6 +343,13 @@ def select_highlights(segments: list[dict[str, Any]],
             eligible = [c for c in candidates if c[0] <= first and c[1] >= last
                         and _bytes(sizes, c[0], c[1]) <= budget // 2
                         and c[1] - c[0] + 1 <= MAX_SELECTED_SEGMENTS]
+            # Optional neighbors must not prevent a bounded final decision
+            # from being considered. Keep its entire dependency group; never
+            # trim that group or expand the closing reservation budget.
+            if (not eligible and closing_core is not None
+                    and _bytes(sizes, first, last) <= budget // 2
+                    and last - first + 1 <= MAX_SELECTED_SEGMENTS):
+                eligible = [closing_core]
             if eligible:
                 # Prefer the highest-scored complete context containing
                 # the ending, then more preceding context on equal scores.

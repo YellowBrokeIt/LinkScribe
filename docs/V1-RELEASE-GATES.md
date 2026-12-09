@@ -1287,3 +1287,8 @@ See [backup chronology admission](backup-chronology-2026-12-04/README.md) for ex
 ## Continuation checkpoint — 9 December 2026: library edit journal identity
 
 [Evidence](library-batch-edit-identity-2026-12-09/README.md): isolate title propagation to the edited transcript's own job and preserve damaged pointers. Actual SQLite regression 3/36 parent, 36/36 candidate with extracted production helpers. Full app, browser and live media/model verification remain open; no acceptance gate weakened or closed.
+
+
+## Continuation checkpoint — 9 December 2026: closing highlight context
+
+[Evidence](highlight-closing-context-2026-12-09/README.md): retain bounded English/Greek final decisions and their mandatory qualifying continuation when optional neighboring context prevents selection. Exact production-module local regression 5/11 parent, 11/11 candidate. Constructed development cases only; no full app or fresh model/semantic evidence. Exact-parent hosted platform logs unavailable. No acceptance gate weakened or closed.
