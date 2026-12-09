@@ -1317,3 +1317,8 @@ See [backup chronology admission](backup-chronology-2026-12-04/README.md) for ex
 ## Continuation checkpoint — 9 December 2026: Windows launcher identity
 
 [Evidence](windows-launcher-identity-2026-12-09/README.md): Windows entry point now delegates to the existing identity-checked, lock-serialized launcher before opening its default browser. Foreground child lifecycle and exit status retained; existing instance not stopped. Local real loopback and minimal ASGI child plus concurrency controls: 15/15. Native Windows, full app and media/model execution unverified; no acceptance gate weakened or closed.
+
+
+## Continuation checkpoint — 9 December 2026: absolute launcher health deadline
+
+[Evidence](launcher-health-deadline-2026-12-09/README.md): the existing health probe's idle timeout could be extended by a trickling response. The launcher now interrupts only its own loopback connection at an absolute deadline and releases its lock without spawning another process. Real sockets: 3/7 parent, 7/7 candidate; 11/11 combined with exact prior concurrency suite. Native Windows/macOS, full app and media/model execution remain unverified. No acceptance gate weakened or closed.

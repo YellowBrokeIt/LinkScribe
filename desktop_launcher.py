@@ -9,8 +9,10 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import sys
+import threading
 import time
 
 HOST = "127.0.0.1"
@@ -34,7 +36,9 @@ def probe(root: Path, *, port: int = PORT, timeout: float = 10) -> bool:
     request. A successful generic HTTP health check is not sufficient: the
     server must identify this exact installation, whose library is local to it.
     """
+    deadline = time.monotonic() + timeout
     connection = http.client.HTTPConnection(HOST, port, timeout=timeout)
+    watchdog = None
     problem = (f"Port {port} is occupied by a service that is not this LinkScribe "
                "installation, or its health check is unavailable. Stop the other "
                "service yourself before retrying; no service was stopped by LinkScribe.")
@@ -43,6 +47,24 @@ def probe(root: Path, *, port: int = PORT, timeout: float = 10) -> bool:
             connection.connect()
         except ConnectionRefusedError:
             return False
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise LauncherError(problem)
+        # Socket timeouts are idle timeouts. A peer can otherwise drip bytes
+        # indefinitely while the startup lock remains held. Shut down only
+        # this connection at the absolute deadline, even when http.client has
+        # handed the socket's buffered reader to a closing HTTP/1.0 response.
+        peer = connection.sock
+
+        def expire():
+            try:
+                peer.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass  # The response may already have closed the socket.
+
+        watchdog = threading.Timer(remaining, expire)
+        watchdog.daemon = True
+        watchdog.start()
         connection.request("GET", "/health", headers={"Accept": "application/json"})
         with connection.getresponse() as response:
             if response.status != 200:
@@ -65,11 +87,17 @@ def probe(root: Path, *, port: int = PORT, timeout: float = 10) -> bool:
                 or health.get("service") != "LinkScribe"
                 or health.get("installation_id") != installation_id(root)):
             raise LauncherError(problem)
+        if time.monotonic() >= deadline:
+            raise LauncherError(problem)
         return True
     except (OSError, http.client.HTTPException, ValueError, RecursionError) as exc:
         raise LauncherError(problem) from exc
     finally:
+        if watchdog is not None:
+            watchdog.cancel()
         connection.close()
+        if watchdog is not None:
+            watchdog.join()
 
 
 def _stop_owned_child(process: subprocess.Popen) -> None:
