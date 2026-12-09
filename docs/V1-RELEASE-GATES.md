@@ -1312,3 +1312,8 @@ See [backup chronology admission](backup-chronology-2026-12-04/README.md) for ex
 ## Continuation checkpoint — 9 December 2026: complete bounded DEFLATE streams
 
 [Evidence](backup-deflate-completion-2026-12-09/README.md): reject checksum-valid truncated or trailing compressed streams before database access, with bounded raw DEFLATE reads. Full backup module and real SQLite: 64/76 parent, 76/76 candidate; 107 combined with prior ZIP suite. Full application and native model execution remain unverified. No release gate weakened or closed.
+
+
+## Continuation checkpoint — 9 December 2026: Windows launcher identity
+
+[Evidence](windows-launcher-identity-2026-12-09/README.md): Windows entry point now delegates to the existing identity-checked, lock-serialized launcher before opening its default browser. Foreground child lifecycle and exit status retained; existing instance not stopped. Local real loopback and minimal ASGI child plus concurrency controls: 15/15. Native Windows, full app and media/model execution unverified; no acceptance gate weakened or closed.

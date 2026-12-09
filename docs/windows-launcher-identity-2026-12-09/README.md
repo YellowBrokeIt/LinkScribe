@@ -1,0 +1,13 @@
+# Windows launcher identity and foreground lifecycle — 9 December 2026
+
+Parent: 0639ce6c51bc169e4047e7fe55c0544f3c133fa8, draft PR #2. Version stays 0.3.0.
+
+The original Windows batch entry point opened its browser before uvicorn even attempted to bind, bypassing the existing installation-identity health check and startup lock. An occupied port could therefore show an unrelated service or another installation's library. It also discarded the server exit status after pause. The Windows script now delegates to the existing guarded launcher, preserves its exit status, and uses the Windows registered default browser only after health succeeds. The existing foreground console lifecycle is retained for a newly started Windows child, with an opportunity for graceful Ctrl+C shutdown and owned-child-only fallback. Reusing an existing healthy instance does not wait on or terminate that process. Logs for the new child go to server.log; the console prints that location. Linux launch behavior and dependency requirements are unchanged.
+
+## Verification and limitations
+
+Local Linux Python 3.13.5, uvicorn 0.48.0. Exact parent launcher blob d557a0055692e85f343ce44ad2746062e7134379 and batch script blob 4c5850d35d9b8c0473d33494ef5ea45684e12134. Candidate launcher blob b384518534c63150e379505934279a6cb777ddad, batch b4ec67af9c64b3fed0e40b5225c028f45f18476c, new regression d02772d7c686e6e83f19553569be7dc783dc5447. New controls: 11/11 pass; parent 1/11 (seven cases require the new foreground interface, not seven independently reproduced defects). Combined with exact prior concurrency test blob bd6dcb6dff495246039a8ae495bd5d42a4fd77d4: 15/15 pass in 4.34 s. Candidate compiles. Real HTTP sockets verify wrong-port rejection and same-installation reuse without spawning or terminating a service; a real uvicorn child serves a minimal ASGI health fixture, is healthy before the browser callback, and is reaped. Two independent launcher subprocesses exercise the existing lock. Windows browser registration and Ctrl+C handling are simulated; the batch file is inspected, not executed on Windows. The app/model pipeline, Windows-native console behavior, browser UI and packaged installation are not verified here.
+
+## Infrastructure
+
+Exact parent push runs 48348612775 (platform), 48348612807 (independent QA), 48348612958 (browser), 48348612782 (archive) completed with failure. Ubuntu job 148462572272 has null steps; actual log retrieval returned HTTP 404 BlobNotFound. Windows and macOS steps also null. Direct Git DNS failed; av, faster_whisper, yt_dlp and transformers are absent locally. No redundant manual hosted run dispatched. No release criteria weakened or closed.

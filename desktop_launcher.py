@@ -128,7 +128,7 @@ def _ensure_server_locked(root: Path, *, port: int, startup_timeout: float) -> s
             process = subprocess.Popen(
                 [sys.executable, "-m", "uvicorn", "app:app", "--host", HOST, "--port", str(port)],
                 cwd=root, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                start_new_session=True,
+                start_new_session=os.name != "nt",
             )
     except OSError as exc:
         raise LauncherError("Could not start LinkScribe; check the installation and server.log.") from exc
@@ -151,6 +151,12 @@ def _ensure_server_locked(root: Path, *, port: int, startup_timeout: float) -> s
 
 
 def open_browser(url: str) -> None:
+    if sys.platform == "win32":
+        try:
+            os.startfile(url)
+        except OSError:
+            print(f"Could not start the browser. Open {url} manually.", file=sys.stderr)
+        return
     browser = shutil.which("google-chrome") or shutil.which("xdg-open")
     if not browser:
         print(f"No desktop browser launcher was found. Open {url} manually.", file=sys.stderr)
@@ -162,18 +168,31 @@ def open_browser(url: str) -> None:
         print(f"Could not start the browser. Open {url} manually.", file=sys.stderr)
 
 
-def main() -> int:
+def main(*, foreground: bool = False) -> int:
     root = Path(__file__).resolve().parent
     try:
-        ensure_server(root)
+        child = ensure_server(root)
     except LauncherError as exc:
         print(str(exc), file=sys.stderr)
         return 1
     url = f"http://{HOST}:{PORT}"
     print(f"LinkScribe is ready at {url}")
-    open_browser(url)
+    try:
+        open_browser(url)
+        if foreground and child is not None:
+            print("Press Ctrl+C to stop this LinkScribe server; see server.log for details.")
+            return child.wait()
+    except KeyboardInterrupt:
+        if foreground and child is not None:
+            # On Windows Ctrl+C also reaches the foreground server. Allow its
+            # shutdown handlers to finish before falling back to termination.
+            try:
+                child.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                _stop_owned_child(child)
+        return 130
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(foreground=sys.platform == "win32"))
