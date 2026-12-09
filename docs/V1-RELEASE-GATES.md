@@ -1252,3 +1252,8 @@ See [backup chronology admission](backup-chronology-2026-12-04/README.md) for ex
 ## Bounded live-source evidence recovery — 4 December 2026
 
 [Evidence](bounded-live-source-evidence-2026-12-04/README.md): exact ea1a294 hosted API/installation/browser/actual upload recovered; language and live-source suites failed. Actual Dailymotion ASR saved 83 segments, with one correctly clamped raw end. The obsolete raw-equality assertion blocked batch exercise. Candidate independently verifies bounded projection and retains the original frozen raw timing tolerance and all anchor checks; actual parent raw timing remains a failure. 43 focused tests passed; broad local 436 passed and one missing-dependency failure. No gate changed or closed.
+
+
+## Continuation checkpoint — 9 December 2026: link and batch form envelopes
+
+[Evidence](link-batch-form-envelope-2026-12-09/README.md): extend the existing pre-parser request cap to link/batch forms at 1 MiB while retaining all existing supported input limits. Real local ASGI parser tests 4/12 parent, 12/12 candidate; no full application or real acquisition verification. Exact parent six hosted runs failed with unavailable execution logs. No acceptance gate weakened or closed.

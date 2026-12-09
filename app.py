@@ -86,7 +86,7 @@ async def _linkscr_lifespan(_application: FastAPI):
 
 
 class _MultipartBodyLimit:
-    """Bound the multipart envelope before Starlette spools the entire upload."""
+    """Bound form envelopes before parsing fields or spooling uploads."""
 
     def __init__(self, app, *, limits):
         self.app = app
@@ -134,7 +134,13 @@ app = FastAPI(title="LinkScribe", version="0.3.0", docs_url=None, redoc_url=None
 # Allow ordinary multipart headers and settings above the exact file limit.
 # The handlers still enforce the unchanged per-file limits.
 _MULTIPART_OVERHEAD = 1024 * 1024
+# 50,000 batch characters require at most 600,000 URL-encoded bytes;
+# leave room for ordinary options and multipart framing.
+_LINK_FORM_LIMIT = 1024 * 1024
+_LINK_FORM_DETAIL = "Link or batch form exceeds the 1 MiB request limit."
 app.add_middleware(_MultipartBodyLimit, limits={
+    "/api/link": (_LINK_FORM_LIMIT, _LINK_FORM_DETAIL),
+    "/api/batch": (_LINK_FORM_LIMIT, _LINK_FORM_DETAIL),
     "/api/upload": (MAX_BYTES + _MULTIPART_OVERHEAD, "The upload limit is 150 MB."),
     "/api/library/restore": (library_backup.MAX_ARCHIVE_BYTES + _MULTIPART_OVERHEAD,
                              "Backup upload exceeds the 50 MB limit."),
