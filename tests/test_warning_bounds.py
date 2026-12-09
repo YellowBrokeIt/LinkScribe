@@ -53,6 +53,9 @@ def test_valid_boundary_and_legacy_filtering(tmp_path, monkeypatch, encoding):
     with library._transaction() as conn:
         insert(conn, 'a', json.dumps({'warnings': [exact, KEEP, KEEP, ' ', 1]}, ensure_ascii=False))
         insert(conn, 'b', '')
+        insert(conn, 'c', '{}')
     before = snapshot()
-    assert library.get_processing_warnings(['a', 'b']) == {'a': [exact, KEEP], 'b': []}
+    # Empty stored text is unreadable provenance, not an empty JSON object.
+    assert library.get_processing_warnings(['a', 'b', 'c']) == {
+        'a': [exact, KEEP], 'b': [NOTICE], 'c': []}
     assert snapshot() == before

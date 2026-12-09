@@ -33,6 +33,7 @@ def recovery(monkeypatch, tmp_path):
     first_dir = app.DATA_DIR / FIRST
     first_dir.mkdir()
     (first_dir / 'audio.webm.part').write_bytes(b'interrupted download')
+    (first_dir / 'retained-export.txt').write_bytes(b'previous user export')
     submitted = []
     monkeypatch.setattr(app.pool, 'submit', lambda fn, batch_id, *args: submitted.append(batch_id))
     return active, submitted
@@ -75,7 +76,9 @@ def test_failed_recovery_releases_only_its_reservations(recovery, monkeypatch, f
     assert app._active_count() == 2
     assert app.jobs[ACTIVE] is active
     assert (active.workdir / 'input.wav').read_bytes() == b'unrelated upload'
-    assert not (app.DATA_DIR / FIRST).exists()
+    # Recovery owns its reservations and temporary media, not the pre-existing directory.
+    assert (app.DATA_DIR / FIRST / 'retained-export.txt').read_bytes() == b'previous user export'
+    assert not list((app.DATA_DIR / FIRST).glob('audio.*'))
     assert not (app.DATA_DIR / SECOND).exists()
     assert not (app.DATA_DIR / 'batches' / BAD).exists()
     assert submitted == [GOOD]
@@ -106,4 +109,5 @@ def test_successful_recovery_retains_owned_jobs(recovery):
     assert set(app.jobs) == {ACTIVE, FIRST, SECOND, NEXT}
     assert submitted == [BAD, GOOD]
     assert not (app.DATA_DIR / FIRST / 'audio.webm.part').exists()
+    assert (app.DATA_DIR / FIRST / 'retained-export.txt').read_bytes() == b'previous user export'
     assert (active.workdir / 'input.wav').read_bytes() == b'unrelated upload'

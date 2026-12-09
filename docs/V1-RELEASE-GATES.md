@@ -1327,3 +1327,8 @@ See [backup chronology admission](backup-chronology-2026-12-04/README.md) for ex
 ## Continuation checkpoint — 9 December 2026: offline bundle requested extras
 
 [Evidence](offline-bundle-extras-2026-12-09/README.md): actual pip accepted missing requested and transitive extras under the prior offline install checks. Candidate validates installed extras with the local-only dry-run resolver and rejects direct references/options before environment creation. Local miniature wheel installation suite 21/21 including nine new controls (parent 3/9). Real full dependency bundle, complete app and speech/language quality remain unverified; no acceptance gate weakened or closed.
+
+
+## Continuation checkpoint — 9 December 2026: resumed hosted execution
+
+[Evidence](hosted-suite-recovery-2026-12-09/README.md): exact parent a038ad8 hosted fresh Linux installation, candidate archive installation and real Chromium upload/browser suite (37/37) passed. Actual Ubuntu and independent Python 3.11 unit/API logs each show 39 failures in four older fixture contracts, blocking the remaining independent real upload and language jobs. Candidate corrects those fixtures while retaining production admission checks and adding explicit negative controls. Exact-candidate hosted verification pending; no acceptance gate weakened or closed.

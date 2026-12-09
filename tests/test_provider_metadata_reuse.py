@@ -61,7 +61,7 @@ def install_downloader(monkeypatch, info, *, outputs=None, failure_stage=None, f
 
 def test_one_extraction_downloads_the_exact_validated_result(local_job, monkeypatch):
     job, source = local_job
-    info = {"id": "owned", "title": "Owned metadata", "duration": 12, "filesize": 11,
+    info = {"id": source.video_id, "title": "Owned metadata", "duration": 12, "filesize": 11,
             "url": "https://media.invalid/already-selected.webm"}
     state = install_downloader(monkeypatch, info)
     audio, title = app._download_source_audio(job.id, source)
@@ -78,6 +78,7 @@ def test_one_extraction_downloads_the_exact_validated_result(local_job, monkeypa
 @pytest.mark.parametrize("info, message", [
     (None, "did not return video details"),
     ({}, "did not return video details"),
+    ({"id": "different", "title": "Wrong video", "duration": 12}, "different video identity"),
     ({"_type": "playlist", "entries": []}, "Only one video"),
     ({"_type": "multi_video"}, "Only one video"),
     ({"entries": [{"id": "one"}]}, "Only one video"),
@@ -155,7 +156,7 @@ def test_native_yt_dlp_reuses_info_without_network_or_second_extractor(local_job
         def _real_extract(self, url):
             extracted.append(url)
             assert len(extracted) == 1, "A second metadata extraction is forbidden."
-            return {"id": "owned", "title": "Native owned fixture", "duration": 2,
+            return {"id": source.video_id, "title": "Native owned fixture", "duration": 2,
                     "formats": [{"format_id": "owned-audio", "url": "https://media.invalid/owned.webm",
                                  "ext": "webm", "acodec": "opus", "vcodec": "none"}]}
 
@@ -177,6 +178,6 @@ def test_native_yt_dlp_reuses_info_without_network_or_second_extractor(local_job
     monkeypatch.setattr(yt_dlp, "YoutubeDL", make_downloader)
     audio, title = app._download_source_audio(job.id, source)
     assert extracted == [source.url]
-    assert transferred == [{"id": "owned", "title": "Native owned fixture", "duration": 2,
+    assert transferred == [{"id": source.video_id, "title": "Native owned fixture", "duration": 2,
                             "format_id": "owned-audio", "url": "https://media.invalid/owned.webm"}]
     assert title == "Native owned fixture" and audio.read_bytes() == b"owned transfer"

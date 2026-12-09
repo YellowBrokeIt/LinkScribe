@@ -1,7 +1,7 @@
 """A damaged saved item must not abandon the remaining interrupted batch."""
 import sqlite3
 import sys
-from types import SimpleNamespace
+from sources import parse_source
 
 import pytest
 from fastapi.testclient import TestClient
@@ -22,7 +22,8 @@ def recovery(monkeypatch, tmp_path):
     monkeypatch.setattr(app, "batches", {})
     items = [dict(id=identifier, source=f"https://vimeo.com/{12345671+i}",
                   title=f"Item {i}") for i, identifier in enumerate(IDS)]
-    batch_store.create(BID, items, {})
+    batch_store.create(BID, items, dict(mode="audio", language="el", model="tiny",
+                                       speakers=False, target="none", summary=False))
     batch_store.mark_batch(BID, "working")
     app.batches[BID] = app.Batch(id=BID, workdir=tmp_path, job_ids=IDS)
     for item in items:
@@ -31,7 +32,7 @@ def recovery(monkeypatch, tmp_path):
         (directory / "audio.webm.part").write_bytes(b"old input")
         app.jobs[item["id"]] = app.Job(id=item["id"], workdir=directory,
                                       source=item["source"], title=item["title"], batch_id=BID)
-    sources = [SimpleNamespace(provider="vimeo", url=item["source"]) for item in items]
+    sources = [parse_source(item["source"]) for item in items]
     processed = []
 
     def save(identifier, source):
@@ -166,3 +167,16 @@ def test_ambiguous_source_is_explicit_in_library_api(recovery):
         assert "library record was not changed" in response.json()["detail"]
     assert client.get(f"/api/library/{IDS[1]}").json()["segments"] == SEGMENTS
     assert raw_record(IDS[0]) == before
+
+def test_changed_pending_settings_never_start_media(recovery):
+    run, processed, _, _ = recovery
+    intact = raw_record(IDS[1])
+    with library._transaction() as conn:
+        conn.execute("UPDATE batch_queue SET options=? WHERE id=?", (
+            '{"mode":"audio","language":"en","model":"tiny","speakers":false,"target":"none","summary":false}', BID))
+    with pytest.raises(ValueError, match="Saved batch settings changed"):
+        run()
+    assert not processed
+    assert raw_record(IDS[1]) == intact
+    assert library.get(IDS[0]) is None and library.get(IDS[2]) is None
+    assert batch_store.get(BID)["jobs"][0]["status"] == "queued"
