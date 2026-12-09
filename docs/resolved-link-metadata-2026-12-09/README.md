@@ -1,0 +1,9 @@
+# Resolved link metadata admission — 9 December 2026
+
+Exact parent: f9dd34750c6156ce97c764d7ed6de835ad10d980. The downloader accepted conflicting explicit IDs and malformed duration or size estimates before invoking the download. In the controlled reproduction, ten invalid metadata cases reached the fake extractor's download path and wrote a disposable file; an invalid duration string failed with only a generic diagnostic. This is not a recorded provider failure.
+
+The candidate rejects conflicting explicit IDs and invalid known numeric estimates before transfer, preserves missing/zero estimates and exact-size precedence over a coarse estimate, and keeps existing post-download byte checks. No route, provider restriction, default model, advertised limit or acceptance gate is changed. Missing IDs still retain existing compatibility: this is not universal identity proof. Unknown duration/size still require later limits; this change does not bound decoding allocation or streamed fragments. Valid metadata was tested with a stub extractor, not actual media or provider traffic.
+
+Python 3.13.5 / pytest: parent 10/21, candidate 21/21, no skips. Exact extracted production function, stub source parser, provider diagnostic, extractor and JS options, actual Linux temporary filesystem. FNV-1a fingerprints (including two trailing newlines): parent 2b08f4be (2749 bytes), candidate 5895b094 (3821 bytes). Maintained regression test blob c349cdab034e9252692641d437f1eb9ef0ba1979. No full app or actual AI inference executed.
+
+All five parent push workflows failed (48184860503, 48184860461, 48184860371, 48184860363, 48184860388). Platform jobs have null steps; Ubuntu job 147897083973 log retrieval returned HTTP 404 BlobNotFound. Direct git ls-remote failed DNS; local av, yt_dlp and faster_whisper unavailable. No redundant manual hosted rerun. Actual provider compatibility, full application and semantic/resource gates remain open. Version 0.3.0.

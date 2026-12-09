@@ -498,12 +498,28 @@ def _download_source_audio(job_id: str, source: Source) -> tuple[Path, str]:
                 raise ReadableError("Only one video per link is allowed, not playlists.")
             if info.get("_type", "video") != "video":
                 raise ReadableError("The source did not return a resolved video to download.")
-            length = info.get("duration")
-            if length and length > MAX_SECONDS:
-                raise ReadableError("The video exceeds the 2-hour limit for this starter app.")
-            expected_size = info.get("filesize") or info.get("filesize_approx")
-            if expected_size and expected_size > MAX_BYTES:
-                raise ReadableError("The audio exceeds the 150 MB input limit.")
+            # A resolved redirect must not silently change the requested video.
+            # Some extractors omit the ID; keep that existing compatibility,
+            # but reject an explicitly conflicting or malformed identity.
+            if "id" in info and info["id"] is not None and info["id"] != source.video_id:
+                raise ReadableError("The source returned a different video identity than requested.")
+            # Missing estimates are allowed; known limits must not be bypassed
+            # by NaN, negative values or booleans.
+            for key, limit, message in (
+                ("duration", MAX_SECONDS, "The video exceeds the 2-hour limit for this starter app."),
+                ("filesize", MAX_BYTES, "The audio exceeds the 150 MB input limit."),
+                ("filesize_approx", MAX_BYTES, "The audio exceeds the 150 MB input limit."),
+            ):
+                value = info.get(key)
+                if value is None:
+                    continue
+                if (type(value) not in (int, float) or value < 0
+                        or (isinstance(value, float) and not math.isfinite(value))):
+                    raise ReadableError("The source returned invalid media size or duration metadata.")
+                if key == "filesize_approx" and info.get("filesize"):
+                    continue  # Prefer a known exact size to a coarse estimate.
+                if value > limit:
+                    raise ReadableError(message)
             title = str(info.get("title") or f"{source.provider} video")[:180]
             # Download the metadata we validated; download(url) extracts it again.
             ydl.process_ie_result(info, download=True)
