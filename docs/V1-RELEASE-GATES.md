@@ -1297,3 +1297,8 @@ See [backup chronology admission](backup-chronology-2026-12-04/README.md) for ex
 ## Continuation checkpoint — 9 December 2026: non-closing highlight context
 
 [Evidence](highlight-middle-context-2026-12-09/README.md): bounded high-priority non-closing dependency groups now participate in ordinary source-highlight ranking when oversized optional neighbors would otherwise exclude them. Full production module local regression 14/20 parent, 20/20 candidate, including previous closing controls; existing synthetic fallback digest unchanged. A 6,000-segment local selector measurement is retained separately from whole-application resource evidence. Constructed cases, no fresh model or complete frozen-corpus approval. Parent hosted execution logs unavailable; no release gate weakened or closed.
+
+
+## Continuation checkpoint — 9 December 2026: saved highlight coverage notices
+
+[Evidence](highlight-notice-integrity-2026-12-09/README.md): reject stored excerpts with contradictory speech/coverage notices, and admit cumulative source bytes and segments before reconstruction. Exact extracted production validation and helper regression 10/23 parent, 23/23 candidate; no full app or fresh model evaluation. Exact-parent hosted workflows failed with unavailable logs. No acceptance gate weakened or closed.

@@ -382,7 +382,7 @@ def select_highlights(segments: list[dict[str, Any]],
 
 def validate_highlights(value: Any, segments: list[dict[str, Any]]) -> None:
     """Reject stale, invented, reordered or oversized excerpts before persistence."""
-    fingerprint, _sizes, meaningful = _source_details(segments)
+    fingerprint, sizes, meaningful = _source_details(segments)
     keys = {"kind", "version", "method", "source_sha256", "source_segment_count",
             "selected_segment_count", "excerpts", "warnings"}
     if not isinstance(value, dict) or set(value) != keys:
@@ -399,6 +399,9 @@ def validate_highlights(value: Any, segments: list[dict[str, Any]]) -> None:
             or any(not isinstance(warning, str) or warning not in WARNINGS for warning in warnings)
             or NOTICE not in warnings or len(set(warnings)) != len(warnings)):
         raise SourceHighlightsError("Saved highlights contain invalid excerpts or notices.")
+    if (EMPTY_NOTICE in warnings and any(meaningful)
+            or not excerpts and any(meaningful) and LIMIT_NOTICE not in warnings):
+        raise SourceHighlightsError("Saved highlights contradict the available source speech.")
     previous = -1
     count = 0
     byte_count = 0
@@ -411,13 +414,18 @@ def validate_highlights(value: Any, segments: list[dict[str, Any]]) -> None:
                 or indices[0] <= previous or indices[0] < 0 or indices[-1] >= len(segments)
                 or indices != list(range(indices[0], indices[-1] + 1))):
             raise SourceHighlightsError("Saved highlights must reference ordered, contiguous source segments.")
+        excerpt_bytes = _bytes(sizes, indices[0], indices[-1])
+        if count + len(indices) > MAX_SELECTED_SEGMENTS or byte_count + excerpt_bytes > MAX_EXCERPT_BYTES:
+            raise SourceHighlightsError("Saved highlights exceed their bounded source selection.")
         expected = _excerpt(segments, indices[0], indices[-1])
         if (not _finite_time(excerpt["start"]) or not _finite_time(excerpt["end"])
                 or excerpt != expected or not any(meaningful[indices[0]:indices[-1] + 1])):
             raise SourceHighlightsError("Saved highlight text or timestamps differ from the source.")
         previous = indices[-1]
         count += len(indices)
-        byte_count += len(excerpt["text"].encode("utf-8"))
+        byte_count += excerpt_bytes
     if (count > MAX_SELECTED_SEGMENTS or byte_count > MAX_EXCERPT_BYTES
             or type(value["selected_segment_count"]) is not int or value["selected_segment_count"] != count):
         raise SourceHighlightsError("Saved highlights exceed their bounded source selection.")
+    if (SHORT_NOTICE in warnings or NEAR_FULL_NOTICE in warnings) and count != len(segments):
+        raise SourceHighlightsError("Saved highlights claim full coverage but omit source segments.")
