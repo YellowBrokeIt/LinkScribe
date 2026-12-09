@@ -1,0 +1,9 @@
+# Durable batch library-link integrity — 2026-12-09
+
+Parent: `afcf28b8765710c1df9ac15b1d0a8e041a547104`. The batch detail and history paths consumed the raw stored library_id while archive reconstruction uses the job ID. A changed pointer could expose another transcript's ID, BLOB pointers were accepted, and malformed SQLite UTF-8 TEXT raised OperationalError, aborting history reads. The shared write admission did not inspect the pointer.
+
+The candidate projects only native TEXT links equal to the job ID or empty (existing unlinked state). A damaged pointer is suppressed in the read view with an explicit warning; the original row and terminal status are preserved. The same projection rejects new worker claims and acknowledgements against a damaged stored pointer. Existing display/status warnings take precedence. No migration, deletion, or provider change.
+
+Local Python 3.13.5, real in-memory SQLite (UTF-8, UTF-16LE, UTF-16BE), extracted production read and write-admission functions and existing JSON decoder: parent 3/22, candidate 22/22. Cross-job links, BLOBs, invalid UTF-8 TEXT, independent write rejection, healthy sibling records and unchanged raw journal values are covered. Test blob 9e55c386996c6dea72589c4f417f632e6754190d. This is not a full app or actual worker/HTTP run; archive behavior is inferred from its existing job-ID lookup, not newly executed. The guard does not validate batch/job identities, timestamps or newly supplied write arguments.
+
+Exact-parent PR run 48242601299 and four push runs (48242596723, 48242596660, 48242596816, 48242596631) failed. PR platform job steps were null; Windows job 148093105132 log retrieval returned HTTP 404 BlobNotFound. Local direct Git access fails DNS; av, faster_whisper and yt_dlp are absent. No manual hosted retry. Actual model/provider quality and release gates remain open.

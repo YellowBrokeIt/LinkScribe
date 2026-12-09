@@ -24,6 +24,10 @@ UNREADABLE_ITEM_METADATA = "Saved batch item source, title, error or status coul
 _STATUS_SQL = "CASE WHEN typeof(status)='text' AND status IN ('queued','working','done','error') THEN status END AS status"
 
 # Read options as bytes so invalid SQLite TEXT cannot abort the parent query.
+UNREADABLE_LIBRARY_LINK = "Saved batch item library link could not be read; stored item data was not changed."
+# A batch transcript is saved under its job ID. Never expose a damaged link
+# to another transcript, or decode a malformed SQLite TEXT/BLOB value.
+_LIBRARY_LINK_SQL = "CASE WHEN typeof(library_id)='text' AND (library_id='' OR library_id=job_id) THEN library_id END AS library_id"
 _BATCH_COLUMNS = f"id, CAST(options AS BLOB) AS options, typeof(options) AS options_type, {_STATUS_SQL}, created_at, updated_at"
 
 
@@ -88,7 +92,7 @@ def mark_batch(batch_id: str, status: str) -> None:
 
 def _admit_item_write(conn: sqlite3.Connection, job_id: str) -> dict[str, Any]:
     """Recheck journal admission inside the same transaction as the write."""
-    row = conn.execute(f"""SELECT {_STATUS_SQL}, batch_id,
+    row = conn.execute(f"""SELECT {_STATUS_SQL}, batch_id, {_LIBRARY_LINK_SQL},
         CAST(source AS BLOB) source, typeof(source) source_type,
         CAST(title AS BLOB) title, typeof(title) title_type,
         CAST(error AS BLOB) error, typeof(error) error_type
@@ -97,6 +101,8 @@ def _admit_item_write(conn: sqlite3.Connection, job_id: str) -> dict[str, Any]:
         raise KeyError(f"Missing batch job: {job_id}")
     if row["status"] is None:
         raise ValueError(UNREADABLE_ITEM_METADATA)
+    if row["library_id"] is None:
+        raise ValueError(UNREADABLE_LIBRARY_LINK)
     parent = conn.execute(f"SELECT {_STATUS_SQL} FROM batch_queue WHERE id=?",
                           (row["batch_id"],)).fetchone()
     if parent is None or parent["status"] is None:
@@ -208,7 +214,7 @@ def _read_batch(conn: sqlite3.Connection, batch: sqlite3.Row) -> dict[str, Any]:
     # Never use substituted text to resume or update a damaged journal.
     encoding = conn.execute("PRAGMA encoding").fetchone()[0]
     children = []
-    for row in conn.execute(f"""SELECT job_id id, position, {_STATUS_SQL}, library_id,
+    for row in conn.execute(f"""SELECT job_id id, position, {_STATUS_SQL}, {_LIBRARY_LINK_SQL},
                      CAST(source AS BLOB) source, typeof(source) source_type,
                      CAST(title AS BLOB) title, typeof(title) title_type,
                      CAST(error AS BLOB) error, typeof(error) error_type
@@ -232,6 +238,9 @@ def _read_batch(conn: sqlite3.Connection, batch: sqlite3.Row) -> dict[str, Any]:
             item["status"] = "error"
             item["error"] = UNREADABLE_ITEM_METADATA
             item["journal_warning"] = UNREADABLE_ITEM_METADATA
+        if item["library_id"] is None:
+            item["library_id"] = ""
+            item.setdefault("journal_warning", UNREADABLE_LIBRARY_LINK)
         children.append(item)
     options = _decode_options(batch["options"], batch["options_type"], encoding)
     # Never substitute default settings for a damaged journal. Recovery must
