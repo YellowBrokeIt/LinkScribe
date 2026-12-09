@@ -1272,3 +1272,8 @@ See [backup chronology admission](backup-chronology-2026-12-04/README.md) for ex
 ## Continuation checkpoint — 9 December 2026: worker acknowledgement identity
 
 [Evidence](batch-ack-identity-2026-12-09/README.md): reject new cross-job and malformed journal links on acknowledgement; successful completion requires the job's own transcript ID. Actual SQLite file controls 9/33 parent, 33/33 candidate. Full app and real worker remain unverified; no gate weakened or closed.
+
+
+## Continuation checkpoint — 9 December 2026: worker acknowledgement text admission
+
+[Evidence](batch-ack-text-admission-2026-12-09/README.md): reject malformed worker display fields and damaged stored titles before copying them into the durable batch journal. Actual SQLite focused regression 3/31 parent, 31/31 candidate (two encoding-inapplicable cases skipped). Full application and worker remain unverified; no gate weakened or closed.

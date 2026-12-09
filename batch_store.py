@@ -177,10 +177,29 @@ def mark_item(job_id: str, status: str, title: str = "", error: str = "", librar
             raise ValueError(UNREADABLE_LIBRARY_LINK)
         if status == "done" and library_id != job_id:
             raise ValueError(UNREADABLE_LIBRARY_LINK)
+        # SQLite accepts BLOBs and coerces numbers into TEXT. Reject invalid
+        # worker display fields before they can poison future journal reads.
+        for value in (title, error):
+            if type(value) is not str:
+                raise ValueError(UNREADABLE_ITEM_METADATA)
+            try:
+                value.encode("utf-8", errors="strict")
+            except UnicodeError:
+                raise ValueError(UNREADABLE_ITEM_METADATA) from None
         if status == "done":
-            saved = conn.execute("SELECT title FROM transcripts WHERE id=?", (library_id,)).fetchone()
+            saved = conn.execute("SELECT CAST(title AS BLOB) AS title, typeof(title) AS title_type "
+                                 "FROM transcripts WHERE id=?", (library_id,)).fetchone()
             if saved is not None:
-                title = saved["title"]  # Preserve an edit made just after transcript commit.
+                # Preserve valid edits, but never copy damaged library text
+                # into the journal. Both rows remain unchanged on failure.
+                try:
+                    if saved["title_type"] != "text":
+                        raise ValueError("Invalid stored title type")
+                    encoding = conn.execute("PRAGMA encoding").fetchone()[0]
+                    title = saved["title"].decode(encoding, errors="strict")
+                    title.encode("utf-8", errors="strict")
+                except (UnicodeError, ValueError):
+                    raise ValueError(UNREADABLE_ITEM_METADATA) from None
             else:
                 status, error, library_id = "error", REMOVED_ERROR, ""
                 title = ""  # Preserve the latest journal title.
