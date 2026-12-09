@@ -1609,6 +1609,7 @@ def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, 
     _check_translation_video_recording_roles(segments, results, source, target)
     _check_translation_read_aloud(segments, results, source, target)
     _check_translation_approval_action(segments, results, source, target)
+    _check_translation_publication_voice(segments, results, source, target)
     _check_translation_original_recording(segments, results, source, target)
     _check_translation_greek_name_roles(segments, results, source, target)
     _check_translation_english_greek_names(segments, results, source, target)
@@ -1841,6 +1842,53 @@ def _check_translation_approval_action(segments, results, source, target):
             )
 
 
+# A finite active publishing action must not become an intransitive/passive
+# verb with the named publisher as its grammatical subject and the item to
+# publish still following it. This narrow guard does not forbid grammatical
+# passive paraphrases (especially explicit by-agent constructions).
+_ACTIVE_PUBLICATION = re.compile(
+    r"\b([A-Z][a-z]+)\s+(?i:will\s+publish\s+(?:the|a|an|this|that)\s+"
+    r"(video|recording|interview|text|article|file|photo|photograph))\b")
+_PUBLICATION_OBJECTS = {
+    "video": r"βιντεο", "recording": r"(?:ηχογραφηση|εγγραφη|καταγραφη)",
+    "interview": r"συνεντευξη", "text": r"κειμενο", "article": r"αρθρο",
+    "file": r"αρχειο", "photo": r"φωτογραφια", "photograph": r"φωτογραφια",
+}
+_PASSIVE_PUBLICATION = r"δημοσι(?:ευ|ασ|οποιη)(?:τ|θ)ει"
+
+
+def _check_translation_publication_voice(segments, results, source, target):
+    """Detect an explicit named-publisher/active-object grammatical conflict.
+
+    Compare clauses conservatively; matching names may stay in Latin script
+    or use a direct Greek transliteration. Skip ambiguous source clauses and
+    target by-agent paraphrases. Never silently rewrite generated text.
+    """
+    if source != "en" or target != "el":
+        return
+    for before, after in zip(segments, results):
+        actions = list(_ACTIVE_PUBLICATION.finditer(before["text"]))
+        if len(actions) != 1:
+            continue
+        actor, obj = actions[0].groups()
+        obj_pattern = _PUBLICATION_OBJECTS[obj.lower()]
+        # Only the malformed actor + passive verb + explicit object pattern
+        # is rejected, not a passive verb appearing elsewhere in the entry.
+        for clause in re.split(r"[.!?;·\n]", _normalized_duration_text(after["text"])):
+            if re.search(r"\bαπο\b", clause):
+                continue
+            for match in re.finditer(
+                    rf"\b([^\W\d_]+)\s+θα\s+{_PASSIVE_PUBLICATION}\s+"
+                    rf"(?:το|την|τη|τον|ενα|μια|εναν)\s+{obj_pattern}\b", clause):
+                candidate = match[1]
+                if (candidate == actor.casefold()
+                        or candidate.translate(_GREEK_NAME_TRANSLITERATION) == actor.casefold()):
+                    raise EnhancementError(
+                        "The translation confused the named publisher with the published object. "
+                        "It was not saved as a completed translation; the original transcript remains available."
+                    )
+
+
 # An interview is a conversation, not a visit or written correspondence.
 # Only explicit incompatible nouns are evidence; a paraphrase or absence of
 # the expected noun alone is not sufficient to reject a translation.
@@ -1992,6 +2040,13 @@ def _translation_context_guidance(segments: list[dict[str, Any]], source: str | 
             "Preserve the storage action and its negation. "
         )
     if source == "en" and target == "el":
+        if any(_ACTIVE_PUBLICATION.search(segment["text"]) for segment in segments):
+            guidance.append(
+                "Publication voice: when a person will publish an item, use the active verb "
+                "θα δημοσιεύσει or θα δημοσιοποιήσει with that person as publisher and the item "
+                "as object. Do not make the publisher the subject of a passive publication verb. "
+                "Keep any condition or required approval attached to the publication. "
+            )
         guidance.append(_english_greek_name_guidance([segment["text"] for segment in segments]))
         has_video_recording = any(
             re.search(r"\b(?:record|records|recorded|recording|film|films|filmed)\b", text)
