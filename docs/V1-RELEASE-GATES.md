@@ -1267,3 +1267,8 @@ See [backup chronology admission](backup-chronology-2026-12-04/README.md) for ex
 ## Continuation checkpoint — 9 December 2026: durable batch library links
 
 [Evidence](batch-library-link-integrity-2026-12-09/README.md): suppress malformed or cross-job durable library links in batch views and reject writes against damaged stored pointers. Real SQLite focused tests 3/22 parent, 22/22 candidate. Full app, archive and worker execution remain unverified. No acceptance gate weakened or closed.
+
+
+## Continuation checkpoint — 9 December 2026: worker acknowledgement identity
+
+[Evidence](batch-ack-identity-2026-12-09/README.md): reject new cross-job and malformed journal links on acknowledgement; successful completion requires the job's own transcript ID. Actual SQLite file controls 9/33 parent, 33/33 candidate. Full app and real worker remain unverified; no gate weakened or closed.

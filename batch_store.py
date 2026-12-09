@@ -171,6 +171,12 @@ def mark_item(job_id: str, status: str, title: str = "", error: str = "", librar
         # worker must not acknowledge a transcript that no longer exists.
         conn.execute("BEGIN IMMEDIATE")
         previous = _admit_item_write(conn, job_id)
+        # The journal and transcript library share the job identity. A worker
+        # acknowledgement must not create a pointer to a different transcript.
+        if type(library_id) is not str or library_id not in ("", job_id):
+            raise ValueError(UNREADABLE_LIBRARY_LINK)
+        if status == "done" and library_id != job_id:
+            raise ValueError(UNREADABLE_LIBRARY_LINK)
         if status == "done":
             saved = conn.execute("SELECT title FROM transcripts WHERE id=?", (library_id,)).fetchone()
             if saved is not None:

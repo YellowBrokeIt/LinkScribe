@@ -64,7 +64,7 @@ def test_invalid_utf8_rejected_before_claim_or_acknowledgement(journal, encoding
 @pytest.mark.parametrize('encoding', ['UTF-8', 'UTF-16le', 'UTF-16be'])
 def test_healthy_terminal_and_removed_state_unchanged(journal, encoding):
     assert batch_store.claim_item('good') is None
-    assert batch_store.mark_item('good', 'done', library_id='missing') == 'error'
+    assert batch_store.mark_item('good', 'done', library_id='good') == 'error'
     assert batch_store.claim_item('good') == {'status': 'error', 'error': batch_store.REMOVED_ERROR}
     assert batch_store.mark_item('good', 'error', error='late failure') == 'error'
     assert batch_store.claim_item('good') == {'status': 'error', 'error': batch_store.REMOVED_ERROR}
