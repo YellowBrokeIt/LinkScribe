@@ -468,6 +468,17 @@ def _download_source_audio(job_id: str, source: Source) -> tuple[Path, str]:
     import yt_dlp
 
     job = jobs[job_id]
+    # The downloader must not reuse an old output (overwrites=False), or
+    # write through an unexpected link. Recovery already cleans old inputs.
+    try:
+        directory_info = job.workdir.lstat()
+        if (not stat.S_ISDIR(directory_info.st_mode) or
+                getattr(directory_info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise ReadableError("The temporary media directory is not a regular directory.")
+        if any(p.name.casefold().startswith("audio.") for p in job.workdir.iterdir()):
+            raise ReadableError("Unexpected existing temporary audio; retry with a new job.")
+    except OSError as exc:
+        raise ReadableError("Cannot access the temporary media directory.") from exc
     video_url = source.url
     options: dict[str, Any] = {
         "format": "bestaudio/best",
@@ -528,12 +539,24 @@ def _download_source_audio(job_id: str, source: Source) -> tuple[Path, str]:
     except Exception as exc:
         raise ReadableError(_provider_download_message(source, exc)) from exc
 
-    candidate_paths = [p for p in job.workdir.glob("audio.*") if p.suffix.lower() in ACCEPTED_SUFFIXES and p.is_file()]
-    if not candidate_paths:
-        raise ReadableError("No usable audio stream was downloaded from this video.")
-    audio_path = max(candidate_paths, key=lambda p: p.stat().st_size)
-    if audio_path.stat().st_size > MAX_BYTES:
-        raise ReadableError("The downloaded audio is over 150 MB.")
+    try:
+        candidate_paths = [p for p in job.workdir.iterdir()
+                           if p.name.casefold().startswith("audio.") and p.suffix.lower() in ACCEPTED_SUFFIXES]
+        if not candidate_paths:
+            raise ReadableError("No usable audio stream was downloaded from this video.")
+        if len(candidate_paths) != 1:
+            raise ReadableError("Multiple downloaded media files; cannot identify the requested audio safely.")
+        audio_path = candidate_paths[0]
+        media_info = audio_path.lstat()
+        if (not stat.S_ISREG(media_info.st_mode) or
+                getattr(media_info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise ReadableError("The downloaded media is not a regular file.")
+        if media_info.st_size == 0:
+            raise ReadableError("The downloaded media file is empty.")
+        if media_info.st_size > MAX_BYTES:
+            raise ReadableError("The downloaded audio is over 150 MB.")
+    except OSError as exc:
+        raise ReadableError("Cannot inspect the downloaded media file.") from exc
     return audio_path, title
 
 
