@@ -78,10 +78,26 @@ def test_fast_fragmented_valid_health(tmp_path, version):
         assert launcher.probe(tmp_path, port=port, timeout=1)
 
 
-def test_refused_port_remains_distinct(tmp_path):
-    with socket.socket() as reserved:
-        reserved.bind((launcher.HOST, 0))
-        assert launcher.probe(tmp_path, port=reserved.getsockname()[1], timeout=.2) is False
+@pytest.mark.parametrize("error_type", [ConnectionRefusedError, TimeoutError])
+def test_refused_port_remains_distinct(monkeypatch, tmp_path, error_type):
+    # A bound but non-listening TCP socket does not guarantee ECONNREFUSED
+    # across OSes (macOS can time out). Exercise the actual exception branches;
+    # test_desktop_launcher separately starts a real child on a released port.
+    error = error_type("owned connection outcome")
+
+    def connect(_connection):
+        raise error
+
+    monkeypatch.setattr(launcher.http.client.HTTPConnection, "connect", connect)
+    monkeypatch.setattr(launcher.subprocess, "Popen", lambda *a, **k: pytest.fail("unexpected child"))
+    if error_type is ConnectionRefusedError:
+        assert launcher.probe(tmp_path, port=8765, timeout=.2) is False
+    else:
+        with pytest.raises(launcher.LauncherError, match="health check is unavailable") as caught:
+            launcher.ensure_server(tmp_path, port=8765)
+        assert caught.value.__cause__ is error
+        with launcher._startup_lock(tmp_path, timeout=.2):
+            pass
 
 
 def test_slow_occupied_port_releases_lock_without_spawning(monkeypatch, tmp_path):

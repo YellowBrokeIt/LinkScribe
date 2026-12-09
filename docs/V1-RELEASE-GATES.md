@@ -1332,3 +1332,8 @@ See [backup chronology admission](backup-chronology-2026-12-04/README.md) for ex
 ## Continuation checkpoint — 9 December 2026: resumed hosted execution
 
 [Evidence](hosted-suite-recovery-2026-12-09/README.md): exact parent a038ad8 hosted fresh Linux installation, candidate archive installation and real Chromium upload/browser suite (37/37) passed. Actual Ubuntu and independent Python 3.11 unit/API logs each show 39 failures in four older fixture contracts, blocking the remaining independent real upload and language jobs. Candidate corrects those fixtures while retaining production admission checks and adding explicit negative controls. Exact-candidate hosted verification pending; no acceptance gate weakened or closed.
+
+
+### Resumed hosted verification and macOS fixture follow-up
+
+Exact feature head 6b8f6b8 passed the Ubuntu and both independent Python API suites (each 3795 passed, 26 skipped, 56 subtests), real English upload and all 37 real Chromium checks, fresh Linux and source archive installation. The app-name recognition error remains, and both language model jobs were still running. Both macOS jobs failed the same bound-but-not-listening socket fixture. A separately staged correction tests refused/timeout outcomes without changing production behavior; 38 local launcher tests passed, including real loopback sockets/child. Preserve ongoing model execution and merge the staged delta only after checking the exact latest feature head. [Evidence](hosted-suite-recovery-2026-12-09/README.md). No release gate weakened or closed.
