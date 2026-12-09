@@ -39,9 +39,12 @@ def digest(text):
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-@pytest.mark.parametrize('mode', ['fails', 'fits_after_stall', 'fits_after_growth'])
+@pytest.mark.parametrize('mode', ['fails', 'fits_after_stall', 'fits_after_growth',
+                                  'numeric_omission', 'numeric_change', 'numeric_addition'])
 def test_stalled_reduction_preserves_notes_and_never_repeats_identical_task(monkeypatch, mode):
     fits = mode != 'fails'
+    numeric_drift = mode.startswith('numeric_')
+    fit_after_stall = mode == 'fits_after_stall' or numeric_drift
     case = exposed_case()
     segments, events, chosen, calls = case['segments'], [], [], []
     before = deepcopy(segments)
@@ -64,7 +67,14 @@ def test_stalled_reduction_preserves_notes_and_never_repeats_identical_task(monk
             assert key not in calls, 'Repeated identical stalled inference'
             calls.append(key)
             assert req['options']['num_predict'] == 384
-            if mode == 'fits_after_stall':
+            if numeric_drift and text == ' '.join(FIRST):
+                # Shorter but invalid counterfactual rewrites of the actual
+                # observed 96-file note. They must not replace that note.
+                bad = {'numeric_omission': 'Κλειώ: σχεδιαζόμενη παρουσίαση.',
+                       'numeric_change': 'Κλειώ: 69 αρχεία, σχεδιαζόμενη παρουσίαση.',
+                       'numeric_addition': 'Κλειώ: 96 αρχεία, 3 παρουσιάσεις.'}
+                return result(notes=[bad[mode]])
+            if fit_after_stall:
                 # Explicit counterfactual replies only for these five requests.
                 alternatives = {captions: ['Λεζάντες βάσει εικόνας και συνοδευτικών στοιχείων.'],
                     ' '.join(ACCESS): ['Ζητήθηκε ευανάγνωστο υλικό με μεγάλα γράμματα και έντυπα.'],
@@ -87,7 +97,7 @@ def test_stalled_reduction_preserves_notes_and_never_repeats_identical_task(monk
         assert fits and phase == 'synthesis'
         final_inputs.append(text)
         assert '54 είχαν την απαιτούμενη άδεια' in text and 'Για 6 υπήρχε άρνηση και για 12' in text
-        if mode == 'fits_after_stall':
+        if fit_after_stall:
             assert ' '.join(FIRST) in text  # exact previous note, not dropped
             assert 'Λεζάντες βάσει εικόνας και στοιχείων.' in text
         else:
@@ -96,13 +106,13 @@ def test_stalled_reduction_preserves_notes_and_never_repeats_identical_task(monk
 
     if fits:
         run_summary(monkeypatch, 'el', segments, respond, events)
-        assert len(calls) == (9 if mode == 'fits_after_stall' else 7) and len(final_inputs) == 1
+        assert len(calls) == (9 if fit_after_stall else 7) and len(final_inputs) == 1
         effective = evaluator.effective_summary_requests(case, events, chunks)
         assert evaluator.source_requests_preserve_source(case, chunks, events)
         assert evaluator.synthesis_inputs_preserved(chunks, effective)
         bad = deepcopy(effective)
-        original = ' '.join(FIRST) if mode == 'fits_after_stall' else captions
-        replacement = '' if mode == 'fits_after_stall' else ' '.join(GROWN)
+        original = ' '.join(FIRST) if fit_after_stall else captions
+        replacement = '' if fit_after_stall else ' '.join(GROWN)
         bad[-1]['request']['messages'][-1]['content'] = final_inputs[0].replace(original, replacement)
         assert not evaluator.synthesis_inputs_preserved(chunks, bad)
         # A forged extra request is not admitted simply because its response is valid.
@@ -119,3 +129,15 @@ def test_stalled_reduction_preserves_notes_and_never_repeats_identical_task(monk
         assert not any(' '.join(GROWN) in text for _, text in calls)
     assert segments == before
     assert events[-1]['phase'] == 'unload'
+
+
+@pytest.mark.parametrize('source, rewrite, same', [
+    ('54 εικόνες, 72 φωτογραφίες.', '72 φωτογραφίες, 54 εικόνες.', True),
+    ('54 εικόνες, 72 φωτογραφίες.', '54 εικόνες.', False),
+    ('€128.40, 16:30.', '€128.4, 16:30.', False),
+    ('€128.40, 16:30.', '€128.40, 16:03.', False),
+    ('96 αρχεία. 96 αρχεία.', '96 αρχεία.', True),
+    ('Χωρίς αριθμούς.', '2 αρχεία.', False),
+])
+def test_recompression_explicit_digit_values(source, rewrite, same):
+    assert (e._summary_recompression_numbers(source) == e._summary_recompression_numbers(rewrite)) is same

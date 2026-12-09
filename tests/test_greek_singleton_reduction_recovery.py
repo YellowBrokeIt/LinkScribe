@@ -51,7 +51,21 @@ def test_failed_exact_singleton_preserved_without_reusing_generated_facts(monkey
             recorded = REDUCERS + EXTRA
             if index < len(recorded):
                 expected, facts = recorded[index]
-                assert digest(request) == expected
+                if index == len(REDUCERS):
+                    # Only the recompression system message changed. Rebuild
+                    # the original request to keep the historical hash pinned;
+                    # its response is now a counterfactual transport replay.
+                    assert request['messages'][0]['content'] == evaluator.expected_recompression_prompt(user)
+                    historical = deepcopy(request)
+                    historical['messages'][0]['content'] = (
+                        evaluator.expected_greek_reduction_prompt() +
+                        f" Το κείμενο είναι ήδη σημείωση που έχει συμπτυχθεί. "
+                        f"Μην το επαναλάβεις: στόχος έως {max(1, len(user) * 3 // 4)} χαρακτήρες συνολικά στο notes. "
+                        "Συνδύασε επαναλαμβανόμενη διατύπωση, κράτησε τα διαφορετικά γεγονότα, "
+                        "αριθμούς, πρόσωπα, αρνήσεις και όρους. Μην κόψεις πρόταση.")
+                    assert digest(historical) == expected
+                else:
+                    assert digest(request) == expected
                 if progress and index == len(REDUCERS):
                     # Counterfactual successful recompression of the first note.
                     # The failure branch below still replays the actual stalled reply.
