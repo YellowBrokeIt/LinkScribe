@@ -1678,7 +1678,7 @@ def submit_batch(request: Request, urls: str = Form(...), mode: str = Form("smar
                         for job_id in batch.job_ids], options)
         journal_created = True
         pool.submit(_guarded_batch,batch_id,items,mode,language,model,speakers,target_language,summary,highlights)
-    except (RuntimeError, OSError, sqlite3.Error) as exc:
+    except (RuntimeError, OSError, sqlite3.Error, ValueError) as exc:
         if batch is not None:
             with lock:
                 batches.pop(batch.id,None)

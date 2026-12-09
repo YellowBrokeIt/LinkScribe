@@ -63,10 +63,28 @@ def _db() -> Iterator[sqlite3.Connection]:
 
 def create(batch_id: str, items: list[dict[str, str]], options: dict[str, Any]) -> None:
     """Commit all job metadata atomically, before putting work in the thread pool."""
+    # Reject data that the journal's own reader cannot faithfully recover.
+    # Validate before opening the transaction or reserving any durable rows.
+    try:
+        if type(options) is not dict:
+            raise ValueError("Batch options must be an object")
+        encoded_options = json.dumps(options, separators=(",", ":"), allow_nan=False)
+        if library._decode_optional_json(encoded_options) != options:
+            raise ValueError("Batch options changed during JSON serialization")
+    except (ValueError, TypeError, RecursionError):
+        raise ValueError(UNREADABLE_OPTIONS) from None
+    try:
+        for value in (batch_id, *(item[field] for item in items
+                                   for field in ("id", "source", "title"))):
+            if type(value) is not str:
+                raise ValueError("Invalid journal text type")
+            value.encode("utf-8", errors="strict")
+    except (ValueError, TypeError, KeyError):
+        raise ValueError(UNREADABLE_ITEM_METADATA) from None
     now = time.time()
     with _db() as conn:
         conn.execute("INSERT INTO batch_queue(id,options,status,created_at,updated_at) VALUES (?,?,?,?,?)",
-                     (batch_id, json.dumps(options, separators=(",", ":")), "queued", now, now))
+                     (batch_id, encoded_options, "queued", now, now))
         conn.executemany("""INSERT INTO batch_queue_items
             (batch_id,position,job_id,source,title,status,error,library_id,updated_at)
             VALUES(?,?,?,?,?,?,?,?,?)""", [

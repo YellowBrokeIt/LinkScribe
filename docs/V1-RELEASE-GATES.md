@@ -1277,3 +1277,8 @@ See [backup chronology admission](backup-chronology-2026-12-04/README.md) for ex
 ## Continuation checkpoint — 9 December 2026: worker acknowledgement text admission
 
 [Evidence](batch-ack-text-admission-2026-12-09/README.md): reject malformed worker display fields and damaged stored titles before copying them into the durable batch journal. Actual SQLite focused regression 3/31 parent, 31/31 candidate (two encoding-inapplicable cases skipped). Full application and worker remain unverified; no gate weakened or closed.
+
+
+## Continuation checkpoint — 9 December 2026: new batch journal admission
+
+[Evidence](batch-create-admission-2026-12-09/README.md): strict round-trip validation before durable batch creation and cleanup of failed in-memory reservations. Local real SQLite 3/66 parent, 66/66 candidate; isolated route 4/5 parent, 5/5 candidate. Full integration and actual media/model results remain unverified. No acceptance gate weakened or closed.

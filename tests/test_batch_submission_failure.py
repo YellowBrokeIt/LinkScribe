@@ -11,7 +11,7 @@ import app
 URLS = "https://www.youtube.com/watch?v=dQw4w9WgXcQ\nhttps://www.youtube.com/watch?v=abcdefghijk"
 
 
-@pytest.mark.parametrize("failure", ["parent_directory", "second_child", "sqlite", "executor"])
+@pytest.mark.parametrize("failure", ["parent_directory", "second_child", "sqlite", "executor", "journal_validation"])
 def test_failed_batch_submission_rolls_back_reservation(monkeypatch, tmp_path, failure):
     monkeypatch.setattr(app, "DATA_DIR", tmp_path)
     monkeypatch.setattr(app, "jobs", {})
@@ -42,6 +42,8 @@ def test_failed_batch_submission_rolls_back_reservation(monkeypatch, tmp_path, f
         if failure == "sqlite":
             # Exercise a real SQLite failure at the durable journal boundary.
             sqlite3.connect(str(tmp_path / "missing" / "journal.sqlite3"))
+        if failure == "journal_validation":
+            raise ValueError(app.batch_store.UNREADABLE_OPTIONS)
         journal.append((identifier, items, options))
 
     def submit(*args):
