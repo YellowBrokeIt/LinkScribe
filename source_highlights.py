@@ -296,6 +296,15 @@ def select_highlights(segments: list[dict[str, Any]],
         if not any(_bytes(sizes, left, right) <= budget for left, right, *_ in candidates):
             budget = min(_bytes(sizes, left, right) for left, right, *_ in candidates)
             result["warnings"].append(WHOLE_NOTICE)
+    else:
+        # Even when ordinary passages fit, oversized optional neighbors can
+        # hide a strong decision or qualification in the middle of the source.
+        # Admit its complete dependency group to the same ranking, not a
+        # forced selection or a larger budget. Leave low-priority context and
+        # filler on the existing path.
+        candidates.extend(c for c in core_candidates
+                          if feature_rows[c[5]][1] >= 4
+                          and _bytes(sizes, c[0], c[1]) <= budget)
     def choose(seed=None):
         selected: list[tuple[int, int]] = []
         selected_terms: set[str] = set()
