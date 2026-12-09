@@ -1322,3 +1322,8 @@ See [backup chronology admission](backup-chronology-2026-12-04/README.md) for ex
 ## Continuation checkpoint — 9 December 2026: absolute launcher health deadline
 
 [Evidence](launcher-health-deadline-2026-12-09/README.md): the existing health probe's idle timeout could be extended by a trickling response. The launcher now interrupts only its own loopback connection at an absolute deadline and releases its lock without spawning another process. Real sockets: 3/7 parent, 7/7 candidate; 11/11 combined with exact prior concurrency suite. Native Windows/macOS, full app and media/model execution remain unverified. No acceptance gate weakened or closed.
+
+
+## Continuation checkpoint — 9 December 2026: offline bundle requested extras
+
+[Evidence](offline-bundle-extras-2026-12-09/README.md): actual pip accepted missing requested and transitive extras under the prior offline install checks. Candidate validates installed extras with the local-only dry-run resolver and rejects direct references/options before environment creation. Local miniature wheel installation suite 21/21 including nine new controls (parent 3/9). Real full dependency bundle, complete app and speech/language quality remain unverified; no acceptance gate weakened or closed.

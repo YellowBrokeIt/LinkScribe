@@ -141,3 +141,70 @@ def test_checked_extract_rejects_malformed_archive(candidate, tmp_path, defect):
         bundle.extract(broken, dest)
     assert not dest.exists()
     assert not (tmp_path / 'outside.txt').exists()
+
+
+def _change_inventory(candidate, requirements, dependencies):
+    """Use actual installable wheels, not a mocked pip resolver."""
+    manifest_path = candidate / bundle.MANIFEST
+    manifest = json.loads(manifest_path.read_text())
+    (candidate / 'requirements.txt').write_text(requirements)
+    manifest['files']['requirements.txt'] = bundle.digest(candidate / 'requirements.txt')
+    for name, metadata in dependencies.items():
+        project = name.replace('-', '_')
+        path = candidate / 'wheels' / f'{project}-1.0-py3-none-any.whl'
+        info = project + '-1.0.dist-info/'
+        with zipfile.ZipFile(path, 'w') as archive:
+            archive.writestr(project + '.py', 'VALUE = 42\n')
+            archive.writestr(info + 'METADATA', f'Metadata-Version: 2.1\nName: {name}\nVersion: 1.0\n' + metadata)
+            archive.writestr(info + 'WHEEL', 'Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n')
+            archive.writestr(info + 'RECORD', '\n'.join(member + ',,' for member in archive.namelist()) + '\n' + info + 'RECORD,,\n')
+        manifest['files']['wheels/' + path.name] = bundle.digest(path)
+    manifest_path.write_text(json.dumps(manifest))
+
+
+@pytest.mark.parametrize('mode', ['missing', 'nested-missing', 'present', 'unrequested', 'inactive-marker'])
+def test_requested_extras_are_resolved_offline(candidate, mode):
+    root = 'bundle-probe[default]==1.0\n' if mode != 'unrequested' else 'bundle-probe==1.0\n'
+    dependency = 'extra-helper[deep]' if mode == 'nested-missing' else 'extra-helper'
+    marker = ' and python_version < "3.0"' if mode == 'inactive-marker' else ''
+    packages = {'bundle-probe': f'Provides-Extra: default\nRequires-Dist: {dependency}; extra == "default"{marker}\n'}
+    if mode == 'nested-missing':
+        packages['extra-helper'] = 'Provides-Extra: deep\nRequires-Dist: deep-helper; extra == "deep"\n'
+    elif mode == 'present':
+        packages['extra-helper'] = ''
+    _change_inventory(candidate, root, packages)
+    (candidate / 'data').mkdir()
+    marker_path = candidate / 'data/preserve.txt'
+    marker_path.write_text('keep')
+    if mode in ('missing', 'nested-missing'):
+        with pytest.raises(subprocess.CalledProcessError):
+            bundle.install(candidate)
+        assert not (candidate / '.venv').exists()
+    else:
+        python = bundle.install(candidate)
+        module = 'extra_helper' if mode == 'present' else 'bundle_probe'
+        assert subprocess.check_output([str(python), '-c', f'import {module}; print({module}.VALUE)']).strip() == b'42'
+    assert marker_path.read_text() == 'keep'
+
+
+@pytest.mark.parametrize('defect', ['root-url', 'root-index', 'root-include', 'wheel-url'])
+def test_nonlocal_resolver_input_rejected_before_venv(candidate, monkeypatch, defect):
+    root = 'bundle-probe==1.0\n'
+    packages = {'bundle-probe': ''}
+    if defect == 'root-url':
+        root = 'bundle-probe @ https://example.invalid/probe.whl\n'
+    elif defect == 'root-index':
+        root += '--find-links https://example.invalid/\n'
+    elif defect == 'root-include':
+        root += '-r other-requirements.txt\n'
+    else:
+        packages['bundle-probe'] = 'Provides-Extra: default\nRequires-Dist: extra-helper @ https://example.invalid/helper.whl; extra == "default"\n'
+        root = 'bundle-probe[default]==1.0\n'
+    _change_inventory(candidate, root, packages)
+    # Never attempt a remote dependency, including if this test is run on the parent.
+    def forbidden(*args, **kwargs):
+        pytest.fail('A subprocess was started before local-only admission')
+    monkeypatch.setattr(bundle.subprocess, 'run', forbidden)
+    with pytest.raises(ValueError, match='local'):
+        bundle.install(candidate)
+    assert not (candidate / '.venv').exists()

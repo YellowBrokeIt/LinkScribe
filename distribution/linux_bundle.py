@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from email.parser import BytesHeaderParser
 import hashlib
 import json
 import os
@@ -138,11 +139,33 @@ def extract(archive_path, destination):
     return destination
 
 
+def _local_requirements_only(root, wheels):
+    """Prevent direct references/options from bypassing pip's --no-index."""
+    requirements = (root / 'requirements.txt').read_text(encoding='utf-8')
+    for raw in requirements.splitlines():
+        line = raw.split('#', 1)[0].strip()
+        if line and (not re.match(r'[A-Za-z0-9]', line)
+                     or any(char in line for char in ('@', ':', '/', chr(92)))
+                     or re.search(r'\s-', line)):
+            raise ValueError('Offline bundle requires local named package requirements only.')
+    for wheel in wheels:
+        with zipfile.ZipFile(wheel) as archive:
+            metadata = [entry for entry in archive.infolist()
+                        if re.fullmatch(r'[^/]+\.dist-info/METADATA', entry.filename)]
+            if len(metadata) != 1:
+                raise ValueError(f'Invalid local wheel metadata: {wheel.name}')
+            with archive.open(metadata[0]) as stream:
+                headers = BytesHeaderParser().parse(stream)
+            if any('@' in value or '://' in value for value in headers.get_all('Requires-Dist', [])):
+                raise ValueError(f'Offline bundle requires local wheel dependencies: {wheel.name}')
+
+
 def install(root):
     root = root.resolve()
     wheels = verify(root)
     if not shutil.which('ffmpeg'):
         raise ValueError('System ffmpeg is required before installation.')
+    _local_requirements_only(root, wheels)
     venv = root / '.venv'
     # Atomically claim a new directory. Never modify a prior environment or data.
     venv.mkdir()
@@ -155,8 +178,11 @@ def install(root):
         pip = [str(python), '-m', 'pip', '--disable-pip-version-check', '--no-input']
         # No dependency resolution/network: install only the supplied wheels.
         subprocess.run(pip + ['install', '--no-index', '--no-deps', *map(str, wheels)], check=True, env=env)
-        # Verify root requirements against the installed set, without fetching.
-        subprocess.run(pip + ['install', '--no-index', '--no-deps', '--find-links', str(root / 'wheels'),
+        # Resolve requested extras (including transitive extras). pip check alone
+        # ignores extras, and --no-deps would silently admit incomplete bundles.
+        # Every supplied wheel is already installed; no other candidates or
+        # indexes are needed, and direct references were rejected above.
+        subprocess.run(pip + ['install', '--dry-run', '--no-index',
                               '-r', str(root / 'requirements.txt')], check=True, env=env)
         subprocess.run(pip + ['check'], check=True, env=env)
     except BaseException:
