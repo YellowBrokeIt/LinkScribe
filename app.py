@@ -1049,11 +1049,29 @@ def _complete_job(job_id: str, record: dict[str, Any], stage: str = "Ready to do
          library_id=job_id, finished_at=time.time())
 
 
+def _replace_job_export(path: Path, writer) -> None:
+    """Publish a complete export without following an existing destination link."""
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="wb", dir=path.parent,
+                                         prefix=".export-", delete=False) as stream:
+            temporary = Path(stream.name)
+            writer(stream)
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 def _write_exports(job_id: str, segments: list[dict[str, Any]], lang: str, method: str,
                    translations: dict[str,Any] | None = None, summary: dict[str,Any] | None = None,
                    processing_metadata: dict[str,Any] | None = None,
                    highlights: dict[str, Any] | None = None) -> None:
     job = jobs[job_id]
+    info = job.workdir.lstat()
+    if (not stat.S_ISDIR(info.st_mode) or
+            getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        raise OSError("Temporary job directory is not an ordinary directory.")
     record = {"source": job.source, "title": job.title, "language": lang, "method": method,
               "segments": segments, "translations": translations or {}, "summary": summary,
               "processing_metadata": processing_metadata or {}, "highlights": highlights}
@@ -1068,11 +1086,11 @@ def _write_exports(job_id: str, segments: list[dict[str, Any]], lang: str, metho
         record["processing_metadata"] = metadata
         contents = _exports(record, include_zip=False)
     for filename, payload in contents.items():
-        (job.workdir / filename).write_bytes(payload)
+        _replace_job_export(job.workdir / filename, lambda stream: stream.write(payload))
     # Keep the existing on-disk job exports for diagnostics and integrations,
     # but do not build a second in-memory copy of the complete archive.
-    with (job.workdir / "transcript.zip").open("wb") as stream:
-        _write_transcript_zip(contents, stream)
+    _replace_job_export(job.workdir / "transcript.zip",
+                        lambda stream: _write_transcript_zip(contents, stream))
     # Publish the saved row and live result together with respect to deletion.
     with lock:
         library.save(job.id, job.source, job.title, lang, method, segments, translations, summary, record["processing_metadata"], highlights)
