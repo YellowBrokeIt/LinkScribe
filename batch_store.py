@@ -118,8 +118,7 @@ def _decode_options(raw: bytes, storage: str, encoding: str) -> dict[str, Any] |
     try:
         if storage != "text":
             return None
-        options = json.loads(raw.decode(encoding, errors="strict"),
-                             object_pairs_hook=library._unique_json_object)
+        options = library._decode_optional_json(raw.decode(encoding, errors="strict"))
         return options if isinstance(options, dict) else None
     except (ValueError, TypeError, RecursionError):
         return None

@@ -1257,3 +1257,8 @@ See [backup chronology admission](backup-chronology-2026-12-04/README.md) for ex
 ## Continuation checkpoint — 9 December 2026: link and batch form envelopes
 
 [Evidence](link-batch-form-envelope-2026-12-09/README.md): extend the existing pre-parser request cap to link/batch forms at 1 MiB while retaining all existing supported input limits. Real local ASGI parser tests 4/12 parent, 12/12 candidate; no full application or real acquisition verification. Exact parent six hosted runs failed with unavailable execution logs. No acceptance gate weakened or closed.
+
+
+## Continuation checkpoint — 9 December 2026: strict batch options JSON
+
+[Evidence](batch-options-json-safety-2026-12-09/README.md): reuse the existing strict JSON decoder for durable batch settings, rejecting non-finite numbers and escaped unpaired surrogates while preserving valid extra keys and native SQLite encodings. Real SQLite decoder tests 3/27 parent, 27/27 candidate. Shared claim/read decoder tested in isolation; worker and full application integration not verified. All six exact-parent hosted workflows failed without available execution logs. No release criteria weakened or closed.
