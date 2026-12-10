@@ -937,6 +937,7 @@ def synthesis_inputs_preserved(chunks, effective):
         selected = []
         retained = set()
         quote_bindings = []
+        separable = {}
         for event, group in zip(maps, chunks):
             note = observed_note(event, group)
             spec = event["request"].get("format", {}).get("properties", {}).get("notes", {})
@@ -987,6 +988,29 @@ def synthesis_inputs_preserved(chunks, effective):
                     plain = "\n".join(expected_source_request([part])[len(f"[{part['start']:.1f}s] "):]
                                       for part in group)
                     quote_bindings.append((note, plain))
+                    # Derive a possible late split from two complete original
+                    # turns, not from generated notes. Keep the repudiated
+                    # quotation and every character of the next turn.
+                    if len(group) == 2:
+                        first, second = group
+                        speech, neighbor = first["text"], second["text"]
+                        marks = '«»“”„‟"‘'
+                        if (speech.count('«') == speech.count('»') == 1
+                                and speech.index('«') < speech.index('»')
+                                and not any(mark in speech for mark in marks[2:])
+                                and not any(mark in neighbor for mark in marks)
+                                and neighbor.rstrip().endswith('.')):
+                            tail = unicodedata.normalize('NFC', speech.partition('»')[2]).casefold()
+                            for sentence in re.split(r'[.!?;]', tail):
+                                if re.search(r'\bδεν ήταν οδηγία\b', sentence) and re.search(
+                                        r'\bδεν περιέγραφε πραγματική απόφαση\b', sentence):
+                                    if sentence.index('δεν ήταν οδηγία') > sentence.index('δεν περιέγραφε πραγματική απόφαση'):
+                                        continue
+                                    quote = expected_source_request([first])
+                                    follow = expected_source_request([second])
+                                    separable[note] = (quote, follow[len(f"[{second['start']:.1f}s] "):],
+                                                       quote[len(f"[{first['start']:.1f}s] "):])
+                                    break
         # Independently identify whole exact selections with two different
         # explicit amounts and a negative qualification. Generated notes and
         # ambiguous or quoted source material do not qualify.
@@ -1144,6 +1168,23 @@ def synthesis_inputs_preserved(chunks, effective):
                 if (reduced == notes and (deferred or wider)
                         and (len(stalled) > previous_stalls or len(retained) > previous_retained)):
                     continue
+                if reduced == notes:
+                    # No old note may disappear in this transition. The quote
+                    # remains fixed while the full unquoted turn is eligible
+                    # for the next ordinary bounded reduction.
+                    split_index = next((i for i, original in enumerate(notes)
+                                        if original in retained and original in separable
+                                        and notes.count(original) == 1
+                                        and separable[original][0] != separable[original][1]
+                                        and not any(part in notes for part in separable[original][:2])), None)
+                    if split_index is not None:
+                        original = notes[split_index]
+                        quote, follow, plain = separable.pop(original)
+                        notes = notes[:split_index] + [quote, follow] + notes[split_index + 1:]
+                        retained.remove(original)
+                        retained.add(quote)
+                        quote_bindings.append((quote, plain))
+                        continue
                 return False
             notes = reduced
             previous_reductions = (previous_reductions | completed_reductions) & set(notes)

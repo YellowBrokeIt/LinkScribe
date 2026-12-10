@@ -79,6 +79,13 @@ def test_recorded_stalled_reduction_gets_new_task_not_new_budget(monkeypatch, mo
                 assert hashlib.sha256(user.encode()).hexdigest() == expected
                 assert request['messages'][0]['content'] == evaluator.expected_greek_reduction_prompt()
                 return result(notes=facts)
+            if index == 7 and mode == 'fails':
+                # New late split, beyond the historical failure: a synthetic
+                # incomplete reply must still fail closed, not save a summary.
+                part = e._summary_source_chunks(segments, source_language='el')[5][1]
+                expected = evaluator.expected_source_request([part])[len(f"[{part['start']:.1f}s] "):]
+                assert user == expected
+                return result(notes=['Ατελής πρόταση'])
             if index >= 6:
                 # The six recorded requests remain unchanged. The older
                 # fixture stopped before this eligible deferred source.
@@ -107,9 +114,10 @@ def test_recorded_stalled_reduction_gets_new_task_not_new_budget(monkeypatch, mo
         return result(summary='Συνθετική δοκιμή.', key_points=['Όχι αξιολόγηση μοντέλου.'])
 
     if mode == 'fails':
-        with pytest.raises(e.EnhancementError, match='could not fit all transcript notes'):
+        with pytest.raises(e.EnhancementError, match='complete compact summary reduction facts'):
             run_summary(monkeypatch, 'el', segments, respond, events)
-        assert len(reductions) == 7  # only one changed input, no retry loop
+        assert len(reductions) == 8  # seven old calls plus one distinct late split
+        assert events[-1]['phase'] == 'unload'
     else:
         run_summary(monkeypatch, 'el', segments, respond, events)
         assert len(reductions) == (4 if mode == 'early_fit' else 7)

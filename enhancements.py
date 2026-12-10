@@ -3691,6 +3691,7 @@ def summarize_segments(segments: list[dict[str, Any]],
     retained_contexts: set[str] = set()
     selected_contexts: list[tuple[str, str, str]] = []
     quote_offsets: list[tuple[str, str]] = []
+    quote_splits: dict[str, tuple[str, str, str]] = {}
     chapters: list[dict[str, Any]] = []
     chapter_starts: set[float] = set()
     for group in chunks:
@@ -3711,6 +3712,9 @@ def summarize_segments(segments: list[dict[str, Any]],
             quote_offsets.append((note, "\n".join(
                 _summary_prefix(part)[len(f"[{part['start']:.1f}s] "):] + part["text"]
                 for part in group)))
+            split = _separable_recovered_quote(group)
+            if split is not None:
+                quote_splits[note] = split
         else:
             note = _summary_note(response, MAX_SUMMARY_NOTE_BYTES)
             if compact_mode and choices:
@@ -3870,6 +3874,19 @@ def summarize_segments(segments: list[dict[str, Any]],
                     and (len(stalled_compact_groups) > stalled_before
                          or len(retained_contexts) > retained_before)):
                 continue
+            # A whole recovered quotation may also contain a separate, unquoted
+            # source turn. Only after ordinary reduction stalls, separate that
+            # turn for the existing reducer; the quote and explicit repudiation
+            # remain verbatim and protected. Never discard the neighboring speech.
+            if compact_mode and compressed == notes:
+                split = _split_stalled_quote(notes, retained_contexts, quote_splits)
+                if split is not None:
+                    notes, original, protected, plain = split
+                    retained_contexts.remove(original)
+                    retained_contexts.add(protected)
+                    quote_offsets.append((protected, plain))
+                    del quote_splits[original]
+                    continue
             raise EnhancementError("Ollama could not fit all transcript notes into a bounded summary request.")
         notes = compressed
         # Remember only outputs that still exist in the chronological notes.
@@ -4436,6 +4453,49 @@ def _complete_quote_context(group: list[dict[str, Any]],
     """Only retain whole source segments, never a partial quoted fragment."""
     return (any(re.search(r'[«»“”„‟"‘]', part["text"]) for part in group)
             and all(part["text"] == segments[part["source_index"]]["text"] for part in group))
+
+
+def _separable_recovered_quote(group: list[dict[str, Any]]) -> tuple[str, str, str] | None:
+    """Keep a self-contained repudiated quote; expose only its separate next turn.
+
+    This is deliberately conservative: two whole source segments, one balanced
+    Greek quotation with an explicit same-turn denial of its instruction and
+    decision status, followed by unquoted speech. Caller has already verified
+    that both segments are complete and the entire original group was admitted.
+    """
+    if len(group) != 2:
+        return None
+    first, second = group
+    text, neighbor = first["text"], second["text"]
+    if (text.count("«") != 1 or text.count("»") != 1
+            or re.search(r'[“”„‟"‘]', text) or re.search(r'[«»“”„‟"‘]', neighbor)
+            or text.index("«") >= text.index("»") or not neighbor.rstrip().endswith(".")):
+        return None
+    after = unicodedata.normalize("NFC", text.split("»", 1)[1]).casefold()
+    if not re.search(r"(?<!\w)δεν ήταν οδηγία\b[^.!?;]*\bδεν περιέγραφε πραγματική απόφαση\b", after):
+        return None
+    # Preserve the original speaker labels, including uncertain or absent ones.
+    # Recording offsets are not spoken event times. Retain the protected quote's
+    # offset; the independently reducible turn uses the existing offset-free
+    # source-note convention.
+    protected = _summary_excerpt([first])
+    plain = _summary_prefix(first)[len(f"[{first['start']:.1f}s] "):] + text
+    ordinary = _summary_prefix(second)[len(f"[{second['start']:.1f}s] "):] + neighbor
+    return protected, ordinary, plain
+
+
+def _split_stalled_quote(notes: list[str], retained: set[str],
+                         bindings: dict[str, tuple[str, str, str]]):
+    """Separate at most one uniquely bound whole quotation group per stall."""
+    for original in notes:
+        if original not in retained or notes.count(original) != 1 or original not in bindings:
+            continue
+        protected, ordinary, plain = bindings[original]
+        if protected == ordinary or protected in notes or ordinary in notes:
+            continue
+        index = notes.index(original)
+        return notes[:index] + [protected, ordinary] + notes[index + 1:], original, protected, plain
+    return None
 
 
 def _compact_map_choices(group: list[dict[str, Any]],

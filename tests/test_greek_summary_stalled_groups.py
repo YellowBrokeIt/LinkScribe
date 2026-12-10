@@ -71,6 +71,12 @@ def test_stalled_reduction_preserves_notes_and_never_repeats_identical_task(monk
             assert key not in calls, 'Repeated identical stalled inference'
             calls.append(key)
             assert req['options']['num_predict'] == 384
+            if not fits and len(calls) == 10:
+                # Late split after the nine old stalled calls; intentionally
+                # malformed synthetic output must be rejected before synthesis.
+                part = chunks[5][1]
+                assert text == evaluator.expected_source_request([part])[len(f"[{part['start']:.1f}s] "):]
+                return result(notes=['Ατελής πρόταση'])
             if cap and text == ' '.join(FIRST):
                 assert len(CAP_REWRITE) == 100
                 return result(notes=[CAP_REWRITE] + (['Άλλο γεγονός.'] if mode == 'cap_pair' else []))
@@ -130,9 +136,9 @@ def test_stalled_reduction_preserves_notes_and_never_repeats_identical_task(monk
         bad.insert(-1, deepcopy(repeated))
         assert not evaluator.synthesis_inputs_preserved(chunks, bad)
     else:
-        with pytest.raises(e.EnhancementError, match='could not fit all transcript notes'):
+        with pytest.raises(e.EnhancementError, match='complete compact summary reduction facts'):
             run_summary(monkeypatch, 'el', segments, respond, events)
-        assert len(calls) == 9 and not final_inputs
+        assert len(calls) == 10 and not final_inputs
         assert [digest(text) for _, text in calls[:7]] == list(OBSERVED)
         assert len(captions.encode()) == 212 and len(' '.join(GROWN).encode()) == 313
         assert not any(' '.join(GROWN) in text for _, text in calls)

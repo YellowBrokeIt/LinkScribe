@@ -78,6 +78,11 @@ def test_failed_exact_singleton_preserved_without_reusing_generated_facts(monkey
                 (REDUCERS[2][1], ['Δημόσια επιλογή 54 εικόνων, ιδιωτικό αρχείο 72 φωτογραφιών.']),
                 (['Κλειώ: ψηφιακό φωτοαρχείο συλλόγου, 96 αρχεία, σχεδιαζόμενη δημόσια παρουσίαση.'], ['Κλειώ: 96 αρχεία για δημόσια παρουσίαση ψηφιακού φωτοαρχείου.']),
             ]
+            if not progress and index == 7:
+                part = e._summary_source_chunks(segments, source_language='el')[5][1]
+                assert user == evaluator.expected_source_request([part])[len(f"[{part['start']:.1f}s] "):]
+                # New late split, not part of the old captured run.
+                return result(notes=['Ατελής πρόταση'])
             source, facts = synthetic[index - len(recorded)]
             assert user == ' '.join(source)
             return result(notes=facts if progress else source)
@@ -90,9 +95,9 @@ def test_failed_exact_singleton_preserved_without_reusing_generated_facts(monkey
         return result(summary='Συνθετική δοκιμή.', key_points=['Όχι αξιολόγηση μοντέλου.'])
 
     if not progress:
-        with pytest.raises(e.EnhancementError, match='could not fit all transcript notes'):
+        with pytest.raises(e.EnhancementError, match='complete compact summary reduction facts'):
             run_summary(monkeypatch, 'el', segments, respond, events)
-        assert len(reductions) == 7 and reductions.count(CAPTION) == 1
+        assert len(reductions) == 8 and reductions.count(CAPTION) == 1
         assert segments == original and events[-1]['phase'] == 'unload'
         return
     answer = run_summary(monkeypatch, 'el', segments, respond, events)
