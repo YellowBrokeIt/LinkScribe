@@ -3438,7 +3438,7 @@ def summarize_segments(segments: list[dict[str, Any]],
                 f"Use at most {sentence_limit} complete sentences, preferably under 180 characters each; "
                 "do not fill a quota or copy "
                 f"the entire transcript. Aim for {direct_target} total characters, at most {direct_limit}, "
-                "across all sentences. Combine related facts; prioritize final decisions and pending actions. "
+                "across all sentences. Combine facts; write stated final decisions and pending actions first, then earlier facts. "
                 "In key_points return only the distinct 1-based positions "
                 "of the most important sentences (not dates or times). Do not repeat their text. "
                 "Use chapter_title only as a short heading; do not copy it into summary. "
@@ -3494,6 +3494,16 @@ def summarize_segments(segments: list[dict[str, Any]],
         # or renumber the referenced highlights to make a response pass.
         if indexed_direct and sentence_count > sentence_limit:
             raise EnhancementError("Ollama returned too many indexed Greek summary sentences.")
+        # A capped generation can still consume every slot copying the opening
+        # verbatim. Reject a substantial contiguous prefix that leaves a large
+        # source tail completely untouched; allow dispersed or closing excerpts.
+        # This is deliberately narrow, not a general semantic coverage metric.
+        if indexed_direct and sentence_count >= 3:
+            leading = normalized_copy(result["summary"])
+            whole = normalized_copy(direct_source)
+            if (whole.startswith(leading + " ") and len(leading) * 2 >= len(whole)
+                    and len(whole) - len(leading) >= max(150, len(whole) // 4)):
+                raise EnhancementError("Ollama copied only the opening of the transcript instead of a concise summary.")
         # A substantial excerpt needs a factual summary, not a second heading.
         # Very short sources can legitimately have the same title and summary.
         if sum(len(part["text"].strip()) for part in chunks[0]) >= 320:

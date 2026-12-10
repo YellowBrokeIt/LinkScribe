@@ -48,7 +48,7 @@ def test_indexed_direct_request_keeps_full_source_and_protocol(monkeypatch, spea
         assert requirement in system
     source_length = len(' '.join(part['text'] for part in source).strip())
     assert f'Aim for {source_length * 3 // 5} total characters, at most {source_length * 3 // 4}' in system
-    assert 'across all sentences. Combine related facts; prioritize final decisions and pending actions.' in system
+    assert 'across all sentences. Combine facts; write stated final decisions and pending actions first, then earlier facts.' in system
     assert len(system.encode('utf-8')) <= 1800
     assert source == before
     assert summary['summary'] == 'Δύο συναντήσεις επιβεβαιώθηκαν. Η τρίτη εκκρεμεί. Η αίθουσα Β είναι η σωστή.'

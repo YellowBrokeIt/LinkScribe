@@ -566,6 +566,15 @@ def indexed_greek_projection_preserved(case, chunks, effective, summary):
             clean.append(text)
         if len(" ".join(clean)) > source_length * 3 // 4:
             return False
+        # Independently reject the observed capped leading-copy failure. A
+        # byte-identical persisted projection is not sufficient coverage.
+        if len(clean) >= 3:
+            whole = " ".join(unicodedata.normalize("NFKC", " ".join(
+                part["text"] for part in chunks[0])).casefold().split())
+            copied = " ".join(unicodedata.normalize("NFKC", " ".join(clean)).casefold().split())
+            if (whole.startswith(copied + " ") and 2 * len(copied) >= len(whole)
+                    and len(whole) - len(copied) >= max(150, len(whole) // 4)):
+                return False
         title = data.get("chapter_title")
         if title is not None and (not isinstance(title, str) or len(title) > 120):
             return False
