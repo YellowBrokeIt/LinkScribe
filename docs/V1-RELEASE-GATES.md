@@ -1347,3 +1347,8 @@ Exact feature head 6b8f6b8 passed the Ubuntu and both independent Python API sui
 ## Continuation checkpoint — 10 December 2026: Greek summary recompression
 
 [Evidence](greek-recompression-numeric-integrity-2026-12-10/README.md): exact-parent cf277f9 platform (Ubuntu/Windows/macOS), browser, archive, fresh Linux and real upload passed; actual default translation 10 automatic passes and two reviews, with the prior publication verb corrected. Actual long Greek summary still failed with 3506 note bytes against 3200. Candidate replaces the stalled singleton's conflicting task with a shorter dedicated recompression prompt, and preserves the prior note when a rewrite changes explicit digit expressions. Exact parent transport replay 30/30, candidate 26/30 exact plus four changed system prompts, both reproduce bounded failure with old replies. Three integrated numeric drift controls fail parent and pass candidate; 1290 selected local tests pass. No fresh candidate inference or gate closure.
+
+
+## Continuation checkpoint — 10 December 2026: cap-saturated recompression
+
+[Evidence](greek-recompression-cap-stall-2026-12-10/README.md): exact-parent structural summary 4/6; direct Greek timeout and long Greek failure at a single 100-character recompression fact. Candidate rejects the entire rewrite and preserves the previous note while trying other bounded groups. Actual transport replay 24/24 exact on both; candidate reaches a new request beyond capture. Local combined 1293 passed; no new model inference or gate closure.

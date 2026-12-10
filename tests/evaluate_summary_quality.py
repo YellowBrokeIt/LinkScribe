@@ -446,7 +446,8 @@ def observed_greek_reduction_note(event, *, recompress=None):
     if len(set(keys)) != len(keys):
         raise ValueError("Duplicate Greek reduction facts.")
     if any(len(fact) == 100 for fact in facts):
-        if len(facts) == 2 and sum(len(fact) == 100 for fact in facts) == 1:
+        is_rewrite = messages[0]["content"] == expected_recompression_prompt(messages[1]["content"])
+        if is_rewrite or (len(facts) == 2 and sum(len(fact) == 100 for fact in facts) == 1):
             raise CompactReductionFactAtLimit("Rejected generated reduction at cap.")
         raise ValueError("Incomplete Greek reduction fact.")
     return " ".join(fact.strip() for fact in facts)
@@ -929,6 +930,12 @@ def synthesis_inputs_preserved(chunks, effective):
                 try:
                     note = observed_note(event, recompress=recompress)
                 except CompactReductionFactAtLimit:
+                    if recompress:
+                        stalled.add(attempt)
+                        wider |= bool(untouched)
+                        reduced.extend(group + untouched)
+                        cursor += 1
+                        continue
                     note = expected_compact_reduction_recovery(group, selected)
                     if len(group) == 1:
                         if notes.count(note) != 1:

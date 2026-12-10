@@ -3559,7 +3559,7 @@ def summarize_segments(segments: list[dict[str, Any]],
             if fact_mode:
                 return _english_fact_note(response, include_chapter=include_chapter)
             if compact_mode and not include_chapter:
-                return _greek_reduction_fact_note(response)
+                return _greek_reduction_fact_note(response, recompress=recompress)
             if compact_mode and choices and (not isinstance(response, dict)
                                              or response.get("notes") not in choices):
                 raise EnhancementError("Ollama did not select an exact source excerpt for summary notes.")
@@ -3740,6 +3740,14 @@ def summarize_segments(segments: list[dict[str, Any]],
                 )
                 note = _summary_note(response, MAX_SUMMARY_REDUCED_NOTE_BYTES)
             except _CompactReductionFactAtLimit:
+                if recompress:
+                    # Reject the entire cap-saturated rewrite. Keep the
+                    # previously admitted note and try other groups, just as
+                    # for a non-shrinking rewrite. Never use partial facts.
+                    stalled_compact_groups.add(attempt)
+                    wider_prefix_available |= bool(untouched)
+                    compressed.extend(group + untouched)
+                    continue
                 # Discard both generated facts. When every input note is an
                 # independently bound exact-source selection, retain complete
                 # source evidence rather than a cap-saturated reply.
@@ -4443,7 +4451,7 @@ def _recover_compact_reduction(group: list[str],
     return _summary_note({"notes": render(required)}, MAX_SUMMARY_REDUCED_NOTE_BYTES)
 
 
-def _greek_reduction_fact_note(response: Any) -> dict[str, Any]:
+def _greek_reduction_fact_note(response: Any, *, recompress: bool = False) -> dict[str, Any]:
     if not isinstance(response, dict) or set(response) != {"notes"}:
         raise EnhancementError("Ollama did not return valid compact summary reduction facts.")
     facts = response["notes"]
@@ -4460,8 +4468,10 @@ def _greek_reduction_fact_note(response: Any) -> dict[str, Any]:
             raise EnhancementError("Ollama returned duplicate compact summary reduction facts.")
         keys.add(key)
     if any(len(fact) == 100 for fact in facts):
-        # Only the observed two-fact cap case may use source-bound recovery.
-        if len(facts) == 2 and sum(len(fact) == 100 for fact in facts) == 1:
+        # Recompression may retain its previous admitted input, never a
+        # cap-saturated reply. Ordinary reductions keep the narrower existing
+        # exact-source recovery contract.
+        if recompress or (len(facts) == 2 and sum(len(fact) == 100 for fact in facts) == 1):
             raise _CompactReductionFactAtLimit("Ollama did not return complete compact summary reduction facts.")
         raise EnhancementError("Ollama did not return complete compact summary reduction facts.")
     return {"notes": " ".join(fact.strip() for fact in facts)}

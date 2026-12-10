@@ -32,6 +32,8 @@ OBSERVED = {
     'c11e98b731ab23b2672d74533de495d69bbe84cf2e9d8f93f554957ca5de2776': [
         '54 εικόνες τελική δημόσια επιλογή.', '72 διαφορετικές φωτογραφίες ιδιωτικό αρχείο.'],
 }
+# Actual summary artifact 16345615146, single fact at 100 characters.
+CAP_REWRITE = 'Κλειώ άνοιξε συνάντηση για ψηφιακό φωτογραφικό αρχείο αθλητικού συλλόγου. Ομάδα παραλάβει 96 αρχεία.'
 SHORT_COUNTS = ['Δημόσια επιλογή 54 εικόνων.', 'Ιδιωτικό αρχείο 72 φωτογραφιών.']
 
 
@@ -40,11 +42,13 @@ def digest(text):
 
 
 @pytest.mark.parametrize('mode', ['fails', 'fits_after_stall', 'fits_after_growth',
-                                  'numeric_omission', 'numeric_change', 'numeric_addition'])
+                                  'numeric_omission', 'numeric_change', 'numeric_addition',
+                                  'cap_single', 'cap_pair', 'cap_no_progress'])
 def test_stalled_reduction_preserves_notes_and_never_repeats_identical_task(monkeypatch, mode):
-    fits = mode != 'fails'
+    fits = mode not in {'fails', 'cap_no_progress'}
     numeric_drift = mode.startswith('numeric_')
-    fit_after_stall = mode == 'fits_after_stall' or numeric_drift
+    cap = mode.startswith('cap_')
+    fit_after_stall = mode == 'fits_after_stall' or numeric_drift or (cap and fits)
     case = exposed_case()
     segments, events, chosen, calls = case['segments'], [], [], []
     before = deepcopy(segments)
@@ -67,6 +71,9 @@ def test_stalled_reduction_preserves_notes_and_never_repeats_identical_task(monk
             assert key not in calls, 'Repeated identical stalled inference'
             calls.append(key)
             assert req['options']['num_predict'] == 384
+            if cap and text == ' '.join(FIRST):
+                assert len(CAP_REWRITE) == 100
+                return result(notes=[CAP_REWRITE] + (['Άλλο γεγονός.'] if mode == 'cap_pair' else []))
             if numeric_drift and text == ' '.join(FIRST):
                 # Shorter but invalid counterfactual rewrites of the actual
                 # observed 96-file note. They must not replace that note.
@@ -99,6 +106,8 @@ def test_stalled_reduction_preserves_notes_and_never_repeats_identical_task(monk
         assert '54 είχαν την απαιτούμενη άδεια' in text and 'Για 6 υπήρχε άρνηση και για 12' in text
         if fit_after_stall:
             assert ' '.join(FIRST) in text  # exact previous note, not dropped
+            if cap:
+                assert CAP_REWRITE + ' ' not in text and 'Άλλο γεγονός.' not in text
             assert 'Λεζάντες βάσει εικόνας και στοιχείων.' in text
         else:
             assert captions in text and ' '.join(GROWN) not in text
