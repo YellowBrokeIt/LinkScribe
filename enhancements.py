@@ -3878,8 +3878,14 @@ def summarize_segments(segments: list[dict[str, Any]],
     if compact_mode and not has_closing_source:
         synthesis_input = _supplement_compact_qualification(notes, selected_contexts)
     extra_source = False
+    source_excerpt = ""
     if fact_mode and has_closing_source:
+        original_size = len(synthesis_input)
         synthesis_input, extra_source = _supplement_english_count_contrast(synthesis_input, chunks)
+        if extra_source:
+            # This suffix is constructed from a uniquely bound original source
+            # span, not from model-generated notes or the final model response.
+            source_excerpt = synthesis_input[original_size + len("\n\n[Src] "):]
     source_rule = ("chronological notes and the original closing transcript excerpt. "
                    "The closing excerpt repeats source material, not a separate event. "
                    "Use its exact statements to correct any conflicting notes, particularly "
@@ -3912,7 +3918,14 @@ def summarize_segments(segments: list[dict[str, Any]],
     )
     if compact_mode:
         _validate_greek_compact_synthesis(response)
-    return _summary_result(response, chapters[:100])
+    result = _summary_result(response, chapters[:100])
+    if source_excerpt:
+        # The model can omit even an explicitly supplied source qualification.
+        # Keep it visibly separate from generated prose, with its original
+        # recording offset and speaker. Never rewrite a model claim or silently
+        # substitute an extractive summary for the requested generated one.
+        result["summary"] = _retain_earlier_summary_excerpt(result["summary"], source_excerpt)
+    return result
 
 
 # Bound decoded user-message UTF-8 bytes, including timestamp prefixes and
@@ -4024,6 +4037,21 @@ def _supplement_english_count_contrast(text: str, chunks: list[list[dict[str, An
     if len((text + addition).encode("utf-8")) > MAX_SUMMARY_INPUT_BYTES:
         return text, False
     return text + addition, True
+
+
+def _retain_earlier_summary_excerpt(summary: str, excerpt: str) -> str:
+    """Present admitted source evidence separately; never truncate model prose."""
+    match = re.match(r'^\[-?[0-9]+\.[0-9]s\] (?:\[speaker="(?:[^"\\]|\\.)*"\] )?', excerpt)
+    if match is None or match.end() == len(excerpt):
+        raise EnhancementError("Earlier summary excerpt has an invalid source binding.")
+    sentence = excerpt[match.end():]
+    normalize = lambda value: " ".join(unicodedata.normalize("NFKC", value).casefold().split())
+    if normalize(sentence) in normalize(summary):
+        return summary
+    combined = summary + "\n\nEarlier source excerpt (verbatim): " + excerpt
+    if len(combined) > 12000:
+        raise EnhancementError("Ollama summary and earlier source excerpt exceed the summary limit.")
+    return combined
 
 
 def _supplement_compact_qualification(notes: list[str],

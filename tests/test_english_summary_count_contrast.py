@@ -8,7 +8,7 @@ import evaluate_summary_quality as qa
 import pytest
 from test_english_summary_fact_recovery import ACTUAL_NOTE, ACTUAL_TITLE, result
 
-# Actual map replies at 2f99ef4, artifact 16435644198. Final reply is synthetic.
+# Actual map replies at 2f99ef4, artifact 16435644198, repeated at 28d3695.
 MAPS = [
     (ACTUAL_NOTE, ACTUAL_TITLE),
     (['Nadia proposed East Hall on 14 September for 36 visitors but details are provisional due to unconfirmed building manager.', 'Harun handles venue checks, Erin manages budget with receipts, Celeste reviews volunteer instructions, none transfer borrowed game rights.', 'Club must return borrowed game boxes with pieces and instructions, no ownership transfer for borrowed games.'], ACTUAL_TITLE),
@@ -22,7 +22,27 @@ SENTENCE = 'Celeste had received six definite offers and four expressions of int
 ADDITION = '\n\n[Src] [270.5s] [speaker="Speaker 2"] ' + SENTENCE
 
 
-def test_actual_map_notes_keep_earlier_exact_count_contrast(monkeypatch):
+# Actual final reply at 28d3695, artifact 16449882435. It omitted the
+# count contrast despite receiving it verbatim in its 3199-byte request.
+ACTUAL_FINAL = {
+    "summary": "The event was moved from East Hall on 14 September (36 visitors) to West Hall on 21 September (28 visitors) after East Hall became unavailable. The €180 spending limit remains unchanged, no entry fee applies, and the event has no confirmed expenditure. Celeste will review revised room layout and shifts with confirmed volunteers. Harun will conduct access checks in West Hall. Nadia will update the unpublished notice before publication. The event has not yet occurred.",
+    "key_points": [
+        "The event was moved from East Hall on 14 September to West Hall on 21 September",
+        "West Hall has a capacity of 28 visitors",
+        "The €180 spending limit remains unchanged",
+        "The event has no entry fee",
+        "The actual expenditure remains unknown",
+        "Celeste will review revised room layout and shifts with confirmed volunteers",
+        "Harun will complete access checks in West Hall",
+        "Nadia will update the unpublished notice before publication",
+    ],
+}
+PRESENTATION = '\n\nEarlier source excerpt (verbatim): ' + ADDITION.removeprefix('\n\n[Src] ')
+
+
+@pytest.mark.parametrize('final', [ACTUAL_FINAL, {'summary': 'Synthetic summary.', 'key_points': ['Synthetic point.']},
+                                  {'summary': SENTENCE, 'key_points': [SENTENCE]}])
+def test_actual_map_notes_keep_earlier_exact_count_contrast(monkeypatch, tmp_path, final):
     cases = json.loads((Path(__file__).parent / 'fixtures/summary_quality_cases.json').read_text(encoding='utf-8'))['cases']
     case = next(c for c in cases if c['id'] == 'summary-long-en-board-game-day')
     source = deepcopy(case['segments'])
@@ -46,18 +66,54 @@ def test_actual_map_notes_keep_earlier_exact_count_contrast(monkeypatch):
             assert request['messages'][-1]['content'].endswith(ADDITION)
             assert len(request['messages'][-1]['content'].encode()) == 3199
             assert '[Src] marks an earlier verbatim transcript excerpt' in request['messages'][0]['content']
-            reply = result(summary='Synthetic summary.', key_points=['Synthetic point.'])
+            reply = result(**final)
         events.append({'kind': 'control' if control else 'inference', 'phase': phase,
                        'request': deepcopy(request), 'timeout_seconds': timeout,
                        'response_json': deepcopy(reply), 'response_evidence_available': True})
         return reply
 
     monkeypatch.setattr(e, 'local_ollama_json', transport)
-    e.summarize_segments(source, 'en')
+    saved = e.summarize_segments(source, 'en')
     assert source == case['segments'] and len(events) == 12 and events[-1]['phase'] == 'unload'
     effective = qa.effective_summary_requests(case, events, chunks)
     assert qa.source_requests_preserve_source(case, chunks, events)
     assert qa.synthesis_inputs_preserved(chunks, effective)
+    expected = final['summary'] if SENTENCE in final['summary'] else final['summary'] + PRESENTATION
+    assert saved['summary'] == expected
+    assert saved['key_points'] == final['key_points']
+    assert qa.english_source_excerpt_projection_preserved(case, chunks, effective, saved)
+    if SENTENCE not in final['summary']:
+        for changed in (final['summary'], expected.replace('Speaker 2', 'Speaker 1'),
+                        expected.replace('four expressions', 'five expressions'), 'Changed prose.' + PRESENTATION):
+            assert not qa.english_source_excerpt_projection_preserved(case, chunks, effective,
+                                                                       {**saved, 'summary': changed})
+    # Persist the actual reply projection, export it, and restore it from an
+    # application-created validated backup. No changes to the original source.
+    if final is ACTUAL_FINAL:
+        import app
+        import library
+        import library_backup
+        import io
+        import zipfile
+
+        monkeypatch.setattr(library, 'DB_FILE', tmp_path / 'original.sqlite3')
+        library.save('a' * 32, 'owned-summary-case:' + case['id'], case['id'], 'en',
+                     'owned_test_text', source, summary=saved)
+        record = library.get('a' * 32)
+        assert record['summary'] == saved and record['segments'] == source
+        exports = app._exports(record)
+        assert json.loads(exports['summary.json']) == saved
+        assert expected in exports['summary.md'].decode('utf-8')
+        with zipfile.ZipFile(io.BytesIO(exports['transcript.zip'])) as archive:
+            assert archive.read('summary.json') == exports['summary.json']
+            assert archive.read('summary.md') == exports['summary.md']
+        backup, count = library_backup.make_backup()
+        assert count == 1
+        monkeypatch.setattr(library, 'DB_FILE', tmp_path / 'restored.sqlite3')
+        library_backup.restore_backup(backup)
+        restored = library.get('a' * 32)
+        assert restored['summary'] == saved and restored['segments'] == source
+        assert app._exports(restored, include_zip=False) == {k: v for k, v in exports.items() if k != 'transcript.zip'}
     for wrong in ('', ADDITION.replace('four', 'five'), ADDITION.replace('Speaker 2', 'Speaker 1')):
         bad = deepcopy(effective)
         bad[-1]['request']['messages'][-1]['content'] = bad[-1]['request']['messages'][-1]['content'].replace(ADDITION, wrong)
@@ -90,3 +146,18 @@ def test_source_count_supplement_conservative(kind):
     assert added == (kind in {'exact', 'digit'})
     assert updated.startswith(text)
     assert updated == (text + '\n\n[Src] ' + e._summary_prefix(part) + part['text'] if added else text)
+
+
+@pytest.mark.parametrize('speaker', ['', 'Speaker 2', 'Quoted "name"', 'Back\\slash'])
+def test_source_excerpt_projection_preserves_escaped_attribution(speaker):
+    prefix = e._summary_prefix({'start': 270.5, 'speaker': speaker})
+    excerpt = prefix + SENTENCE
+    assert e._retain_earlier_summary_excerpt('Original.', excerpt) == 'Original.\n\nEarlier source excerpt (verbatim): ' + excerpt
+    assert e._retain_earlier_summary_excerpt(SENTENCE.upper(), excerpt) == SENTENCE.upper()
+
+
+def test_source_excerpt_projection_does_not_truncate_to_fit():
+    with pytest.raises(e.EnhancementError, match='summary limit'):
+        e._retain_earlier_summary_excerpt('x' * 12000, ADDITION.removeprefix('\n\n[Src] '))
+    with pytest.raises(e.EnhancementError, match='invalid source binding'):
+        e._retain_earlier_summary_excerpt('Original.', SENTENCE)

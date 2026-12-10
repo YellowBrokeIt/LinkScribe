@@ -1208,6 +1208,42 @@ def synthesis_inputs_preserved(chunks, effective):
         return False
 
 
+def english_source_excerpt_projection_preserved(case, chunks, effective, summary):
+    """Verify that supplemental source text is separately attributed, not model prose."""
+    if case.get("source_language") != "en" or len(chunks) <= 1 or not effective:
+        return True
+    try:
+        event = effective[-1]
+        if event.get("phase") != "synthesis":
+            return True
+        messages = event["request"]["messages"]
+        if "[Src] marks an earlier verbatim transcript excerpt" not in messages[0]["content"]:
+            return True
+        if not synthesis_inputs_preserved(chunks, effective):
+            return False
+        _, separator, excerpt = messages[-1]["content"].rpartition("\n\n[Src] ")
+        if not separator:
+            return False
+        originals = []
+        for group in chunks[:-1]:
+            for part in group:
+                prefix = expected_source_request([{**part, "text": ""}])
+                if excerpt.startswith(prefix):
+                    sentence = excerpt[len(prefix):]
+                    if sentence and part["text"].count(sentence) == 1:
+                        originals.append(sentence)
+        if len(originals) != 1:
+            return False
+        raw = json.loads(event["response_json"]["message"]["content"])["summary"].strip()
+        normalize = lambda value: " ".join(unicodedata.normalize("NFKC", value).casefold().split())
+        expected = raw
+        if normalize(originals[0]) not in normalize(raw):
+            expected += "\n\nEarlier source excerpt (verbatim): " + excerpt
+        return len(expected) <= 12000 and summary.get("summary") == expected
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+        return False
+
+
 def inspect_case(case, record, requests, payloads, source_chunks):
     summary = record.get("summary") or {}
     starts = {item["start"] for item in case["segments"]}
@@ -1231,6 +1267,7 @@ def inspect_case(case, record, requests, payloads, source_chunks):
               "valid_summary_phase_sequence": phase_sequence,
               "synthesis_inputs_preserved": synthesis_inputs_preserved(source_chunks, effective),
               "indexed_greek_projection_preserved": indexed_greek_projection_preserved(case, source_chunks, effective, summary),
+              "english_source_excerpt_projection_preserved": english_source_excerpt_projection_preserved(case, source_chunks, effective, summary),
               "transcript_txt_preserved": payloads.get("transcript.txt") == text.encode("utf-8"),
               "transcript_json_preserved": json.loads(payloads["transcript.json"])["segments"] == case["segments"],
               "summary_json_preserved": json.loads(payloads.get("summary.json", b"null")) == summary,
