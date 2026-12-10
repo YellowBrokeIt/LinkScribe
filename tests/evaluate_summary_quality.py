@@ -559,6 +559,9 @@ def indexed_greek_projection_preserved(case, chunks, effective, summary):
                 return False
             normalized.add(key)
             clean.append(text)
+        source_length = len(" ".join(part["text"] for part in chunks[0]).strip())
+        if len(" ".join(clean)) > source_length * 3 // 4:
+            return False
         title = data.get("chapter_title")
         if title is not None and (not isinstance(title, str) or len(title) > 120):
             return False

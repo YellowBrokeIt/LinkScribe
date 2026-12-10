@@ -3420,7 +3420,7 @@ def summarize_segments(segments: list[dict[str, Any]],
         # Short direct requests retain their existing contract.
         direct_limit = None
         direct_target = None
-        if substantial and source == "en":
+        if substantial and source in {"en", "el"}:
             direct_limit = len(direct_source.strip()) * 3 // 4
             direct_target = len(direct_source.strip()) * 3 // 5
         indexed_direct = substantial and source == "el"
@@ -3435,7 +3435,9 @@ def summarize_segments(segments: list[dict[str, Any]],
                     "sentences must be distinct, complete propositions")
                 + "Read the whole transcript, including final decisions. Use short complete "
                 "sentences, preferably under 180 characters each; do not fill a quota or copy "
-                "the entire transcript. In key_points return only the distinct 1-based positions "
+                f"the entire transcript. Aim for {direct_target} total characters, at most {direct_limit}, "
+                "across all sentences. Combine related facts; prioritize final decisions and pending actions. "
+                "In key_points return only the distinct 1-based positions "
                 "of the most important sentences (not dates or times). Do not repeat their text. "
                 "Use chapter_title only as a short heading; do not copy it into summary. "
                 "Return only JSON matching the supplied schema.",

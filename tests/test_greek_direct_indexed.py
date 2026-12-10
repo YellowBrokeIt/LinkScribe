@@ -94,3 +94,35 @@ def test_unicode_failure_is_not_saved(monkeypatch):
     monkeypatch.setattr(e, '_ollama', lambda payload: bad)
     with pytest.raises(e.EnhancementError, match='Unicode'):
         e.summarize_segments(case['segments'], 'el')
+
+
+@pytest.mark.parametrize('case_id,positions,title', [
+    (SOURCE_IDS[0], list(range(1, 9)), 'Επισκευή ποδηλάτων'),
+    (SOURCE_IDS[1], [1, 3, 4, 6, 7, 8, 9, 10], 'Πρόγραμμα συναντήσεων'),
+])
+@pytest.mark.parametrize("variant", ["actual", "near"])
+def test_actual_full_copy_and_counterfactual_near_copy(monkeypatch, case_id, positions, title, variant):
+    # The actual 7b9e02c artifact 16357488213 returned every source sentence
+    # verbatim in both cases (verified against its parsed response fields).
+    # Removing a sentence is a synthetic near-copy, not a new inference.
+    import re
+    case = deepcopy(next(c for c in CASES if c['id'] == case_id))
+    source = case['segments']
+    before = deepcopy(source)
+    sentences = re.split(r'(?<=[.!?;;])\s+', ' '.join(s['text'] for s in source))
+    actual = {'sentences': sentences, 'key_points': positions, 'chapter_title': title}
+    near = {**actual, 'sentences': sentences[1:], 'key_points': [1, 2]}
+    fields, warning = ((actual, 'entire transcript') if variant == 'actual'
+                       else (near, 'oversized direct summary'))
+    calls = []
+    with pytest.raises(e.EnhancementError, match=warning):
+        run_summary(monkeypatch, 'el', source, lambda phase, req: result(**fields), calls)
+    assert [c['phase'] for c in calls] == ['direct', 'unload']
+    assert source == before
+    chunks = e._summary_source_chunks(source, source_language='el')
+    assert evaluator.source_requests_preserve_source(case, chunks, calls)
+    effective = evaluator.effective_summary_requests(case, calls, chunks)
+    projected = e._project_greek_direct_indexed(fields)
+    saved = {'summary': projected['summary'], 'key_points': projected['key_points'],
+             'chapters': [{'start': source[0]['start'], 'title': title}]}
+    assert not evaluator.indexed_greek_projection_preserved(case, chunks, effective, saved)

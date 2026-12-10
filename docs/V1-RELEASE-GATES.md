@@ -1357,3 +1357,8 @@ Exact feature head 6b8f6b8 passed the Ubuntu and both independent Python API sui
 ## Continuation checkpoint — 10 December 2026: indexed direct Greek summaries
 
 [Evidence](greek-direct-indexed-2026-12-10/README.md): exact-parent platform/browser/archive/fresh Linux/actual upload passed; real translation 10 automatic passes and two reviews, but summary 3/6 structural (both direct Greek requests reached 240 seconds; long Greek failed bounded reduction). Candidate generates complete direct Greek summary sentences once and selects key points by integer references, then projects to the unchanged public result. Source, timeout, model and prior content guards retained; maximum generated tokens lowered from 2048 to 1024 for this scoped route. Exact parent 4/4 transport events replayed and both timeouts reproduced; candidate source and cleanup preserved with synthetic replies. 369 focused and 1442 combined local tests passed. No fresh candidate inference or gate closure.
+
+
+## Continuation checkpoint — 10 December 2026: indexed Greek aggregate length
+
+[Evidence](greek-indexed-aggregate-length-2026-12-10/README.md): exact-parent indexed Greek direct requests finished at 159.915 and 153.483 seconds instead of timing out, but copied all source sentences verbatim and were correctly rejected. Candidate extends the existing English direct aggregate length rule to substantial Greek, explicitly requests combined facts and final actions, and independently rejects oversized saved projections. Four new replay controls fail parent and pass candidate; 1,353 selected local tests pass. Long Greek remains a bounded synthesis failure (1,201.924 seconds); English automatic passes also include semantic omissions. No fresh candidate inference or gate closure.
