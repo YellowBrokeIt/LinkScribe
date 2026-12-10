@@ -39,7 +39,7 @@ def test_substantial_complete_copy_rejected(monkeypatch, source, language, varia
     with pytest.raises(e.EnhancementError, match='entire transcript instead of a concise summary'):
         e.summarize_segments(source, language)
     assert source == before and len(calls) == 1
-    assert ('not the entire transcript' if language == 'en' else 'do not fill a quota or copy the entire transcript') in calls[0]['messages'][0]['content']
+    assert ('not the entire transcript' if language == 'en' else 'μην γεμίζεις το όριο ή αντιγράφεις όλο το κείμενο') in calls[0]['messages'][0]['content']
 
 
 @pytest.mark.parametrize('source,language', [(SOURCE, 'en'), (GREEK, 'el')])
@@ -111,7 +111,7 @@ def test_english_direct_runtime_ignoring_bound_or_hitting_cap(monkeypatch, varia
 def test_greek_substantial_direct_uses_indexed_schema(monkeypatch):
     def respond(payload):
         assert payload['response_schema'] == e._greek_direct_indexed_schema(e._greek_direct_sentence_limit(len(" ".join(part["text"] for part in GREEK).strip())))
-        assert 'Read the whole transcript, including final decisions' in payload['messages'][0]['content']
+        assert 'Διάβασε όλο το κείμενο' in payload['messages'][0]['content']
         assert payload['num_predict'] == 1024
         return {'sentences': re.split(r'(?<=[.!?;;])\s+', GREEK[-1]['text']), 'key_points': [1],
                 'chapter_title': 'Εργαστήριο'}

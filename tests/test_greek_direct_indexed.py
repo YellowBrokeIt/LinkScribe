@@ -149,7 +149,7 @@ def test_native_array_budget_and_ignoring_runtime(monkeypatch, case_id):
     assert schema['sentences']['maxItems'] == 7
     assert schema['key_points']['maxItems'] == 7
     assert schema['key_points']['items']['maximum'] == 7
-    assert 'Use at most 7 complete sentences' in events[0]['request']['messages'][0]['content']
+    assert 'Έως 7 διαφορετικές πλήρεις προτάσεις' in events[0]['request']['messages'][0]['content']
     assert len(' '.join(facts)) < len(' '.join(s['text'] for s in source)) * 3 // 4
     chunks = e._summary_source_chunks(source, source_language='el')
     effective = evaluator.effective_summary_requests(case, events, chunks)

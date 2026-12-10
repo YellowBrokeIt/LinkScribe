@@ -37,8 +37,8 @@ def test_direct_prompt_distinguishes_heading_and_facts(monkeypatch):
     monkeypatch.setattr(e, '_ollama', respond)
     assert e.summarize_segments(deepcopy(SOURCE), 'el')['summary'] == summary
     assert len(calls) == 1
-    assert 'array of complete Greek sentences' in calls[0]['messages'][0]['content']
-    assert 'do not copy it into summary' in calls[0]['messages'][0]['content']
+    assert 'διαφορετικές πλήρεις προτάσεις' in calls[0]['messages'][0]['content']
+    assert 'όχι μέσα στην περίληψη' in calls[0]['messages'][0]['content']
 
 
 def test_short_statement_may_serve_as_both_fields(monkeypatch):

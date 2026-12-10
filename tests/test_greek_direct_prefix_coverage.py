@@ -87,7 +87,7 @@ def test_direct_prefix_admission_and_independent_evaluator(monkeypatch, variant)
     assert [event['phase'] for event in events] == ['direct', 'unload']
     body = events[0]['request']
     assert events[0]['timeout_seconds'] == 240 and body['options']['num_predict'] == 1024
-    assert 'write stated final decisions and pending actions first, then earlier facts' in body['messages'][0]['content']
+    assert 'Πρώτα τελικές αποφάσεις, διορθώσεις, όροι και εκκρεμείς ενέργειες, μετά τα άλλα ουσιώδη' in body['messages'][0]['content']
     assert len(body['messages'][0]['content'].encode('utf-8')) <= 1800
     chunks = e._summary_source_chunks(source, source_language='el')
     assert body['messages'][1]['content'] == e._summary_excerpt(chunks[0])
