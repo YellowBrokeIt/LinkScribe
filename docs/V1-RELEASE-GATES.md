@@ -1362,3 +1362,8 @@ Exact feature head 6b8f6b8 passed the Ubuntu and both independent Python API sui
 ## Continuation checkpoint — 10 December 2026: indexed Greek aggregate length
 
 [Evidence](greek-indexed-aggregate-length-2026-12-10/README.md): exact-parent indexed Greek direct requests finished at 159.915 and 153.483 seconds instead of timing out, but copied all source sentences verbatim and were correctly rejected. Candidate extends the existing English direct aggregate length rule to substantial Greek, explicitly requests combined facts and final actions, and independently rejects oversized saved projections. Four new replay controls fail parent and pass candidate; 1,353 selected local tests pass. Long Greek remains a bounded synthesis failure (1,201.924 seconds); English automatic passes also include semantic omissions. No fresh candidate inference or gate closure.
+
+
+## Continuation checkpoint — 10 December 2026: Greek bounded synthesis experiment
+
+[Evidence](greek-window-synthesis-trial-2026-12-10/README.md): exact-parent real summary failed all three Greek cases. Actual captured long-case replay reproduced reduction failure and missing volunteer counts. Implemented an isolated two-window synthesis plus ID-selection experiment with per-note lexical count and quotation-context checks; 396 local summary controls passed including 23 new tests. Path-scoped actual-model trial uses the same pinned runtime and model. No production default change, fresh inference claim, semantic approval or gate closure.

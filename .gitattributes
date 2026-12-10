@@ -197,3 +197,6 @@ docs/f2ebd04-final-status-2026-11-28/** -text
 tests/test_translation_greek_name_boundaries.py text eol=lf
 docs/V1-RELEASE-GATES.md text eol=lf
 docs/translation-greek-name-boundaries-2026-11-30/** text eol=lf
+
+# Exact development-ledger identity is required across platform checkouts.
+tests/fixtures/summary_quality_cases.json text eol=lf
