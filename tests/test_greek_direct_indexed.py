@@ -1,0 +1,96 @@
+"""One-generation Greek direct summaries: structural controls, not inference."""
+from copy import deepcopy
+import json
+from pathlib import Path
+
+import pytest
+import enhancements as e
+import evaluate_summary_quality as evaluator
+from test_greek_summary_length_recovery import run_summary, result
+
+CASES = json.loads((Path(__file__).parent / 'fixtures/summary_quality_cases.json').read_text(encoding='utf-8'))['cases']
+SOURCE_IDS = ('summary-el-workshop-counts', 'summary-el-quotation-and-correction')
+FACTS = ['Δύο συναντήσεις επιβεβαιώθηκαν.', 'Η τρίτη περιμένει απάντηση.',
+         'Θα δημοσιευτούν μόνο οι δύο επιβεβαιωμένες συναντήσεις.']
+TITLE = 'Πρόγραμμα συναντήσεων'
+
+
+def answer():
+    return {'sentences': FACTS.copy(), 'key_points': [3, 1], 'chapter_title': TITLE}
+
+
+@pytest.mark.parametrize('case_id', SOURCE_IDS)
+def test_one_bounded_generation_and_independent_saved_projection(monkeypatch, case_id):
+    case = deepcopy(next(c for c in CASES if c['id'] == case_id))
+    source = case['segments']
+    before, calls = deepcopy(source), []
+    monkeypatch.setenv('LINKSCRIBE_OLLAMA_THREADS', '4')
+    fields = answer() if case_id == SOURCE_IDS[1] else {
+        'sentences': ['Ελέγχθηκαν έξι ποδήλατα, αλλά μόνο τέσσερα ήταν έτοιμα.',
+                      'Τα δύο άλλα χρειάζονται καλώδια.',
+                      'Η Ευγενία θα ενημερώσει τους ιδιοκτήτες μόνο μετά τον νέο έλεγχο του Πέτρου.'],
+        'key_points': [3, 1], 'chapter_title': 'Εργαστήριο ποδηλάτων'}
+    facts, title = fields['sentences'], fields['chapter_title']
+    output = run_summary(monkeypatch, 'el-GR', source,
+                         lambda phase, req: result(**fields), calls)
+    assert [c['phase'] for c in calls] == ['direct', 'unload']
+    body = calls[0]['request']
+    assert body['options'] == {'temperature': 0, 'num_ctx': 8192, 'num_predict': 1024, 'num_thread': 4}
+    assert body['format'] == evaluator.expected_indexed_greek_schema()
+    assert body['format']['properties']['key_points']['items']['type'] == 'integer'
+    assert calls[0]['timeout_seconds'] == 240
+    chunks = e._summary_source_chunks(source, source_language='el')
+    assert evaluator.source_requests_preserve_source(case, chunks, calls)
+    effective = evaluator.effective_summary_requests(case, calls, chunks)
+    assert evaluator.indexed_greek_projection_preserved(case, chunks, effective, output)
+    assert source == before
+    assert output == {'summary': ' '.join(facts), 'key_points': [facts[2], facts[0]],
+                      'chapters': [{'start': source[0]['start'], 'title': title}]}
+    for key, changed in [('summary', facts[0]), ('key_points', facts),
+                         ('chapters', [{'start': 99, 'title': title}])]:
+        tampered = {**output, key: changed}
+        assert not evaluator.indexed_greek_projection_preserved(case, chunks, effective, tampered)
+    for field in ('num_predict', 'format', 'timeout'):
+        tampered = deepcopy(calls)
+        if field == 'num_predict':
+            tampered[0]['request']['options']['num_predict'] = 2048
+        elif field == 'format':
+            tampered[0]['request']['format']['properties']['key_points']['items']['type'] = 'string'
+        else:
+            tampered[0]['timeout_seconds'] = 241
+        assert not evaluator.source_requests_preserve_source(case, chunks, tampered)
+    tampered = deepcopy(calls)
+    tampered[0]['response_json']['message']['content'] = json.dumps({**fields, 'key_points': [True]})
+    assert not evaluator.indexed_greek_projection_preserved(case, chunks, tampered[:1], output)
+
+
+@pytest.mark.parametrize('positions', [[], [0], [4], [-1], [True], [1.0], ['1'], [1, 1],
+                                       list(range(1, 10)), '1', None])
+def test_invalid_references_rejected(positions):
+    with pytest.raises(e.EnhancementError, match='indexed Greek'):
+        e._project_greek_direct_indexed({**answer(), 'key_points': positions})
+
+
+@pytest.mark.parametrize('sentences', [[], [None], ['.'], ['Η αίθουσα'], ['Η αίθουσα…'],
+                                        ['Η αίθουσα….'], ['Η αίθουσα..'], ['α' * 239 + '.'],
+                                        ['Η αίθουσα.\nΗ τρίτη.'], ['Από τα οποία δύο.'],
+                                        ['Σύντομη πραγματολογική σύνοψη.'],
+                                        ['Η αίθουσα.', 'Η ΑΊΘΟΥΣΑ!'], ['Α.'] * 13])
+def test_invalid_or_duplicate_facts_rejected(sentences):
+    with pytest.raises(e.EnhancementError):
+        e._project_greek_direct_indexed({**answer(), 'sentences': sentences, 'key_points': [1]})
+
+
+def test_rejects_old_shape_extra_fields_and_overlong_title():
+    for bad in ({'summary': FACTS[0], 'key_points': [FACTS[0]], 'chapter_title': TITLE},
+                {**answer(), 'unexpected': 'extra'}, {**answer(), 'chapter_title': 'α' * 121}):
+        with pytest.raises(e.EnhancementError):
+            e._project_greek_direct_indexed(bad)
+
+
+def test_unicode_failure_is_not_saved(monkeypatch):
+    case = deepcopy(next(c for c in CASES if c['id'] == SOURCE_IDS[0]))
+    bad = {**answer(), 'sentences': [FACTS[0], 'Αυτό\ud800.', FACTS[2]]}
+    monkeypatch.setattr(e, '_ollama', lambda payload: bad)
+    with pytest.raises(e.EnhancementError, match='Unicode'):
+        e.summarize_segments(case['segments'], 'el')

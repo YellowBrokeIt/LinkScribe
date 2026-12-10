@@ -1352,3 +1352,8 @@ Exact feature head 6b8f6b8 passed the Ubuntu and both independent Python API sui
 ## Continuation checkpoint — 10 December 2026: cap-saturated recompression
 
 [Evidence](greek-recompression-cap-stall-2026-12-10/README.md): exact-parent structural summary 4/6; direct Greek timeout and long Greek failure at a single 100-character recompression fact. Candidate rejects the entire rewrite and preserves the previous note while trying other bounded groups. Actual transport replay 24/24 exact on both; candidate reaches a new request beyond capture. Local combined 1293 passed; no new model inference or gate closure.
+
+
+## Continuation checkpoint — 10 December 2026: indexed direct Greek summaries
+
+[Evidence](greek-direct-indexed-2026-12-10/README.md): exact-parent platform/browser/archive/fresh Linux/actual upload passed; real translation 10 automatic passes and two reviews, but summary 3/6 structural (both direct Greek requests reached 240 seconds; long Greek failed bounded reduction). Candidate generates complete direct Greek summary sentences once and selects key points by integer references, then projects to the unchanged public result. Source, timeout, model and prior content guards retained; maximum generated tokens lowered from 2048 to 1024 for this scoped route. Exact parent 4/4 transport events replayed and both timeouts reproduced; candidate source and cleanup preserved with synthetic replies. 369 focused and 1442 combined local tests passed. No fresh candidate inference or gate closure.

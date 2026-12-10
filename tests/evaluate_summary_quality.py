@@ -495,6 +495,80 @@ def compact_synthesis_contract(event):
         return False
 
 
+def expects_indexed_greek_direct(case, chunks):
+    language = case.get("source_language") or ""
+    return (language.lower().replace("_", "-").split("-")[0] == "el"
+            and chunks is not None and len(chunks) == 1
+            and len(" ".join(part["text"] for part in chunks[0]).strip()) >= 600)
+
+
+def expected_indexed_greek_schema():
+    fields = {
+        "sentences": {"type": "array", "minItems": 1, "maxItems": 12,
+                      "items": {"type": "string", "minLength": 2, "maxLength": 240}},
+        "key_points": {"type": "array", "minItems": 1, "maxItems": 8,
+                       "items": {"type": "integer", "minimum": 1, "maximum": 12}},
+        "chapter_title": {"type": "string", "minLength": 1, "maxLength": 120},
+    }
+    return {"type": "object", "properties": fields, "required": list(fields),
+            "additionalProperties": False}
+
+
+def indexed_greek_direct_contract(event):
+    request = event.get("request", {})
+    return (request.get("format") == expected_indexed_greek_schema()
+            and request.get("options", {}).get("num_predict") == 1024
+            and request.get("think") is False and request.get("stream") is False
+            and event.get("timeout_seconds") == 240)
+
+
+def indexed_greek_projection_preserved(case, chunks, effective, summary):
+    """Check saved text against the actual single generation, not a second model."""
+    if not expects_indexed_greek_direct(case, chunks):
+        return True
+    if not effective or len(effective) != 1 or not indexed_greek_direct_contract(effective[0]):
+        return False
+    try:
+        event = effective[0]
+        response = event["response_json"]
+        if (not event.get("response_evidence_available") or response.get("done") is not True
+                or response.get("done_reason") == "length"):
+            return False
+        data = json.loads(response["message"]["content"])
+        if set(data) not in ({"sentences", "key_points"}, {"sentences", "key_points", "chapter_title"}):
+            return False
+        raw, references = data["sentences"], data["key_points"]
+        if not isinstance(raw, list) or not 1 <= len(raw) <= 12:
+            return False
+        if (not isinstance(references, list) or not 1 <= len(references) <= 8
+                or any(type(i) is not int or not 1 <= i <= len(raw) for i in references)
+                or len(references) != len(set(references))):
+            return False
+        clean, normalized = [], set()
+        for sentence in raw:
+            if not isinstance(sentence, str) or not 2 <= len(sentence) < 240 or any(c in sentence for c in "\r\n"):
+                return False
+            text = sentence.strip()
+            ending = text.rstrip('»”"’)]')
+            if (not ending or ending[-1] not in ".!?;;" or ending.endswith("..")
+                    or ending[-2:-1] == "…" or not any(c.isalnum() for c in text)):
+                return False
+            text.encode("utf-8")
+            key = tuple(re.findall(r"\w+", unicodedata.normalize("NFKC", text).casefold()))
+            if key in normalized:
+                return False
+            normalized.add(key)
+            clean.append(text)
+        title = data.get("chapter_title")
+        if title is not None and (not isinstance(title, str) or len(title) > 120):
+            return False
+        title = (title or "").strip() or "Ενότητα απομαγνητοφώνησης"
+        return summary == {"summary": " ".join(clean), "key_points": [clean[i - 1] for i in references],
+                           "chapters": [{"start": chunks[0][0]["start"], "title": title}]}
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+        return False
+
+
 def effective_summary_requests(case, requests, chunks=None):
     """Allow one documented intermediate recovery: Greek length/prose cap or English prose cap.
 
@@ -674,6 +748,11 @@ def effective_summary_requests(case, requests, chunks=None):
             except (IndexError, KeyError, TypeError, ValueError):
                 return None
         if compact and phase == "synthesis" and not compact_synthesis_contract(event):
+            return None
+        if phase == "direct" and expects_indexed_greek_direct(case, chunks):
+            if not indexed_greek_direct_contract(event):
+                return None
+        elif isinstance(request.get("format"), dict) and "sentences" in request["format"].get("properties", {}):
             return None
         effective.append(event)
         if phase == "map":
@@ -1026,6 +1105,7 @@ def inspect_case(case, record, requests, payloads, source_chunks):
               "chapters_match_actual_chunk_starts": [item["start"] for item in chapters] == chapter_starts,
               "valid_summary_phase_sequence": phase_sequence,
               "synthesis_inputs_preserved": synthesis_inputs_preserved(source_chunks, effective),
+              "indexed_greek_projection_preserved": indexed_greek_projection_preserved(case, source_chunks, effective, summary),
               "transcript_txt_preserved": payloads.get("transcript.txt") == text.encode("utf-8"),
               "transcript_json_preserved": json.loads(payloads["transcript.json"])["segments"] == case["segments"],
               "summary_json_preserved": json.loads(payloads.get("summary.json", b"null")) == summary,

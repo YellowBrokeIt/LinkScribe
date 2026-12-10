@@ -3417,30 +3417,52 @@ def summarize_segments(segments: list[dict[str, Any]],
         # 691 characters. Leave the generator room to finish a sentence; keep
         # the same local admission ceiling and bounded generation options.
         # Aim distinctly below that ceiling rather than inviting quota filling.
-        # Greek and short direct requests retain their existing contract.
+        # Short direct requests retain their existing contract.
         direct_limit = None
         direct_target = None
         if substantial and source == "en":
             direct_limit = len(direct_source.strip()) * 3 // 4
             direct_target = len(direct_source.strip()) * 3 // 5
-        response = _summary_call(
-            f"Write a concise factual summary, at most {MAX_SUMMARY_KEY_POINTS} concise key points "
-            "and a short chapter title "
-            "directly from this transcript. " + grounding
-            + ("The summary must state the important facts in sentences, not the entire transcript. "
-               if substantial else
-               "The summary must state the important facts in sentences, not merely name the topic. ")
-            + (f"Read all the source before writing. Combine facts from the whole transcript, "
-               f"including final decisions. Aim for {direct_target} characters, at most {direct_limit} characters. "
-               "Use short complete sentences; do not fill the quota. "
-               "Select key points across the whole transcript, including the final decisions and pending actions, "
-               "before spending points on background. "
-               if direct_limit is not None else "")
-            + "Use chapter_title only as a short heading; do not copy it into summary. "
-            "Return only JSON matching the supplied schema.",
-            _summary_excerpt(chunks[0]),
-            response_schema=direct_schema,
-        )
+        indexed_direct = substantial and source == "el"
+        if indexed_direct:
+            # Greek direct requests repeatedly consumed the entire deadline
+            # generating two separate prose fields. Generate the factual
+            # sentences once and select highlights by index instead.
+            response = _summary_call(
+                "Write a concise factual summary directly from this transcript as an ordered "
+                "array of complete Greek sentences in sentences. " + grounding.replace(
+                    "key points must be distinct, complete propositions",
+                    "sentences must be distinct, complete propositions")
+                + "Read the whole transcript, including final decisions. Use short complete "
+                "sentences, preferably under 180 characters each; do not fill a quota or copy "
+                "the entire transcript. In key_points return only the distinct 1-based positions "
+                "of the most important sentences (not dates or times). Do not repeat their text. "
+                "Use chapter_title only as a short heading; do not copy it into summary. "
+                "Return only JSON matching the supplied schema.",
+                _summary_excerpt(chunks[0]),
+                response_schema=_greek_direct_indexed_schema(),
+                num_predict=1024,
+            )
+            response = _project_greek_direct_indexed(response)
+        else:
+            response = _summary_call(
+                f"Write a concise factual summary, at most {MAX_SUMMARY_KEY_POINTS} concise key points "
+                "and a short chapter title "
+                "directly from this transcript. " + grounding
+                + ("The summary must state the important facts in sentences, not the entire transcript. "
+                   if substantial else
+                   "The summary must state the important facts in sentences, not merely name the topic. ")
+                + (f"Read all the source before writing. Combine facts from the whole transcript, "
+                   f"including final decisions. Aim for {direct_target} characters, at most {direct_limit} characters. "
+                   "Use short complete sentences; do not fill the quota. "
+                   "Select key points across the whole transcript, including the final decisions and pending actions, "
+                   "before spending points on background. "
+                   if direct_limit is not None else "")
+                + "Use chapter_title only as a short heading; do not copy it into summary. "
+                "Return only JSON matching the supplied schema.",
+                _summary_excerpt(chunks[0]),
+                response_schema=direct_schema,
+            )
         chapter = {"start": chunks[0][0]["start"],
                    "title": _summary_title(response, source)}
         result = _summary_result(response, [chapter])
@@ -4093,6 +4115,59 @@ def _summary_result_schema(*, include_chapter: bool = False) -> dict[str, Any]:
         properties["chapter_title"] = {"type": "string", "minLength": 1}
     return {"type": "object", "properties": properties,
             "required": list(properties), "additionalProperties": False}
+
+
+def _greek_direct_indexed_schema() -> dict[str, Any]:
+    """Generate each factual sentence once; highlight positions are references."""
+    properties = {
+        "sentences": {"type": "array", "minItems": 1, "maxItems": 12,
+                      "items": {"type": "string", "minLength": 2, "maxLength": 240}},
+        "key_points": {"type": "array", "minItems": 1, "maxItems": MAX_SUMMARY_KEY_POINTS,
+                       "items": {"type": "integer", "minimum": 1, "maximum": 12}},
+        "chapter_title": {"type": "string", "minLength": 1, "maxLength": 120},
+    }
+    return {"type": "object", "properties": properties,
+            "required": list(properties), "additionalProperties": False}
+
+
+def _project_greek_direct_indexed(response: Any) -> dict[str, Any]:
+    """Validate before projecting into the unchanged public summary schema."""
+    error = "Ollama did not return valid indexed Greek summary sentences."
+    if (not isinstance(response, dict)
+            or set(response) not in ({"sentences", "key_points"},
+                                     {"sentences", "key_points", "chapter_title"})):
+        raise EnhancementError(error)
+    sentences, positions = response["sentences"], response["key_points"]
+    if (not isinstance(sentences, list) or not 1 <= len(sentences) <= 12
+            or not isinstance(positions, list) or not 1 <= len(positions) <= MAX_SUMMARY_KEY_POINTS
+            or any(type(pos) is not int or not 1 <= pos <= len(sentences) for pos in positions)
+            or len(set(positions)) != len(positions)):
+        raise EnhancementError(error)
+    clean = []
+    keys = set()
+    for sentence in sentences:
+        if not isinstance(sentence, str) or not 2 <= len(sentence) < 240 or "\n" in sentence or "\r" in sentence:
+            raise EnhancementError(error)
+        text = sentence.strip()
+        ending = text.rstrip('»”"’)]')
+        if (not ending or ending[-1] not in ".!?;;" or ending.endswith(("..", "….", "…!", "…?", "…;", "…;"))
+                or _DEPENDENT_SUMMARY_POINT.match(text)):
+            raise EnhancementError(error)
+        _require_summary_content(text)
+        if _summary_instruction_placeholder(text):
+            raise EnhancementError("Ollama returned an instruction placeholder instead of a factual summary sentence.")
+        key = " ".join(re.sub(r"[^\w]+", " ", unicodedata.normalize("NFKC", text).casefold()).split())
+        if key in keys:
+            raise EnhancementError("Ollama returned duplicate sentences instead of distinct factual statements.")
+        keys.add(key)
+        clean.append(text)
+    projected = {"summary": " ".join(clean), "key_points": [clean[pos - 1] for pos in positions]}
+    if "chapter_title" in response:
+        title = response["chapter_title"]
+        if title is not None and (not isinstance(title, str) or len(title) > 120):
+            raise EnhancementError(error)
+        projected["chapter_title"] = title
+    return projected
 
 
 def _greek_compact_synthesis_schema() -> dict[str, Any]:

@@ -2,6 +2,7 @@
 from copy import deepcopy
 import hashlib
 import json
+import re
 from pathlib import Path
 
 import enhancements as e
@@ -30,18 +31,24 @@ def test_substantial_complete_copy_rejected(monkeypatch, source, language, varia
     calls = []
     def respond(payload):
         calls.append(payload)
+        if language == 'el':
+            return {'sentences': re.split(r'(?<=[.!?;;])\s+', copied), 'key_points': [1],
+                    'chapter_title': 'Εργαστήριο'}
         return {'summary': copied, 'key_points': POINTS, 'chapter_title': 'Oral History Event Planning'}
     monkeypatch.setattr(e, '_ollama', respond)
     with pytest.raises(e.EnhancementError, match='entire transcript instead of a concise summary'):
         e.summarize_segments(source, language)
     assert source == before and len(calls) == 1
-    assert 'not the entire transcript' in calls[0]['messages'][0]['content']
+    assert ('not the entire transcript' if language == 'en' else 'do not fill a quota or copy the entire transcript') in calls[0]['messages'][0]['content']
 
 
 @pytest.mark.parametrize('source,language', [(SOURCE, 'en'), (GREEK, 'el')])
 def test_extractive_but_condensed_summary_allowed(monkeypatch, source, language):
     condensed = source[-1]['text']
-    monkeypatch.setattr(e, '_ollama', lambda payload: {'summary': condensed, 'key_points': POINTS, 'chapter_title': 'Event planning'})
+    answer = ({'sentences': re.split(r'(?<=[.!?;;])\s+', condensed), 'key_points': [1],
+               'chapter_title': 'Εργαστήριο'} if language == 'el' else
+              {'summary': condensed, 'key_points': POINTS, 'chapter_title': 'Event planning'})
+    monkeypatch.setattr(e, '_ollama', lambda payload: answer)
     assert e.summarize_segments(source, language)['summary'] == condensed
 
 
@@ -101,11 +108,12 @@ def test_english_direct_runtime_ignoring_bound_or_hitting_cap(monkeypatch, varia
             e.summarize_segments(SOURCE, 'en')
 
 
-def test_greek_substantial_direct_schema_unchanged(monkeypatch):
+def test_greek_substantial_direct_uses_indexed_schema(monkeypatch):
     def respond(payload):
-        assert payload['response_schema'] == e._summary_result_schema(include_chapter=True)
-        assert 'Read all the source before writing' not in payload['messages'][0]['content']
-        return {'summary': GREEK[-1]['text'], 'key_points': ['Ο χώρος είναι διαθέσιμος.'],
+        assert payload['response_schema'] == e._greek_direct_indexed_schema()
+        assert 'Read the whole transcript, including final decisions' in payload['messages'][0]['content']
+        assert payload['num_predict'] == 1024
+        return {'sentences': re.split(r'(?<=[.!?;;])\s+', GREEK[-1]['text']), 'key_points': [1],
                 'chapter_title': 'Εργαστήριο'}
     monkeypatch.setattr(e, '_ollama', respond)
     assert e.summarize_segments(GREEK, 'el')['summary'] == GREEK[-1]['text']

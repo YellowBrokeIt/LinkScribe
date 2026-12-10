@@ -14,13 +14,13 @@ POINTS = ['Η πρώτη επιβεβαιωμένη συνάντηση θα γί
           'Η τρίτη συνάντηση θα προστεθεί μετά την απάντηση του εισηγητή']
 
 
-@pytest.mark.parametrize('summary', [TITLE, TITLE.upper() + '!', '  ' + TITLE.replace(' ', '  ') + ' . '])
+@pytest.mark.parametrize('summary', [TITLE + '.', TITLE.upper() + '!', '  ' + TITLE.replace(' ', '  ') + ' . '])
 def test_substantial_direct_source_rejects_repeated_title(monkeypatch, summary):
     source = deepcopy(SOURCE)
     calls = []
     def respond(payload):
         calls.append(payload)
-        return {'summary': summary, 'key_points': POINTS, 'chapter_title': TITLE}
+        return {'sentences': [summary], 'key_points': [1], 'chapter_title': TITLE}
     monkeypatch.setattr(e, '_ollama', respond)
     with pytest.raises(e.EnhancementError, match='chapter title instead of a factual summary'):
         e.summarize_segments(source, 'el')
@@ -33,11 +33,11 @@ def test_direct_prompt_distinguishes_heading_and_facts(monkeypatch):
     summary = TITLE + ': Δύο συναντήσεις επιβεβαιώθηκαν, η τρίτη εκκρεμεί.'
     def respond(payload):
         calls.append(payload)
-        return {'summary': summary, 'key_points': POINTS, 'chapter_title': TITLE}
+        return {'sentences': [summary], 'key_points': [1], 'chapter_title': TITLE}
     monkeypatch.setattr(e, '_ollama', respond)
     assert e.summarize_segments(deepcopy(SOURCE), 'el')['summary'] == summary
     assert len(calls) == 1
-    assert 'The summary must state the important facts in sentences' in calls[0]['messages'][0]['content']
+    assert 'array of complete Greek sentences' in calls[0]['messages'][0]['content']
     assert 'do not copy it into summary' in calls[0]['messages'][0]['content']
 
 
@@ -48,7 +48,7 @@ def test_short_statement_may_serve_as_both_fields(monkeypatch):
 
 
 def test_substantial_direct_source_without_generated_title_keeps_fallback(monkeypatch):
-    monkeypatch.setattr(e, '_ollama', lambda payload: {'summary': 'Two meetings were confirmed.', 'key_points': POINTS})
+    monkeypatch.setattr(e, '_ollama', lambda payload: {'sentences': ['Δύο συναντήσεις επιβεβαιώθηκαν.'], 'key_points': [1]})
     result = e.summarize_segments(deepcopy(SOURCE), 'el')
     assert result['chapters'][0]['title'] == 'Ενότητα απομαγνητοφώνησης'
 
