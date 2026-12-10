@@ -1797,6 +1797,23 @@ _SILENCE_CONCEPT = {
 }
 
 
+# Active contrast can preserve the earlier nonresponse clause while corrupting
+# the object of the later consent inference. Detect the observed explicit
+# exclusivity substitution, not merely a missing word or a free paraphrase.
+_SILENCE_CONSENT_CONTRAST = {
+    "en": re.compile(r"\brather than\s+(?:interpret|consider|treat|regard|take)\s+(?:the\s+|his\s+|her\s+|their\s+)?silence\s+(?:as\s+)?(?:agreement|consent|permission|approval|acceptance|assent)\b"),
+    "el": re.compile(r"\bαντι να\s+(?:ερμηνευ\w*|θεωρ\w*|εκλαβ\w*|εκλαμβαν\w*)\s+(?:τη[ν]?\s+)?σιωπ\w*(?:\s+(?:του|τησ|τουσ))?\s+(?:ωσ\s+)?(?:συμφων\w*|συναιν\w*|συγκαταθ\w*|αδεια\w*|αποδοχ\w*|εγκρι\w*)\b"),
+}
+_SILENCE_CONTRAST_CONFLICT = {
+    "en": re.compile(r"\b(?:interpret|consider|treat|regard|take)\s+(?:the\s+|his\s+|her\s+|their\s+)?exclusivity\s+(?:as\s+)?(?:agreement|consent|permission|approval|acceptance|assent)\b"),
+    "el": re.compile(r"\b(?:ερμηνευ\w*|θεωρ\w*|εκλαβ\w*|εκλαμβαν\w*)\s+(?:τη[ν]?\s+)?αποκλειστικοτητ\w*\s+(?:ωσ\s+)?(?:συμφων\w*|συναιν\w*|συγκαταθ\w*|αδεια\w*|αποδοχ\w*|εγκρι\w*)\b"),
+}
+_SILENCE_CONTRAST_AMBIGUITY = {
+    "en": re.compile(r"\bexclusiv\w*\b"),
+    "el": re.compile(r"\bαποκλειστικ\w*\b"),
+}
+
+
 def _missing_silence_consent(cores, translated, source, target):
     """Detect loss of the silence concept, not full consent semantics."""
     if {source, target} != {"en", "el"}:
@@ -1806,8 +1823,14 @@ def _missing_silence_consent(cores, translated, source, target):
         results = re.split(r"(?:\r?\n[ \t]*){2,}", after.strip())
         pairs = zip(originals, results) if len(originals) == len(results) else [(before, after)]
         for original, result in pairs:
-            if (_SILENCE_CONSENT_ASSERTION[source].search(_normalized_duration_text(original))
-                    and not _SILENCE_CONCEPT[target].search(_normalized_duration_text(result))):
+            normalized_source = _normalized_duration_text(original)
+            normalized_result = _normalized_duration_text(result)
+            if (_SILENCE_CONSENT_ASSERTION[source].search(normalized_source)
+                    and not _SILENCE_CONCEPT[target].search(normalized_result)):
+                return True
+            if (_SILENCE_CONSENT_CONTRAST[source].search(normalized_source)
+                    and not _SILENCE_CONTRAST_AMBIGUITY[source].search(normalized_source)
+                    and _SILENCE_CONTRAST_CONFLICT[target].search(normalized_result)):
                 return True
     return False
 
@@ -2015,7 +2038,8 @@ def _translation_context_guidance(segments: list[dict[str, Any]], source: str | 
             "Preserve the person giving approval, the action or object being approved, "
             "and whether approval is required, pending, refused or granted. "
         )
-    if any(_SILENCE_CONSENT_ASSERTION[source].search(text) for text in normalized):
+    if any(_SILENCE_CONSENT_ASSERTION[source].search(text)
+           or _SILENCE_CONSENT_CONTRAST[source].search(text) for text in normalized):
         guidance.append(
             "Silence-consent distinction: silence (σιωπή) or absence of a reply is not "
             "permission (άδεια) or consent (συναίνεση) when the source explicitly denies it. "
