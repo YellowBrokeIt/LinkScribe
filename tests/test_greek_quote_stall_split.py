@@ -50,6 +50,8 @@ def test_actual_stalled_quote_replay_then_one_new_reduction(monkeypatch):
             if phase == 'reduce':
                 assert text == neighbor  # Entire unquoted turn, speaker intact.
                 assert protected not in text
+                assert request['format'] == evaluator.expected_greek_reduction_schema(separated_turn=True)
+                assert request['options']['num_predict'] == 384
                 fields = {'notes': ['Λεζάντες στα ελληνικά· ξένες επιγραφές μόνο μετά από έλεγχο, χωρίς επινόηση τοποθεσίας.',
                                     'Ο Μιχάλης θα κρατούσε αντίγραφο υψηλής ανάλυσης· η Κλειώ θα σημείωνε εκκρεμείς ελέγχους.']}
             else:
@@ -76,6 +78,13 @@ def test_actual_stalled_quote_replay_then_one_new_reduction(monkeypatch):
     assert evaluator.source_requests_preserve_source(case, chunks, events)
     effective = evaluator.effective_summary_requests(case, events, chunks)
     assert evaluator.synthesis_inputs_preserved(chunks, effective)
+    for wrong_phase in ('before_split', 'after_split'):
+        damaged = deepcopy(effective)
+        reductions = [event for event in damaged if event['phase'] == 'reduce']
+        target = reductions[0 if wrong_phase == 'before_split' else -1]
+        target['request']['format'] = evaluator.expected_greek_reduction_schema(
+            separated_turn=wrong_phase == 'before_split')
+        assert not evaluator.synthesis_inputs_preserved(chunks, damaged)
     for phase, old, new in [('reduce', neighbor, neighbor[:-1]),
                             ('reduce', neighbor, neighbor.replace('Speaker 1', 'Speaker 2')),
                             ('synthesis', protected, protected.replace('Δεν ήταν οδηγία', 'Ήταν οδηγία')),
@@ -141,3 +150,25 @@ def test_stall_transition_never_discards_or_merges_source(variant, eligible):
     assert notes == before
     if eligible:
         assert split == (['a.', protected, ordinary, 'b.'], original, protected, plain)
+
+
+@pytest.mark.parametrize('facts', [
+    # Actual 09fbf10 reply: the forced terminator concealed a clipped word.
+    ['Οι βασικές λεζάντες θα γράφονταν στα ελληνικά.',
+     'Όταν μια επιγραφή μέσα στην εικόνα ήταν σε άλλη γλώσσα, θα μπορούσε να προστεθεί εξήγηση μόνο αφούε.'],
+    ['Α' * 100 + '.'], ['Χωρίς τέλος'], ['Αρχή…'],
+    ['Πλήρης πρόταση.', 'Πλήρης πρόταση.'], [],
+])
+def test_separated_turn_schema_does_not_relax_admission(facts):
+    # A model ignoring the requested soft length must still fail closed.
+    request = {'format': evaluator.expected_greek_reduction_schema(separated_turn=True),
+               'options': {'num_predict': 384}, 'messages': [
+                   {'role': 'system', 'content': evaluator.expected_greek_reduction_prompt()},
+                   {'role': 'user', 'content': 'Πηγή.'}]}
+    event = {'phase': 'reduce', 'request': request, 'response_evidence_available': True,
+             'response_json': {'done': True, 'done_reason': 'stop',
+                               'message': {'content': json.dumps({'notes': facts}, ensure_ascii=False)}}}
+    with pytest.raises(e.EnhancementError):
+        e._greek_reduction_fact_note({'notes': facts})
+    with pytest.raises(ValueError):
+        evaluator.observed_greek_reduction_note(event, separated_turn=True)

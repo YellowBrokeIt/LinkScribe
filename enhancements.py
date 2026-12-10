@@ -3623,7 +3623,8 @@ def summarize_segments(segments: list[dict[str, Any]],
     def intermediate(system: str, text: str, *, include_chapter: bool = False,
                      choices: tuple[str, ...] = (),
                      retain_quote_context: bool = False,
-                     recompress: bool = False):
+                     recompress: bool = False,
+                     separated_turn: bool = False):
         nonlocal compact_mode, fact_mode
 
         def request():
@@ -3634,6 +3635,11 @@ def summarize_segments(segments: list[dict[str, Any]],
             request_system = _greek_compact_summary_prompt(include_chapter=include_chapter) if compact_mode else system
             if compact_mode and recompress and not include_chapter:
                 request_system = _greek_recompression_prompt(text)
+            if compact_mode and separated_turn and not include_chapter:
+                # Avoid forcing a punctuation mark at the character ceiling
+                # of a newly separated complete source turn. Admission below
+                # still requires the identical strict compact facts.
+                schema["properties"]["notes"]["items"] = {"type": "string", "minLength": 2}
             if compact_mode and choices:
                 schema["properties"]["notes"]["enum"] = list(choices)
                 request_system = _greek_extractive_map_prompt(choices)
@@ -3692,6 +3698,7 @@ def summarize_segments(segments: list[dict[str, Any]],
     selected_contexts: list[tuple[str, str, str]] = []
     quote_offsets: list[tuple[str, str]] = []
     quote_splits: dict[str, tuple[str, str, str]] = {}
+    separated_turns: set[str] = set()
     chapters: list[dict[str, Any]] = []
     chapter_starts: set[float] = set()
     for group in chunks:
@@ -3827,6 +3834,9 @@ def summarize_segments(segments: list[dict[str, Any]],
                     reduce_task + note_grounding + compact_notes + json_rule,
                     reduction_input,
                     recompress=recompress,
+                    separated_turn=(compact_mode and len(group) == 1
+                                    and notes.count(group[0]) == 1
+                                    and group[0] in separated_turns),
                 )
                 note = _summary_note(response, MAX_SUMMARY_REDUCED_NOTE_BYTES)
             except _CompactReductionFactAtLimit:
@@ -3885,6 +3895,7 @@ def summarize_segments(segments: list[dict[str, Any]],
                     retained_contexts.remove(original)
                     retained_contexts.add(protected)
                     quote_offsets.append((protected, plain))
+                    separated_turns.add(quote_splits[original][1])
                     del quote_splits[original]
                     continue
             raise EnhancementError("Ollama could not fit all transcript notes into a bounded summary request.")

@@ -334,12 +334,15 @@ def observed_english_fact_note(event):
     return " ".join(fact.strip() for fact in facts)
 
 
-def expected_greek_reduction_schema():
-    return {"type": "object", "properties": {"notes": {
+def expected_greek_reduction_schema(*, separated_turn=False):
+    schema = {"type": "object", "properties": {"notes": {
         "type": "array", "minItems": 1, "maxItems": 2,
         "items": {"type": "string", "minLength": 2, "maxLength": 100,
                   "pattern": r"^[^\n\r…]{1,99}[.!?;]$"}}},
         "required": ["notes"], "additionalProperties": False}
+    if separated_turn:
+        schema["properties"]["notes"]["items"] = {"type": "string", "minLength": 2}
+    return schema
 
 
 def expected_greek_reduction_prompt():
@@ -415,7 +418,7 @@ def expected_recompression_prompt(text):
     )
 
 
-def observed_greek_reduction_note(event, *, recompress=None):
+def observed_greek_reduction_note(event, *, recompress=None, separated_turn=None):
     request, response = event["request"], event["response_json"]
     messages = request["messages"]
     # The phase parser can check either exact prompt shape; the independent
@@ -423,7 +426,9 @@ def observed_greek_reduction_note(event, *, recompress=None):
     prompts = ([expected_greek_reduction_prompt()] if recompress is not True else [])
     if recompress is not False and len(messages) == 2:
         prompts.append(expected_recompression_prompt(messages[1]["content"]))
-    if (event.get("phase") != "reduce" or request.get("format") != expected_greek_reduction_schema()
+    schemas = [expected_greek_reduction_schema(separated_turn=mode)
+               for mode in (False, True) if separated_turn is None or separated_turn == mode]
+    if (event.get("phase") != "reduce" or request.get("format") not in schemas
             or request.get("options", {}).get("num_predict") != 384
             or len(messages) != 2 or messages[0] not in [{"role": "system", "content": p} for p in prompts]
             or messages[1].get("role") != "user" or not event.get("response_evidence_available")
@@ -882,15 +887,17 @@ def synthesis_inputs_preserved(chunks, effective):
         return [event.get("phase") for event in effective] == ["direct"]
     budget = 3200
 
-    def observed_note(event, group=None, *, recompress=None):
+    def observed_note(event, group=None, *, recompress=None, separated_turn=False):
         response = event["response_json"]
         if (not event.get("response_evidence_available") or response.get("done") is not True
                 or response.get("done_reason") == "length"):
             raise ValueError("Missing completed note evidence.")
         spec = event["request"].get("format", {}).get("properties", {}).get("notes", {})
         if spec.get("type") == "array":
-            if event["request"].get("format") == expected_greek_reduction_schema():
-                return observed_greek_reduction_note(event, recompress=recompress)
+            if event["request"].get("format") in (expected_greek_reduction_schema(),
+                                                      expected_greek_reduction_schema(separated_turn=True)):
+                return observed_greek_reduction_note(event, recompress=recompress,
+                                                     separated_turn=separated_turn)
             return observed_english_fact_note(event)
         note = json.loads(response["message"]["content"])["notes"]
         if not isinstance(note, str) or not note.strip() or len(note) > 420:
@@ -938,6 +945,7 @@ def synthesis_inputs_preserved(chunks, effective):
         retained = set()
         quote_bindings = []
         separable = {}
+        separated_turns = set()
         for event, group in zip(maps, chunks):
             note = observed_note(event, group)
             spec = event["request"].get("format", {}).get("properties", {}).get("notes", {})
@@ -1134,7 +1142,10 @@ def synthesis_inputs_preserved(chunks, effective):
                 if event.get("phase") != "reduce" or user(event) != "\n\n".join(group):
                     return False
                 try:
-                    note = observed_note(event, recompress=recompress)
+                    note = observed_note(event, recompress=recompress,
+                                         separated_turn=(prior_compact and len(group) == 1
+                                                         and notes.count(group[0]) == 1
+                                                         and group[0] in separated_turns))
                 except CompactReductionFactAtLimit:
                     if recompress:
                         stalled.add(attempt)
@@ -1154,7 +1165,8 @@ def synthesis_inputs_preserved(chunks, effective):
                                       set(re.findall(r"\d+(?:[.,:]\d+)*", note)) !=
                                       set(re.findall(r"\d+(?:[.,:]\d+)*", user(event))))
                     if len(note.encode("utf-8")) >= len(user(event).encode("utf-8")) or numeric_change:
-                        if event["request"].get("format") == expected_greek_reduction_schema():
+                        if event["request"].get("format") in (expected_greek_reduction_schema(),
+                                                                  expected_greek_reduction_schema(separated_turn=True)):
                             stalled.add(attempt)
                             wider |= bool(untouched)
                         reduced.extend(group + untouched)
@@ -1184,6 +1196,7 @@ def synthesis_inputs_preserved(chunks, effective):
                         retained.remove(original)
                         retained.add(quote)
                         quote_bindings.append((quote, plain))
+                        separated_turns.add(follow)
                         continue
                 return False
             notes = reduced
