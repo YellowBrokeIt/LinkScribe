@@ -3401,6 +3401,25 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
     return _translation_result(segments, results, source, target)
 
 
+def _check_summary_scripts(source_text: str, response: Any) -> None:
+    """Reject new foreign-script runs before they can contaminate later notes.
+
+    Latin and Greek may coexist; an exact run in another script is allowed
+    when it occurs in this request's input. This is not a meaning check.
+    """
+    if not isinstance(response, dict):
+        return
+    fields = []
+    for key in ("notes", "chapter_title", "summary", "key_points", "sentences"):
+        value = response.get(key)
+        fields.extend(value if isinstance(value, list) else [value])
+    try:
+        _check_translation_scripts([{"text": source_text}],
+                                   [{"text": value} for value in fields if isinstance(value, str)])
+    except EnhancementError as exc:
+        raise EnhancementError("Ollama introduced text in an unexpected writing system in summary output.") from exc
+
+
 @_ollama_phase("summary")
 def summarize_segments(segments: list[dict[str, Any]],
                        source_language: str | None = None) -> dict[str, Any]:
@@ -3413,6 +3432,13 @@ def summarize_segments(segments: list[dict[str, Any]],
     source = (source_language.strip().lower().replace("_", "-").split("-", 1)[0]
               if isinstance(source_language, str) else None)
     chunks = _summary_source_chunks(segments, source_language=source)
+
+    def summary_call(system, text, **kwargs):
+        response = _summary_call(system, text, **kwargs)
+        if source in {"en", "el"}:
+            _check_summary_scripts(text, response)
+        return response
+
     language = {"en": "English", "el": "Greek"}.get(source)
     language_rule = (f"Write every text field in {language}, the known source language. "
                      if language else "Write in the same language as the source transcript. ")
@@ -3453,7 +3479,7 @@ def summarize_segments(segments: list[dict[str, Any]],
             # Greek direct requests repeatedly consumed the entire deadline
             # generating two separate prose fields. Generate the factual
             # sentences once and select highlights by index instead.
-            response = _summary_call(
+            response = summary_call(
                 _greek_direct_indexed_prompt(sentence_limit, direct_target, direct_limit,
                                              has_speakers=any(part.get("speaker") for part in chunks[0]),
                                              conditional_postponement=bool(_greek_conditional_postponements(direct_source))),
@@ -3464,7 +3490,7 @@ def summarize_segments(segments: list[dict[str, Any]],
             sentence_count = len(response["sentences"]) if isinstance(response, dict) and isinstance(response.get("sentences"), list) else 0
             response = _project_greek_direct_indexed(response)
         else:
-            response = _summary_call(
+            response = summary_call(
                 f"Write a concise factual summary, at most {MAX_SUMMARY_KEY_POINTS} concise key points "
                 "and a short chapter title "
                 "directly from this transcript. " + grounding
@@ -3614,7 +3640,7 @@ def summarize_segments(segments: list[dict[str, Any]],
             if fact_mode:
                 schema = _english_fact_note_schema(include_chapter=include_chapter)
                 request_system = _english_fact_note_prompt(include_chapter=include_chapter)
-            response = _summary_call(request_system, text, response_schema=schema,
+            response = summary_call(request_system, text, response_schema=schema,
                                      num_predict=MAX_SUMMARY_INTERMEDIATE_PREDICT)
             if fact_mode:
                 return _english_fact_note(response, include_chapter=include_chapter)
@@ -3881,7 +3907,7 @@ def summarize_segments(segments: list[dict[str, Any]],
     synthesis_schema = _summary_result_schema()
     if compact_mode:
         synthesis_schema = _greek_compact_synthesis_schema()
-    response = _summary_call(
+    response = summary_call(
         synthesis_system, synthesis_input, response_schema=synthesis_schema,
     )
     if compact_mode:

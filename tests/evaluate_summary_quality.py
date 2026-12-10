@@ -634,6 +634,42 @@ def indexed_greek_projection_preserved(case, chunks, effective, summary):
         return False
 
 
+
+def summary_response_scripts_preserved(event):
+    """Independently check the actual decoded fields against the request input."""
+    def foreign_runs(text):
+        text = text.translate(str.maketrans({c: " " for c in "ℵℶℷℸʹʺʻʼ"}))
+        runs = []
+        word = ""
+        for char in unicodedata.normalize("NFKC", text) + " ":
+            if unicodedata.category(char)[0] in "LM":
+                word += char
+            else:
+                if word and any(unicodedata.category(c).startswith("L")
+                                and not unicodedata.name(c, "").startswith(("LATIN ", "GREEK "))
+                                for c in word):
+                    runs.append(word)
+                word = ""
+        return set(runs)
+
+    try:
+        response = event["response_json"]
+        if not isinstance(response, dict) or response.get("done") is not True or response.get("done_reason") == "length":
+            return True  # Existing execution checks handle incomplete responses.
+        fields = json.loads(response["message"]["content"])
+        if not isinstance(fields, dict):
+            return False
+        allowed = foreign_runs(event["request"]["messages"][-1]["content"])
+        for key in ("notes", "chapter_title", "summary", "key_points", "sentences"):
+            value = fields.get(key)
+            for item in value if isinstance(value, list) else [value]:
+                if isinstance(item, str) and foreign_runs(item) - allowed:
+                    return False
+        return True
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+        return False
+
+
 def effective_summary_requests(case, requests, chunks=None):
     """Allow one documented intermediate recovery: Greek length/prose cap or English prose cap.
 
@@ -711,6 +747,8 @@ def effective_summary_requests(case, requests, chunks=None):
         response = event.get("response_json")
         length_failure = isinstance(response, dict) and response.get("done_reason") == "length"
         request = event.get("request", {})
+        if case.get("source_language") in {"en", "el"} and not summary_response_scripts_preserved(event):
+            return None
         # Only an actual completed ordinary response at the unfinished cap may
         # be collapsed for phase accounting. Keep the failed response in raw QA.
         try:
