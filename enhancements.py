@@ -5107,16 +5107,22 @@ def _word_speaker_alignment(segments, turns):
             try:
                 previous_end = float(segment["start"]) - 0.05
                 for word in words:
+                    # Optional word times must satisfy the same physical bounds
+                    # as alignment units and remain numeric in the saved result.
+                    if type(word["start"]) not in (int, float) or type(word["end"]) not in (int, float):
+                        valid = False
+                        break
                     start, end = float(word["start"]), float(word["end"])
                     if (not isinstance(word["word"], str) or not word["word"].strip() or
                             not math.isfinite(start) or not math.isfinite(end) or
-                            start < previous_end - 0.001 or end <= start or
+                            not 0 <= start < end <= 7200.1 or
+                            start < previous_end - 0.001 or
                             start < float(segment["start"]) - 0.05 or end > float(segment["end"]) + 0.05):
                         valid = False
                         break
                     previous_end = end
                 valid = valid and "".join(word["word"] for word in words).strip() == segment["text"].strip()
-            except (KeyError, TypeError, ValueError, AttributeError):
+            except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
                 valid = False
         if valid and len(units) + len(words) + len(segments) - index - 1 > 30000:
             capacity_segments += 1
