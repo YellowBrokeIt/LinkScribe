@@ -1382,3 +1382,8 @@ Exact feature head 6b8f6b8 passed the Ubuntu and both independent Python API sui
 ## Continuation checkpoint — 10 December 2026: native indexed Greek array budget
 
 [Evidence](greek-indexed-native-array-budget-2026-12-10/README.md): exact-parent live Dailymotion, actual mixed success/error batch, silence/noise and restart with two records and identical batch export passed; five provider acquisition failures remain. Exact-parent summary still 3/6 structural, including both direct Greek near-copies and long Greek bounded synthesis failure. Candidate constrains native sentence array and reference counts against the existing target, and independently rejects schema-ignoring over-count replies. Ten new controls, 1364 selected local tests, two actual captured direct responses replayed and rejected. No fresh candidate inference or gate closure.
+
+
+## Continuation checkpoint — 10 December 2026: count-aware Greek direct grammar trial
+
+[Evidence](greek-direct-count-budget-2026-12-10/README.md): exact-parent real model still failed all Greek summaries, including direct outputs of 731/810 characters versus ceilings 654/644. The isolated count-aware schema trial mathematically bounds total joined prose and independently rejects ignored/saturated caps; exact source archive recovered and verified. 22 new local controls, 518 combined tests passed; both actual prior oversized responses rejected by new schema and validator. Path-scoped actual inference pending. Production and all release requirements unchanged; no semantic approval or gate closure.
