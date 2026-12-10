@@ -36,7 +36,7 @@ def test_one_bounded_generation_and_independent_saved_projection(monkeypatch, ca
     assert [c['phase'] for c in calls] == ['direct', 'unload']
     body = calls[0]['request']
     assert body['options'] == {'temperature': 0, 'num_ctx': 8192, 'num_predict': 1024, 'num_thread': 4}
-    assert body['format'] == evaluator.expected_indexed_greek_schema()
+    assert body['format'] == evaluator.expected_indexed_greek_schema(len(" ".join(part["text"] for part in source).strip()))
     assert body['format']['properties']['key_points']['items']['type'] == 'integer'
     assert calls[0]['timeout_seconds'] == 240
     chunks = e._summary_source_chunks(source, source_language='el')
@@ -126,3 +126,46 @@ def test_actual_full_copy_and_counterfactual_near_copy(monkeypatch, case_id, pos
     saved = {'summary': projected['summary'], 'key_points': projected['key_points'],
              'chapters': [{'start': source[0]['start'], 'title': title}]}
     assert not evaluator.indexed_greek_projection_preserved(case, chunks, effective, saved)
+
+
+@pytest.mark.parametrize('case_id', SOURCE_IDS)
+def test_native_array_budget_and_ignoring_runtime(monkeypatch, case_id):
+    # The exact fa95526 artifact returned 12/11 sentences (864/833 generated
+    # tokens). Both development inputs now admit at most seven sentences.
+    # The eight short sentences below are a synthetic response, not inference.
+    case = deepcopy(next(c for c in CASES if c['id'] == case_id))
+    source = case['segments']
+    before = deepcopy(source)
+    facts = ['Ο έλεγχος εκκρεμεί.', 'Η έγκριση εκκρεμεί.', 'Δεν έγινε παραγγελία.',
+             'Η προσφορά δεν πληρώθηκε.', 'Η ημερομηνία δεν αποφασίστηκε.',
+             'Το πρόγραμμα θα δημοσιευτεί.', 'Η ομάδα περιμένει απάντηση.',
+             'Ο εισηγητής δεν έχει απαντήσει.']
+    fields = {'sentences': facts, 'key_points': [1, 8], 'chapter_title': TITLE}
+    events = []
+    with pytest.raises(e.EnhancementError, match='too many indexed Greek'):
+        run_summary(monkeypatch, 'el', source, lambda phase, req: result(**fields), events)
+    assert [event['phase'] for event in events] == ['direct', 'unload']
+    schema = events[0]['request']['format']['properties']
+    assert schema['sentences']['maxItems'] == 7
+    assert schema['key_points']['maxItems'] == 7
+    assert schema['key_points']['items']['maximum'] == 7
+    assert 'Use at most 7 complete sentences' in events[0]['request']['messages'][0]['content']
+    assert len(' '.join(facts)) < len(' '.join(s['text'] for s in source)) * 3 // 4
+    chunks = e._summary_source_chunks(source, source_language='el')
+    effective = evaluator.effective_summary_requests(case, events, chunks)
+    assert effective is not None
+    hypothetical = {'summary': ' '.join(facts), 'key_points': [facts[0], facts[7]],
+                    'chapters': [{'start': source[0]['start'], 'title': TITLE}]}
+    assert not evaluator.indexed_greek_projection_preserved(case, chunks, effective, hypothetical)
+    tampered = deepcopy(events)
+    tampered[0]['request']['format']['properties']['sentences']['maxItems'] = 12
+    assert not evaluator.source_requests_preserve_source(case, chunks, tampered)
+    assert source == before
+
+
+@pytest.mark.parametrize('source_length,expected', [(600, 5), (708, 5), (709, 5), (710, 6),
+                                                     (859, 7), (872, 7), (1200, 8), (5000, 8)])
+def test_indexed_sentence_budget_boundaries(source_length, expected):
+    limit = e._greek_direct_sentence_limit(source_length)
+    assert limit == expected
+    assert e._greek_direct_indexed_schema(limit) == evaluator.expected_indexed_greek_schema(source_length)

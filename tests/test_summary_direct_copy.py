@@ -110,7 +110,7 @@ def test_english_direct_runtime_ignoring_bound_or_hitting_cap(monkeypatch, varia
 
 def test_greek_substantial_direct_uses_indexed_schema(monkeypatch):
     def respond(payload):
-        assert payload['response_schema'] == e._greek_direct_indexed_schema()
+        assert payload['response_schema'] == e._greek_direct_indexed_schema(e._greek_direct_sentence_limit(len(" ".join(part["text"] for part in GREEK).strip())))
         assert 'Read the whole transcript, including final decisions' in payload['messages'][0]['content']
         assert payload['num_predict'] == 1024
         return {'sentences': re.split(r'(?<=[.!?;;])\s+', GREEK[-1]['text']), 'key_points': [1],

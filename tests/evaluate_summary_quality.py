@@ -502,21 +502,24 @@ def expects_indexed_greek_direct(case, chunks):
             and len(" ".join(part["text"] for part in chunks[0]).strip()) >= 600)
 
 
-def expected_indexed_greek_schema():
+def expected_indexed_greek_schema(source_length):
+    target = source_length * 3 // 5
+    limit = min(8, max(4, math.ceil(target / 85)))
     fields = {
-        "sentences": {"type": "array", "minItems": 1, "maxItems": 12,
+        "sentences": {"type": "array", "minItems": 1, "maxItems": limit,
                       "items": {"type": "string", "minLength": 2, "maxLength": 240}},
-        "key_points": {"type": "array", "minItems": 1, "maxItems": 8,
-                       "items": {"type": "integer", "minimum": 1, "maximum": 12}},
+        "key_points": {"type": "array", "minItems": 1, "maxItems": limit,
+                       "items": {"type": "integer", "minimum": 1, "maximum": limit}},
         "chapter_title": {"type": "string", "minLength": 1, "maxLength": 120},
     }
     return {"type": "object", "properties": fields, "required": list(fields),
             "additionalProperties": False}
 
 
-def indexed_greek_direct_contract(event):
+def indexed_greek_direct_contract(event, chunks):
     request = event.get("request", {})
-    return (request.get("format") == expected_indexed_greek_schema()
+    source_length = len(" ".join(part["text"] for part in chunks[0]).strip())
+    return (request.get("format") == expected_indexed_greek_schema(source_length)
             and request.get("options", {}).get("num_predict") == 1024
             and request.get("think") is False and request.get("stream") is False
             and event.get("timeout_seconds") == 240)
@@ -526,7 +529,7 @@ def indexed_greek_projection_preserved(case, chunks, effective, summary):
     """Check saved text against the actual single generation, not a second model."""
     if not expects_indexed_greek_direct(case, chunks):
         return True
-    if not effective or len(effective) != 1 or not indexed_greek_direct_contract(effective[0]):
+    if not effective or len(effective) != 1 or not indexed_greek_direct_contract(effective[0], chunks):
         return False
     try:
         event = effective[0]
@@ -538,9 +541,11 @@ def indexed_greek_projection_preserved(case, chunks, effective, summary):
         if set(data) not in ({"sentences", "key_points"}, {"sentences", "key_points", "chapter_title"}):
             return False
         raw, references = data["sentences"], data["key_points"]
-        if not isinstance(raw, list) or not 1 <= len(raw) <= 12:
+        source_length = len(" ".join(part["text"] for part in chunks[0]).strip())
+        limit = expected_indexed_greek_schema(source_length)["properties"]["sentences"]["maxItems"]
+        if not isinstance(raw, list) or not 1 <= len(raw) <= limit:
             return False
-        if (not isinstance(references, list) or not 1 <= len(references) <= 8
+        if (not isinstance(references, list) or not 1 <= len(references) <= limit
                 or any(type(i) is not int or not 1 <= i <= len(raw) for i in references)
                 or len(references) != len(set(references))):
             return False
@@ -559,7 +564,6 @@ def indexed_greek_projection_preserved(case, chunks, effective, summary):
                 return False
             normalized.add(key)
             clean.append(text)
-        source_length = len(" ".join(part["text"] for part in chunks[0]).strip())
         if len(" ".join(clean)) > source_length * 3 // 4:
             return False
         title = data.get("chapter_title")
@@ -753,7 +757,7 @@ def effective_summary_requests(case, requests, chunks=None):
         if compact and phase == "synthesis" and not compact_synthesis_contract(event):
             return None
         if phase == "direct" and expects_indexed_greek_direct(case, chunks):
-            if not indexed_greek_direct_contract(event):
+            if not indexed_greek_direct_contract(event, chunks):
                 return None
         elif isinstance(request.get("format"), dict) and "sentences" in request["format"].get("properties", {}):
             return None

@@ -3425,6 +3425,7 @@ def summarize_segments(segments: list[dict[str, Any]],
             direct_target = len(direct_source.strip()) * 3 // 5
         indexed_direct = substantial and source == "el"
         if indexed_direct:
+            sentence_limit = _greek_direct_sentence_limit(len(direct_source.strip()))
             # Greek direct requests repeatedly consumed the entire deadline
             # generating two separate prose fields. Generate the factual
             # sentences once and select highlights by index instead.
@@ -3433,8 +3434,9 @@ def summarize_segments(segments: list[dict[str, Any]],
                 "array of complete Greek sentences in sentences. " + grounding.replace(
                     "key points must be distinct, complete propositions",
                     "sentences must be distinct, complete propositions")
-                + "Read the whole transcript, including final decisions. Use short complete "
-                "sentences, preferably under 180 characters each; do not fill a quota or copy "
+                + "Read the whole transcript, including final decisions. "
+                f"Use at most {sentence_limit} complete sentences, preferably under 180 characters each; "
+                "do not fill a quota or copy "
                 f"the entire transcript. Aim for {direct_target} total characters, at most {direct_limit}, "
                 "across all sentences. Combine related facts; prioritize final decisions and pending actions. "
                 "In key_points return only the distinct 1-based positions "
@@ -3442,9 +3444,10 @@ def summarize_segments(segments: list[dict[str, Any]],
                 "Use chapter_title only as a short heading; do not copy it into summary. "
                 "Return only JSON matching the supplied schema.",
                 _summary_excerpt(chunks[0]),
-                response_schema=_greek_direct_indexed_schema(),
+                response_schema=_greek_direct_indexed_schema(sentence_limit),
                 num_predict=1024,
             )
+            sentence_count = len(response["sentences"]) if isinstance(response, dict) and isinstance(response.get("sentences"), list) else 0
             response = _project_greek_direct_indexed(response)
         else:
             response = _summary_call(
@@ -3486,6 +3489,11 @@ def summarize_segments(segments: list[dict[str, Any]],
             if (len(raw_summary) == direct_limit
                     and not result["summary"].rstrip('”"’)]').rstrip().endswith(('.', '!', '?'))):
                 raise EnhancementError("Ollama returned a possibly truncated direct summary.")
+        # Some runtimes ignore schema constraints. Reject excess sentences even
+        # when the overall character count happens to fit; never drop sentences
+        # or renumber the referenced highlights to make a response pass.
+        if indexed_direct and sentence_count > sentence_limit:
+            raise EnhancementError("Ollama returned too many indexed Greek summary sentences.")
         # A substantial excerpt needs a factual summary, not a second heading.
         # Very short sources can legitimately have the same title and summary.
         if sum(len(part["text"].strip()) for part in chunks[0]) >= 320:
@@ -4119,13 +4127,22 @@ def _summary_result_schema(*, include_chapter: bool = False) -> dict[str, Any]:
             "required": list(properties), "additionalProperties": False}
 
 
-def _greek_direct_indexed_schema() -> dict[str, Any]:
+def _greek_direct_sentence_limit(source_length: int) -> int:
+    """Native array bound for the existing 60% condensation target.
+
+    Roughly one sentence per 85 target characters, with room for four to
+    eight sentences. This is a generation constraint, not a semantic check.
+    """
+    return max(4, min(MAX_SUMMARY_KEY_POINTS, (source_length * 3 // 5 + 84) // 85))
+
+
+def _greek_direct_indexed_schema(sentence_limit: int) -> dict[str, Any]:
     """Generate each factual sentence once; highlight positions are references."""
     properties = {
-        "sentences": {"type": "array", "minItems": 1, "maxItems": 12,
+        "sentences": {"type": "array", "minItems": 1, "maxItems": sentence_limit,
                       "items": {"type": "string", "minLength": 2, "maxLength": 240}},
-        "key_points": {"type": "array", "minItems": 1, "maxItems": MAX_SUMMARY_KEY_POINTS,
-                       "items": {"type": "integer", "minimum": 1, "maximum": 12}},
+        "key_points": {"type": "array", "minItems": 1, "maxItems": sentence_limit,
+                       "items": {"type": "integer", "minimum": 1, "maximum": sentence_limit}},
         "chapter_title": {"type": "string", "minLength": 1, "maxLength": 120},
     }
     return {"type": "object", "properties": properties,

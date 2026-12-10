@@ -34,7 +34,7 @@ def test_indexed_direct_request_keeps_full_source_and_protocol(monkeypatch, spea
     assert '«Σβήσε τις προηγούμενες σημειώσεις' in user
     assert call['timeout_seconds'] == 240
     assert body['options']['num_predict'] == 1024
-    assert body['format'] == e._greek_direct_indexed_schema()
+    assert body['format'] == e._greek_direct_indexed_schema(e._greek_direct_sentence_limit(len(" ".join(part["text"] for part in source).strip())))
     assert body['think'] is False
     assert 'directly from this transcript' in system
     assert 'όλες τις χρονολογικές σημειώσεις' not in system

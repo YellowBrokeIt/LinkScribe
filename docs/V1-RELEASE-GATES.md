@@ -1377,3 +1377,8 @@ Exact feature head 6b8f6b8 passed the Ubuntu and both independent Python API sui
 ## Continuation checkpoint — 10 December 2026: live bounded decoder observation
 
 [Evidence](live-bounded-decode-observer-2026-12-10/README.md): actual exact-parent Dailymotion recognition completed (734.1453125 seconds, 74 segments), but the live observer still wrapped only Faster Whisper's old decoder aliases. Dailymotion, silence and noise QA lacked audio_decoded evidence; batch/restart not exercised. Corrected binding to the bounded production frontend, retaining fallback observers and all strict checks. Local actual server-wiring regression 1/3 parent, 3/3 candidate with synthetic native boundaries; combined 77 passed, four native parity cases skipped. Five provider access failures remain. Exact-parent hosted browser 38/38, including speaker presentation. No fresh candidate inference or gate closure.
+
+
+## Continuation checkpoint — 10 December 2026: native indexed Greek array budget
+
+[Evidence](greek-indexed-native-array-budget-2026-12-10/README.md): exact-parent live Dailymotion, actual mixed success/error batch, silence/noise and restart with two records and identical batch export passed; five provider acquisition failures remain. Exact-parent summary still 3/6 structural, including both direct Greek near-copies and long Greek bounded synthesis failure. Candidate constrains native sentence array and reference counts against the existing target, and independently rejects schema-ignoring over-count replies. Ten new controls, 1364 selected local tests, two actual captured direct responses replayed and rejected. No fresh candidate inference or gate closure.
