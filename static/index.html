@@ -107,6 +107,9 @@
     .highlight-excerpt {border-left:3px solid var(--accent);padding:0 0 0 12px;margin:18px 0;min-width:0}
     .highlight-excerpt pre {white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.65;color:var(--text)}
     .highlight-excerpt .copy {max-width:100%;white-space:normal}
+    .highlight-turn {margin:12px 0;min-width:0}
+    .highlight-speaker {font-size:.82rem;color:var(--muted);white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 4px}
+    .highlight-turn pre {margin:0}
     .batch-list {display:grid; gap:9px; margin-top:15px}
     .batch-item {display:flex; justify-content:space-between; gap:12px; border:1px solid #35445e; border-radius:10px; padding:12px; font-size:12px}
     .batch-item > div {min-width:0; flex:1}
@@ -335,7 +338,7 @@
    target.textContent=lines.length?"Processing warnings\n"+lines.join("\n"):"";
  }
  function sourceTime(value){const total=Math.floor(value);return String(Math.floor(total/60)).padStart(2,"0")+":"+String(total%60).padStart(2,"0");}
- function renderHighlights(target,highlights,onSource){
+ function renderHighlights(target,highlights,segments,onSource){
    target.replaceChildren();target.hidden=!highlights;
    if(!highlights)return;
    const heading=document.createElement("h3");heading.textContent="Source highlights";
@@ -343,14 +346,31 @@
    const coverage=highlights.selected_segment_count===highlights.source_segment_count
      ? `All ${highlights.source_segment_count} source segments are included; no condensation was made.`
      : `${highlights.selected_segment_count} of ${highlights.source_segment_count} segments selected.`;
-   note.textContent=`${coverage} These are original transcript excerpts, not a complete summary. Excerpts may span speakers; open the source for speaker labels and context.`;
+   note.textContent=`${coverage} These are original transcript excerpts, not a complete summary. Saved speaker labels are shown separately where available; they are not verified identities. Open the source for context.`;
    target.append(heading,note);
    for(const excerpt of highlights.excerpts){
      const block=document.createElement("article");block.className="highlight-excerpt";
      const first=excerpt.segment_indices[0],last=excerpt.segment_indices[excerpt.segment_indices.length-1];
      const label=sourceTime(excerpt.start)+"–"+sourceTime(excerpt.end)+` · View source segments ${first+1}–${last+1}`;
      addButton(block,label,()=>onSource(first));
-     const text=document.createElement("pre");text.textContent=excerpt.text;block.appendChild(text);target.appendChild(block);
+     // Use the same saved source snapshot as the validated excerpt, never
+     // the editor's unsaved values or an inferred label. If the source data
+     // is absent or mismatched, retain the raw excerpt without attribution.
+     const turns=Array.isArray(segments)?excerpt.segment_indices.map(i=>segments[i]):[];
+     const bound=turns.length===excerpt.segment_indices.length&&
+       turns.every(s=>s&&typeof s.text==="string")&&turns.map(s=>s.text).join("\n")===excerpt.text;
+     if(bound&&turns.some(s=>typeof s.speaker==="string"&&s.speaker.trim())){
+       turns.forEach((segment,i)=>{
+         const turn=document.createElement("div");turn.className="highlight-turn";
+         const speaker=document.createElement("p");speaker.className="highlight-speaker";
+         speaker.textContent=`Source segment ${excerpt.segment_indices[i]+1} · ${typeof segment.speaker==="string"&&segment.speaker.trim()?"Speaker label: "+segment.speaker:"No speaker label"}`;
+         const text=document.createElement("pre");text.textContent=segment.text;
+         turn.append(speaker,text);block.appendChild(turn);
+       });
+     }else{
+       const text=document.createElement("pre");text.textContent=excerpt.text;block.appendChild(text);
+     }
+     target.appendChild(block);
    }
    if(highlights.warnings?.length){const warnings=document.createElement("p");warnings.className="input-note";warnings.textContent=highlights.warnings.join(" ");target.appendChild(warnings);}
  }
@@ -375,12 +395,12 @@
    $("result-actions").replaceChildren();
    if(job.library_id) addButton($("result-actions"),"Open in library / edit",()=>openEditor(job.library_id));
    $("summary-result").hidden=true;$("summary-result").textContent="";
-   renderHighlights($("highlights-result"),null,()=>{});
+   renderHighlights($("highlights-result"),null,[],()=>{});
    if((details.summary||details.highlights) && job.library_id){
      try {
        const record=await api(`/api/library/${encodeURIComponent(job.library_id)}`);
        if(resultJob!==job)return;
-       renderHighlights($("highlights-result"),record.highlights,index=>openEditor(job.library_id,index));
+       renderHighlights($("highlights-result"),record.highlights,record.segments,index=>openEditor(job.library_id,index));
        if(record.summary){const summary=record.summary;
          $("summary-result").textContent="SUMMARY DRAFT\n"+summary.summary+"\n\nKEY POINTS\n"+summary.key_points.map(p=>"• "+p).join("\n")+"\n\nCHAPTERS\n"+summary.chapters.map(c=>Math.floor(c.start/60)+":"+String(Math.floor(c.start%60)).padStart(2,"0")+"  "+c.title).join("\n");
          $("summary-result").hidden=false;
@@ -579,7 +599,7 @@
      $("editor").hidden=false;
      renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{summary:!!editing.summary,translation:Object.keys(editing.translations||{}).length>0,highlights:!!editing.highlights});
      renderWarnings($("editor-warnings"),editing.processing_metadata?.warnings);
-     renderHighlights($("editor-highlights-result"),editing.highlights,index=>{editorPage=Math.floor(index/perPage);showEditorPage();$("editor-rows").scrollIntoView({behavior:"smooth",block:"start"});});
+     renderHighlights($("editor-highlights-result"),editing.highlights,saved.segments,index=>{editorPage=Math.floor(index/perPage);showEditorPage();$("editor-rows").scrollIntoView({behavior:"smooth",block:"start"});});
      showEditorPage();$("editor").scrollIntoView({behavior:"smooth",block:"start"});
    }catch(e){if(session===editorSession)showStatus("Cannot open transcript",e.message,true,false);}
  }
@@ -597,7 +617,7 @@
      showEditorPage();
      renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{summary:!!saved.summary,translation:Object.keys(saved.translations||{}).length>0,highlights:!!saved.highlights});
      renderWarnings($("editor-warnings"),saved.processing_metadata?.warnings);
-     renderHighlights($("editor-highlights-result"),saved.highlights,index=>{editorPage=Math.floor(index/perPage);showEditorPage();$("editor-rows").scrollIntoView({behavior:"smooth",block:"start"});});
+     renderHighlights($("editor-highlights-result"),saved.highlights,saved.segments,index=>{editorPage=Math.floor(index/perPage);showEditorPage();$("editor-rows").scrollIntoView({behavior:"smooth",block:"start"});});
      $("editor-message").textContent="Source highlights saved. Review them with the full transcript.";
      if(resultJob?.library_id===id)await showResults({...resultJob,extras:{...resultJob.extras,highlights:!!saved.highlights}},false);
    }catch(e){if(editing?.id===id&&session===editorSession)$("editor-message").textContent="Could not create highlights: "+e.message;}
@@ -636,7 +656,7 @@
      if(!editing||editing.id!==id||session!==editorSession)return;
      renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{summary:!!saved.summary,translation:Object.keys(saved.translations||{}).length>0,highlights:!!saved.highlights});
      renderWarnings($("editor-warnings"),saved.processing_metadata?.warnings);
-     renderHighlights($("editor-highlights-result"),saved.highlights,index=>{editorPage=Math.floor(index/perPage);showEditorPage();$("editor-rows").scrollIntoView({behavior:"smooth",block:"start"});});
+     renderHighlights($("editor-highlights-result"),saved.highlights,saved.segments,index=>{editorPage=Math.floor(index/perPage);showEditorPage();$("editor-rows").scrollIntoView({behavior:"smooth",block:"start"});});
      rememberEditorSource(saved);
      if(revision!==editorRevision){
        editing.updated_at=saved.updated_at;editing.summary=saved.summary;editing.translations=saved.translations;editing.highlights=saved.highlights;editing.processing_metadata=saved.processing_metadata;

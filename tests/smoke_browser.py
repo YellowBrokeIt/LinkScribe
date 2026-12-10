@@ -10,7 +10,8 @@ for link/batch UI mechanics. --asr stub is an explicit, weaker alternative; it
 never claims real recognition. The actual HTTP routes, origin guard, queue,
 SQLite, exports, backup validation and browser JavaScript remain in use.
 --scope processing-warnings runs only the owned-caption warning/restart case
-and JavaScript-error check; it creates no speech fixture and performs no ASR.
+and JavaScript-error check; --scope highlight-speakers runs the owned-caption
+speaker presentation case. Neither scope creates speech or performs ASR.
 """
 from __future__ import annotations
 
@@ -39,6 +40,13 @@ FIXTURE_ID = "f" * 32
 SPEECH = ("Hello. This is a speech recognition test. We are speaking clear words "
           "for a local transcript. Please keep the recording private.")
 BASE_URL = "http://127.0.0.1:8765"
+HIGHLIGHT_SPEAKERS = [
+    {"start": 0.0, "end": 2.0, "text": 'The draft says "publish everything".\nThat is only an example.',
+     "speaker": 'Ομιλητής `Α` <img src=x onerror="window.highlightLabelExecuted=true">'},
+    {"start": 2.0, "end": 4.0, "text": "No speaker was identified for this segment."},
+    {"start": 4.0, "end": 6.0, "text": "Δεν εγκρίθηκε δημοσίευση. Keep the literal ``` fence.",
+     "speaker": "Ομιλητής Β"},
+]
 
 
 def serve(data_root: Path, asr: str) -> None:
@@ -66,6 +74,8 @@ def serve(data_root: Path, asr: str) -> None:
         time.sleep(1.8)  # Allow the actual polling UI to observe working state.
         if video_id == "QaFailure01":
             raise app.ReadableError("Controlled unavailable-caption fixture.")
+        if video_id == "QaSpeaker01":
+            return [dict(item) for item in HIGHLIGHT_SPEAKERS], "en"
         return [dict(item) for item in captions_fixture], "en"
 
     app._captions = captions
@@ -192,8 +202,11 @@ def run(args) -> int:
                                               "viewport": page.viewport_size})
 
             def check(name, action):
-                if args.scope == "processing-warnings" and name not in {
-                        "batch_processing_warnings_persist", "no_uncaught_javascript_errors"}:
+                scoped_checks = {
+                    "processing-warnings": {"batch_processing_warnings_persist", "no_uncaught_javascript_errors"},
+                    "highlight-speakers": {"highlight_speaker_presentation", "no_uncaught_javascript_errors"},
+                }
+                if args.scope in scoped_checks and name not in scoped_checks[args.scope]:
                     return
                 started = time.monotonic()
                 item = {"name": name, "status": "running"}
@@ -881,6 +894,69 @@ def run(args) -> int:
                 return {"deleted_live_result_and_editor": True}
             check("delete_current_result_clears_preview", delete_current_result)
 
+            def highlight_speaker_presentation():
+                from source_highlights import validate_highlights
+                fresh()
+                consent()
+                page.locator("#mode").select_option("captions")
+                page.locator("#url").fill("https://www.youtube.com/watch?v=QaSpeaker01")
+                page.locator("#highlights").check()
+                with page.expect_response(lambda r: r.url.endswith("/api/link") and r.request.method == "POST") as response:
+                    page.locator("#submit").click()
+                identifier = response.value.json()["id"]
+                endpoint = BASE_URL + "/api/library/" + identifier
+                expect(page.locator("#status-title")).to_have_text("Transcript created", timeout=20000)
+                expect(page.locator("#highlights-result")).to_be_visible()
+                record = context.request.get(endpoint).json()
+                assert record["segments"] == HIGHLIGHT_SPEAKERS
+                validate_highlights(record["highlights"], record["segments"])
+                def check_turns(selector, saved):
+                    section = page.locator(selector)
+                    turns = section.locator(".highlight-turn")
+                    expect(turns).to_have_count(len(saved["segments"]))
+                    for i, segment in enumerate(saved["segments"]):
+                        prefix = f"Source segment {i+1} · "
+                        label = prefix + ("Speaker label: " + segment["speaker"] if segment.get("speaker") else "No speaker label")
+                        assert turns.nth(i).locator(".highlight-speaker").text_content() == label
+                        assert turns.nth(i).locator("pre").text_content() == segment["text"]
+                    assert not section.locator("img,script").count()
+                    assert not page.evaluate("Boolean(window.highlightLabelExecuted)")
+                check_turns("#highlights-result", record)
+                markdown = download('#downloads a[href$="/download/highlights_md"]', "speaker-highlights.md")
+                md = markdown.read_text(encoding="utf-8")
+                assert "### Source segment 1" in md and "No speaker label." in md and "Ομιλητής Β" in md
+                json_path = download('#downloads a[href$="/download/highlights_json"]', "speaker-highlights.json")
+                assert json.loads(json_path.read_text(encoding="utf-8")) == record["highlights"]
+                page.locator("#highlights-result button").first.click()
+                expect(page.locator("#editor")).to_be_visible()
+                check_turns("#editor-highlights-result", record)
+                page.get_by_label("Speaker of segment 1", exact=True).fill("Edited speaker")
+                expect(page.locator("#editor-highlights")).to_be_disabled()
+                check_turns("#editor-highlights-result", record)  # Saved, not unsaved attribution.
+                page.locator("#editor-save").click()
+                expect(page.locator("#editor-message")).to_contain_text("Saved.")
+                expect(page.locator("#editor-highlights-result")).to_be_hidden()
+                expect(page.locator("#highlights-result")).to_be_hidden()
+                page.locator("#editor-highlights").click()
+                expect(page.locator("#editor-message")).to_contain_text("Source highlights saved")
+                edited = context.request.get(endpoint).json()
+                assert edited["segments"][0]["speaker"] == "Edited speaker"
+                assert edited["highlights"]["source_sha256"] != record["highlights"]["source_sha256"]
+                check_turns("#editor-highlights-result", edited)
+                expect(page.locator("#highlights-result")).to_be_visible()
+                check_turns("#highlights-result", edited)
+                page.set_viewport_size({"width": 390, "height": 844})
+                sizes = layout_sizes()
+                assert sizes["document"] <= sizes["viewport"] + 1, sizes
+                shot("highlight-speaker-attribution-mobile")
+                page.set_viewport_size({"width": 1440, "height": 1000})
+                page.locator("#editor-close").click()
+                return {"source": "owned labelled caption fixture, not acoustic speaker inference",
+                        "result_and_editor_turns": len(edited["segments"]),
+                        "literal_markup": "pass", "saved_edit_regeneration": "pass",
+                        "mobile_width": sizes["document"], "downloads": "pass"}
+            check("highlight_speaker_presentation", highlight_speaker_presentation)
+
             def javascript_errors():
                 assert not report["page_errors"], report["page_errors"]
                 return {"uncaught_page_exceptions": 0,
@@ -922,7 +998,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--asr", choices=("real", "stub"), default="real")
-    parser.add_argument("--scope", choices=("all", "processing-warnings"), default="all")
+    parser.add_argument("--scope", choices=("all", "processing-warnings", "highlight-speakers"), default="all")
     parser.add_argument("--server-python", help="Optional Python executable containing the app's dependencies.")
     parser.add_argument("--browser-executable", help="Optional existing Chromium executable.")
     parser.add_argument("--serve", type=Path, help=argparse.SUPPRESS)
@@ -932,8 +1008,8 @@ def main():
         return 0
     if args.output is None:
         parser.error("--output is required")
-    if args.scope == "processing-warnings" and args.asr != "stub":
-        parser.error("--scope processing-warnings requires --asr stub; this scope performs no ASR")
+    if args.scope != "all" and args.asr != "stub":
+        parser.error("Scoped caption-only QA requires --asr stub; these scopes perform no ASR")
     return run(args)
 
 

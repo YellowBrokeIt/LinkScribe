@@ -1367,3 +1367,8 @@ Exact feature head 6b8f6b8 passed the Ubuntu and both independent Python API sui
 ## Continuation checkpoint — 10 December 2026: Greek bounded synthesis experiment
 
 [Evidence](greek-window-synthesis-trial-2026-12-10/README.md): exact-parent real summary failed all three Greek cases. Actual captured long-case replay reproduced reduction failure and missing volunteer counts. Implemented an isolated two-window synthesis plus ID-selection experiment with per-note lexical count and quotation-context checks; 396 local summary controls passed including 23 new tests. Path-scoped actual-model trial uses the same pinned runtime and model. No production default change, fresh inference claim, semantic approval or gate closure.
+
+
+## Continuation checkpoint — 10 December 2026: source-highlight speaker attribution
+
+[Evidence](highlight-speaker-presentation-2026-12-10/README.md): actual Greek window trial failed after 234.025 seconds with a clipped correction, correctly rejected; no promotion. Exact-parent platform/browser/archive/fresh Linux/actual upload passed, summary 3/6 structural. Candidate preserves source-bound speaker turns in UI and Markdown, with literal labels and speech, explicit missing labels and unchanged canonical JSON. Local 120 tests + 24 subtests passed, new tests parent 3/5 vs candidate 5/5; real Chromium isolated renderer parent 4/5 vs candidate 5/5. Full HTTP/browser local execution administrator-blocked, new hosted check pending; no fresh native inference or release gate closure.

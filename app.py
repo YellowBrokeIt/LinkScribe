@@ -984,15 +984,40 @@ def _exports(record: dict[str, Any], *, requested: str | None = None,
             full_source = highlights["selected_segment_count"] == highlights["source_segment_count"]
             scope = ("The complete source is included; no condensation was made." if full_source
                      else "Selected excerpts may omit important context; read the full transcript.")
-            md = "# Source highlights\n\nVerbatim transcript excerpts. " + scope + "\n\nExcerpts may span speakers; consult the full transcript for speaker labels.\n"
-            for excerpt in highlights["excerpts"]:
-                md += f"\n## {_timecode(excerpt['start'], 'vtt')} – {_timecode(excerpt['end'], 'vtt')}\n\n"
+            md = ["# Source highlights\n\nVerbatim transcript excerpts. " + scope +
+                  "\n\nSpeaker labels, where saved, are shown separately from the spoken text. "
+                  "A label is not a verified identity.\n"]
+
+            def literal_block(text):
                 # A long-enough fence keeps arbitrary quoted Markdown as literal source text.
-                fence = "`" * max(3, max((len(match.group()) + 1 for match in re.finditer(r"`+", excerpt["text"])), default=3))
-                md += fence + "text\n" + excerpt["text"] + "\n" + fence + "\n"
+                fence = "`" * max(3, max((len(match.group()) + 1 for match in re.finditer(r"`+", text)), default=3))
+                return fence + "text\n" + text + "\n" + fence + "\n"
+
+            for excerpt in highlights["excerpts"]:
+                md.append(f"\n## {_timecode(excerpt['start'], 'vtt')} – {_timecode(excerpt['end'], 'vtt')}\n\n")
+                indices = excerpt["segment_indices"]
+                # _valid_highlights has already bound these indices and text to
+                # the exact saved segments, including speaker labels. Do not
+                # infer a label for another speaker or change the source JSON.
+                if any(segments[i].get("speaker", "").strip() for i in indices):
+                    for i in indices:
+                        segment = segments[i]
+                        md.append(f"### Source segment {i + 1}\n\n")
+                        speaker = segment.get("speaker", "")
+                        if speaker.strip():
+                            # Encode controls without rendering user-supplied Markdown/HTML.
+                            # A dynamic inline-code delimiter also handles literal backticks.
+                            label = json.dumps(speaker, ensure_ascii=False)
+                            ticks = "`" * (1 + max((len(m.group()) for m in re.finditer(r"`+", label)), default=0))
+                            md.append(f"Speaker label: {ticks} {label} {ticks}\n\n")
+                        else:
+                            md.append("No speaker label.\n\n")
+                        md.append(literal_block(segment["text"]) + "\n")
+                else:
+                    md.append(literal_block(excerpt["text"]))
             if highlights.get("warnings"):
-                md += "\n## Selection notes\n\n" + "\n".join("- " + warning for warning in highlights["warnings"]) + "\n"
-            contents["highlights.md"] = md.encode("utf-8")
+                md.append("\n## Selection notes\n\n" + "\n".join("- " + warning for warning in highlights["warnings"]) + "\n")
+            contents["highlights.md"] = "".join(md).encode("utf-8")
         if wants("highlights.json"):
             contents["highlights.json"] = json.dumps(highlights, ensure_ascii=False, indent=2, allow_nan=False).encode("utf-8")
     if export_notes and requested is None:
