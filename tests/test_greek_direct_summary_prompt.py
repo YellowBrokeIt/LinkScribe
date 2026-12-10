@@ -74,3 +74,17 @@ def test_native_indexed_prompt_budget(length, has_speakers):
                      'Όχι επανάληψη οδηγιών, τύπων JSON ή περιγραφών σχήματος',
                      'Μόνο JSON σύμφωνα με το σχήμα'):
         assert required in system
+
+
+@pytest.mark.parametrize('length', [600, 859, 872, 3200])
+def test_soft_average_budget_agrees_with_joined_target(length):
+    count = e._greek_direct_sentence_limit(length)
+    target, limit = length * 3 // 5, length * 3 // 4
+    average = (target - count + 1) // count
+    prompt = e._greek_direct_indexed_prompt(count, target, limit, has_speakers=True)
+    assert f'για {count}: μέσο {average} χαρακτήρες.' in prompt
+    assert 'κάτω από 180 χαρακτήρες' not in prompt
+    assert count * average + count - 1 <= target
+    assert len(prompt.encode()) <= 1800
+    # Still a soft instruction, not the previously failing native hard cap.
+    assert e._greek_direct_indexed_schema(count)['properties']['sentences']['items']['maxLength'] == 240

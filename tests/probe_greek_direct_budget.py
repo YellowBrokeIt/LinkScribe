@@ -64,7 +64,7 @@ def request_contract(case):
     target, limit = length * 3 // 5, length * 3 // 4
     prompt = e._greek_direct_indexed_prompt(maximum, target, limit,
         has_speakers=any(part.get('speaker') for part in chunks[0]))
-    old = 'ιδανικά κάτω από 180 χαρακτήρες.'
+    old = f'για {maximum}: μέσο {max(1, (target - maximum + 1) // maximum)} χαρακτήρες.'
     if prompt.count(old) != 1:
         raise ValueError('The bound production prompt changed.')
     prompt = prompt.replace(old, f'περίπου {len(speech.split()) * 3 // 5} λέξεις συνολικά.')

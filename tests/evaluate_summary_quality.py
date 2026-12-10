@@ -554,14 +554,19 @@ def observed_conditional_postponement_conflict(source, output):
                     or not all(re.fullmatch(r"\w+", word) for word in parts)
                     or set(parts) & {"δεν", "δε", "μη", "μην", "ούτε"}):
                 continue
+            variants = {condition}
+            tokens = condition.split()
+            if len(tokens) >= 3 and tokens[-2] in {"τη", "την", "τον", "το", "τις", "τους", "τα"}:
+                variants.add(" ".join(tokens[:-2] + tokens[-1:]))
             for subject_text in {subject, " ".join(parts[:2])}:
                 for conjunction in ("αν", "εάν"):
-                    before = f"{conjunction} {condition}, {subject_text} {past}"
-                    after = f"{subject_text} {past} {conjunction} {condition}"
-                    for sentence in output_sentences:
-                        text = sentence.removesuffix(".")
-                        if text in {before, after} or text.endswith((", " + after, " και " + after)):
-                            return True
+                    for variant in variants:
+                        before = f"{conjunction} {variant}, {subject_text} {past}"
+                        after = f"{subject_text} {past} {conjunction} {variant}"
+                        for sentence in output_sentences:
+                            text = sentence.removesuffix(".")
+                            if text in {before, after} or text.endswith(tuple(prefix + form for prefix in (", ", " και ") for form in (before, after))):
+                                return True
     return False
 
 

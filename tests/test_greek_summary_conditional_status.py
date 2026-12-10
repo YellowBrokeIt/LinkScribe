@@ -85,3 +85,44 @@ def test_explicit_same_condition_only(source, output, rejected):
     else:
         e._reject_greek_conditional_postponement(source, output)
     assert evaluator.observed_conditional_postponement_conflict(source, output) is rejected
+
+
+# Actual f38afb3 QA run 48592275909, artifact 16430446039, workshop
+# response content SHA256 42d84682a8948162a809d9c41b4536229471e297142722d0e5e948bca21bbf26.
+# Full response was already rejected for aggregate length; the same false
+# status must not pass merely because a future response is shorter.
+OBSERVED_CLAUSE = ('Η προσφορά δεν έχει πληρωθεί, και αν ο προμηθευτής δεν επιβεβαιώσει '
+                   'διαθεσιμότητα, η παράδοση των δύο ποδηλάτων αναβλήθηκε.')
+
+
+@pytest.mark.parametrize('output,rejected', [
+    (OBSERVED_CLAUSE, True),
+    (BAD.replace('τη διαθεσιμότητα', 'διαθεσιμότητα'), True),
+    (OBSERVED_CLAUSE.replace('αναβλήθηκε', 'θα αναβληθεί'), False),
+    (OBSERVED_CLAUSE.replace('δεν επιβεβαιώσει', 'επιβεβαιώσει'), False),
+    (OBSERVED_CLAUSE.replace('προμηθευτής', 'πελάτης'), False),
+    (OBSERVED_CLAUSE.replace('διαθεσιμότητα', 'τιμή'), False),
+    (OBSERVED_CLAUSE.replace('αναβλήθηκε', 'δεν αναβλήθηκε'), False),
+    (OBSERVED_CLAUSE.replace('αναβλήθηκε.', 'αναβλήθηκε;'), False),
+    ('«' + OBSERVED_CLAUSE + '»', False),
+])
+def test_observed_article_omission_and_conditional_order(output, rejected):
+    if rejected:
+        with pytest.raises(e.EnhancementError, match='conditional postponement'):
+            e._reject_greek_conditional_postponement(SOURCE, output)
+    else:
+        e._reject_greek_conditional_postponement(SOURCE, output)
+    assert evaluator.observed_conditional_postponement_conflict(SOURCE, output) is rejected
+
+
+def test_shortened_actual_clause_cannot_pass_direct_admission(monkeypatch):
+    # Counterfactual shorter output containing the unmodified observed clause.
+    fields = {'sentences': [OBSERVED_CLAUSE], 'key_points': [1], 'chapter_title': 'Παράδοση'}
+    events = []
+    with pytest.raises(e.EnhancementError, match='conditional postponement'):
+        run_summary(monkeypatch, 'el', CASE['segments'], lambda *_: result(**fields), events)
+    assert [event['phase'] for event in events] == ['direct', 'unload']
+    chunks = e._summary_source_chunks(CASE['segments'], source_language='el')
+    hypothetical = {'summary': OBSERVED_CLAUSE, 'key_points': [OBSERVED_CLAUSE],
+                    'chapters': [{'start': CASE['segments'][0]['start'], 'title': 'Παράδοση'}]}
+    assert not evaluator.indexed_greek_projection_preserved(CASE, chunks, events[:1], hypothetical)

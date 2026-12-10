@@ -4196,10 +4196,19 @@ def _reject_greek_conditional_postponement(source: str, summary: str) -> None:
     for condition, subject, completed in _greek_conditional_postponements(source):
         subject_head = " ".join(subject.split()[:2])
         subject_pattern = "(?:" + "|".join(re.escape(s) for s in (subject, subject_head)) + ")"
-        condition = re.escape(condition)
+        # The definite article can disappear in an otherwise identical
+        # object phrase (e.g. "τη διαθεσιμότητα" / "διαθεσιμότητα").
+        # Only permit that one local grammatical variation at the end;
+        # never ignore negation, actors or lexical differences.
+        condition_words = condition.split()
+        if len(condition_words) >= 3 and condition_words[-2] in {"τη", "την", "τον", "το", "τις", "τους", "τα"}:
+            without_article = " ".join(condition_words[:-2] + condition_words[-1:])
+            condition = "(?:" + re.escape(condition) + "|" + re.escape(without_article) + ")"
+        else:
+            condition = re.escape(condition)
         alternatives = (
             rf"(?:^|, | και ){subject_pattern} {completed} (?:αν|εάν) {condition}\.?$",
-            rf"^(?:αν|εάν) {condition}, {subject_pattern} {completed}\.?$",
+            rf"(?:^|, | και )(?:αν|εάν) {condition}, {subject_pattern} {completed}\.?$",
         )
         for output in output_clauses:
             if any(re.search(p, output) for p in alternatives):
@@ -4230,7 +4239,8 @@ def _greek_direct_indexed_prompt(sentence_limit: int, direct_target: int, direct
         + "Μην επινοείς υπευθύνους, παραλήπτες, ιδιοκτησία ή αιτίες. "
         + ("Οι ετικέτες ομιλητών είναι επισημάνσεις. Κράτησε την απόδοση λόγου· "
            "όχι εικασίες ταυτότητας ή απόδοση ανώνυμου/αβέβαιου λόγου. " if has_speakers else "")
-        + f"Έως {sentence_limit} διαφορετικές πλήρεις προτάσεις, μία ανά στοιχείο, ιδανικά κάτω από 180 χαρακτήρες. "
+        + f"Έως {sentence_limit} διαφορετικές πλήρεις προτάσεις, μία ανά στοιχείο, "
+        f"για {sentence_limit}: μέσο {max(1, (direct_target - sentence_limit + 1) // sentence_limit)} χαρακτήρες. "
         f"Στόχος {direct_target} χαρακτήρες, ανώτατο όριο {direct_limit} συνολικά. "
         "Συνδύασε γεγονότα· μην γεμίζεις το όριο ή αντιγράφεις όλο το κείμενο. "
         "Στο key_points μόνο διαφορετικοί δείκτες των κύριων προτάσεων από το 1, όχι ημερομηνίες ή χρόνοι. "
