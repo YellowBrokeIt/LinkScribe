@@ -1118,6 +1118,28 @@ def synthesis_inputs_preserved(chunks, effective):
             if len(candidate.encode("utf-8")) <= budget:
                 joined = candidate
                 whole_closing = True
+        if whole_closing and any(event["request"].get("format") == expected_english_fact_schema(event["phase"])
+                                 for event in effective[:cursor] if event["phase"] in {"map", "reduce"}):
+            # Independently reconstruct the complete earlier count contrast.
+            # The exact existing notes and closing evidence remain mandatory.
+            cardinal = r"(?:[0-9]{1,6}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)"
+            matches = []
+            indices = [part["source_index"] for group in chunks for part in group]
+            for group in chunks[:-1]:
+                for part in group:
+                    speech = part["text"]
+                    if indices.count(part["source_index"]) != 1 or any(mark in speech for mark in '«»“”„‟"'):
+                        continue
+                    for sentence in re.findall(r"\S.*?[.!?;…](?=\s|$)", speech, re.S):
+                        if (sentence[0].isupper() and sentence.endswith(".") and not sentence.endswith("..")
+                                and speech.count(sentence) == 1 and re.search(
+                                    rf"\b{cardinal} (?:definite|confirmed) offers? and {cardinal} expressions? of interest\b", sentence, re.I)):
+                            matches.append((part, sentence))
+            if len(matches) == 1:
+                part, sentence = matches[0]
+                addition = "\n\n[Src] " + expected_source_request([{**part, "text": sentence}])
+                if sentence.casefold() not in joined.casefold() and len((joined + addition).encode("utf-8")) <= budget:
+                    joined += addition
         if not whole_closing and selected:
             # Independently reconstruct the sole permitted additional source
             # sentence from the retained maps, with exact UTF-8 accounting.

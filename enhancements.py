@@ -3851,6 +3851,9 @@ def summarize_segments(segments: list[dict[str, Any]],
     synthesis_input, has_closing_source = _summary_synthesis_input(notes, chunks[-1])
     if compact_mode and not has_closing_source:
         synthesis_input = _supplement_compact_qualification(notes, selected_contexts)
+    extra_source = False
+    if fact_mode and has_closing_source:
+        synthesis_input, extra_source = _supplement_english_count_contrast(synthesis_input, chunks)
     source_rule = ("chronological notes and the original closing transcript excerpt. "
                    "The closing excerpt repeats source material, not a separate event. "
                    "Use its exact statements to correct any conflicting notes, particularly "
@@ -3863,6 +3866,9 @@ def summarize_segments(segments: list[dict[str, Any]],
         "strictly based on all supplied " + source_rule
         + grounding + "Return only JSON matching the supplied schema."
     )
+    if extra_source:
+        synthesis_system += (" [Src] marks an earlier verbatim transcript excerpt, not a new event. "
+                             "Preserve the distinction between definite offers and expressions of interest. ")
     if source == "el":
         synthesis_system = _greek_synthesis_prompt(
             has_closing_source=has_closing_source,
@@ -3958,6 +3964,40 @@ def _summary_synthesis_input(notes: list[str], closing_group: list[dict[str, Any
     if len(candidate.encode("utf-8")) <= MAX_SUMMARY_INPUT_BYTES:
         return candidate, True
     return joined, False
+
+
+def _supplement_english_count_contrast(text: str, chunks: list[list[dict[str, Any]]]) -> tuple[str, bool]:
+    """Use spare final-input bytes for one omitted, exact count contrast.
+
+    Structured English maps can omit definite offers versus expressions of
+    interest. Retain the complete earlier sentence with its source timestamp
+    and speaker, without replacing notes or the original closing excerpt.
+    Only an unambiguous whole, unquoted segment can supply the addition.
+    """
+    number = r"(?:[0-9]{1,6}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)"
+    pattern = re.compile(rf"\b{number} (?:definite|confirmed) offers? and {number} expressions? of interest\b", re.I)
+    indices = Counter(part["source_index"] for group in chunks for part in group)
+    candidates = []
+    for group in chunks[:-1]:
+        for part in group:
+            speech = part["text"]
+            if indices[part["source_index"]] != 1 or re.search(r'[«»“”„‟"]', speech):
+                continue
+            for match in re.finditer(r"\S.*?[.!?;…](?=\s|$)", speech, re.S):
+                sentence = match.group()
+                if (sentence[0].isupper() and sentence.endswith(".")
+                        and not sentence.endswith("..") and pattern.search(sentence)
+                        and speech.count(sentence) == 1):
+                    candidates.append((part, sentence))
+    if len(candidates) != 1:
+        return text, False
+    part, sentence = candidates[0]
+    if sentence.casefold() in text.casefold():
+        return text, False
+    addition = "\n\n[Src] " + _summary_prefix(part) + sentence
+    if len((text + addition).encode("utf-8")) > MAX_SUMMARY_INPUT_BYTES:
+        return text, False
+    return text + addition, True
 
 
 def _supplement_compact_qualification(notes: list[str],
