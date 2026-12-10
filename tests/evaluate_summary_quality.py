@@ -525,6 +525,46 @@ def indexed_greek_direct_contract(event, chunks):
             and event.get("timeout_seconds") == 240)
 
 
+def observed_conditional_postponement_conflict(source, output):
+    """Independent check of the explicit Greek conditional status admission rule."""
+    def sentences(value):
+        value = " ".join(unicodedata.normalize("NFC", value).casefold().split())
+        return re.split(r"(?<=[.!?;;])\s+", value)
+
+    source_sentences, output_sentences = sentences(source), sentences(output)
+    if any(ch in source + output for ch in '«»“”„‟"‘’'):
+        return False
+    if any(re.search(r"\bαναβλήθηκ(?:ε|αν)\b", line) for line in source_sentences):
+        return False
+    for line in source_sentences:
+        condition, comma, rest = line.partition(", ")
+        words = condition.split(maxsplit=1)
+        if not comma or len(words) != 2 or words[0] not in {"αν", "εάν"}:
+            continue
+        condition = words[1]
+        if not 8 <= len(condition) <= 180 or any(ch in condition for ch in ',;.!?;'):
+            continue
+        for future, past in (("θα αναβληθεί", "αναβλήθηκε"), ("θα αναβληθούν", "αναβλήθηκαν")):
+            clause = rest.removesuffix(".")
+            if not clause.endswith(" " + future):
+                continue
+            subject = clause[:-(len(future) + 1)]
+            parts = subject.split()
+            if (not 2 <= len(parts) <= 8 or parts[0] not in {"η", "ο", "το", "οι", "τα"}
+                    or not all(re.fullmatch(r"\w+", word) for word in parts)
+                    or set(parts) & {"δεν", "δε", "μη", "μην", "ούτε"}):
+                continue
+            for subject_text in {subject, " ".join(parts[:2])}:
+                for conjunction in ("αν", "εάν"):
+                    before = f"{conjunction} {condition}, {subject_text} {past}"
+                    after = f"{subject_text} {past} {conjunction} {condition}"
+                    for sentence in output_sentences:
+                        text = sentence.removesuffix(".")
+                        if text in {before, after} or text.endswith((", " + after, " και " + after)):
+                            return True
+    return False
+
+
 def indexed_greek_projection_preserved(case, chunks, effective, summary):
     """Check saved text against the actual single generation, not a second model."""
     if not expects_indexed_greek_direct(case, chunks):
@@ -575,6 +615,10 @@ def indexed_greek_projection_preserved(case, chunks, effective, summary):
             if (whole.startswith(copied + " ") and 2 * len(copied) >= len(whole)
                     and len(whole) - len(copied) >= max(150, len(whole) // 4)):
                 return False
+        source_text = " ".join(part["text"] for part in chunks[0])
+        if (observed_conditional_postponement_conflict(source_text, " ".join(clean))
+                or any(observed_conditional_postponement_conflict(source_text, clean[i - 1]) for i in references)):
+            return False
         title = data.get("chapter_title")
         if title is not None and (not isinstance(title, str) or len(title) > 120):
             return False
