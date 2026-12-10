@@ -167,15 +167,17 @@ def array_evidence(audio):
             "pcm_sha256": hashlib.sha256(raw).hexdigest()}
 
 
-def observe_audio_decode(module, event, on_decoded=None):
+def observe_audio_decode(module, event, on_decoded=None, *, attribute="decode_audio"):
     """Measure the actual production decoder's return value without replacing it."""
-    original = module.decode_audio
+    original = getattr(module, attribute)
     signature = inspect.signature(original)
+    input_parameter = next(iter(signature.parameters))
 
-    def observed_decode(input_file, *args, **kwargs):
-        arguments = signature.bind(input_file, *args, **kwargs)
+    def observed_decode(*args, **kwargs):
+        arguments = signature.bind(*args, **kwargs)
         arguments.apply_defaults()
-        audio = original(input_file, *args, **kwargs)
+        input_file = arguments.arguments[input_parameter]
+        audio = original(*args, **kwargs)
         rate = arguments.arguments["sampling_rate"]
         channels = audio if isinstance(audio, tuple) else (audio,)
         counts = [len(channel) for channel in channels]
@@ -188,7 +190,7 @@ def observe_audio_decode(module, event, on_decoded=None):
             on_decoded(input_file, audio, rate)
         return audio
 
-    module.decode_audio = observed_decode
+    setattr(module, attribute, observed_decode)
 
 
 def observe_speech_selection(module, event, current_job):
@@ -557,13 +559,14 @@ def serve(data_root, events_path, diagnose_tail=False):
             "audio_sha256": digest(input_file), "decoded_duration_seconds": len(audio) / rate,
             "model": getattr(context, "model", None), "requested_language": getattr(context, "language", None)}
 
-    # Observe the app's explicit decode and the model's fallback decode alias.
+    # Observe the bounded production frontend and both legacy fallback aliases.
     # The normal app passes the identical array; no second decode is allowed.
     import onnxruntime
     onnxruntime.disable_telemetry_events()
     whisper_module = importlib.import_module("faster_whisper.transcribe")
     audio_module = importlib.import_module("faster_whisper.audio")
     vad_module = importlib.import_module("faster_whisper.vad")
+    observe_audio_decode(app, event, retain_tail, attribute="_decode_bounded_audio")
     observe_audio_decode(audio_module, event, retain_tail)
     observe_audio_decode(whisper_module, event, retain_tail)
     observe_speech_selection(whisper_module, event, lambda: getattr(context, "job_id", None))

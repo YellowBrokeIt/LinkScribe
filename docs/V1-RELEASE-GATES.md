@@ -1372,3 +1372,8 @@ Exact feature head 6b8f6b8 passed the Ubuntu and both independent Python API sui
 ## Continuation checkpoint — 10 December 2026: source-highlight speaker attribution
 
 [Evidence](highlight-speaker-presentation-2026-12-10/README.md): actual Greek window trial failed after 234.025 seconds with a clipped correction, correctly rejected; no promotion. Exact-parent platform/browser/archive/fresh Linux/actual upload passed, summary 3/6 structural. Candidate preserves source-bound speaker turns in UI and Markdown, with literal labels and speech, explicit missing labels and unchanged canonical JSON. Local 120 tests + 24 subtests passed, new tests parent 3/5 vs candidate 5/5; real Chromium isolated renderer parent 4/5 vs candidate 5/5. Full HTTP/browser local execution administrator-blocked, new hosted check pending; no fresh native inference or release gate closure.
+
+
+## Continuation checkpoint — 10 December 2026: live bounded decoder observation
+
+[Evidence](live-bounded-decode-observer-2026-12-10/README.md): actual exact-parent Dailymotion recognition completed (734.1453125 seconds, 74 segments), but the live observer still wrapped only Faster Whisper's old decoder aliases. Dailymotion, silence and noise QA lacked audio_decoded evidence; batch/restart not exercised. Corrected binding to the bounded production frontend, retaining fallback observers and all strict checks. Local actual server-wiring regression 1/3 parent, 3/3 candidate with synthetic native boundaries; combined 77 passed, four native parity cases skipped. Five provider access failures remain. Exact-parent hosted browser 38/38, including speaker presentation. No fresh candidate inference or gate closure.
