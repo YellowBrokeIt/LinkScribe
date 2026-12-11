@@ -252,6 +252,32 @@ def expected_permission_count_contrast(excerpt):
             and bool(re.search(r"(?<!\w)(?:δε|δεν)\s+\w+(?:\s+\w+){0,3}\s+απάντηση(?!\w)", normalized)))
 
 
+def expected_availability_count_contrast(excerpt):
+    """Independent lexical recognition of selected confirmed/pending headcounts."""
+    if not excerpt.endswith(".") or any(mark in excerpt for mark in '«»“”„‟"‘'):
+        return False
+    clauses = unicodedata.normalize("NFC", excerpt).lower()[:-1].split(".")
+    if len(clauses) != 2 or not clauses[1] or not clauses[1][0].isspace():
+        return False
+    first, second = [clause.split() for clause in clauses]
+    numbers = set("ένας μία μια ένα δύο δυο τρεις τρία τέσσερις τέσσερα πέντε έξι επτά οκτώ εννέα δέκα".split())
+    def count(word):
+        return word in numbers or bool(re.fullmatch(r"[1-9][0-9]{0,2}", word))
+    if len(first) < 6 or len(second) < 7 or not count(first[0]) or not count(second[1]):
+        return False
+    if first[1] not in {"εθελοντές", "εθελοντες", "εθελόντριες", "μέλη", "άτομα", "συμμετέχοντες", "συμμετέχουσες"} or second[0] not in {"άλλοι", "άλλες", "άλλα"}:
+        return False
+    a, b = first[2:], second[2:]
+    if a and a[0] == "είχαν": a = a[1:]
+    if b and b[0] == "είχαν": b = b[1:]
+    if (len(a) < 4 or a[:2] != ["επιβεβαιώσει", "ότι"] or a[2] not in {"μπορούσαν", "μπορούν", "θα"}
+            or a[3] in {"δεν", "μη", "μην"} or b[:4] != ["εκφράσει", "ενδιαφέρον", "αλλά", "δεν"]):
+        return False
+    b = b[4:]
+    if b and b[0] == "είχαν": b = b[1:]
+    return bool(b and b[0] == "απαντήσει" and not re.search(r"[!?;\n]", excerpt))
+
+
 def compact_note_at_unfinished_limit(note):
     return (len(note) == 220 and not note.rstrip().rstrip('»”\"’)]').endswith(('.', '!', '?', ';', '…')))
 
@@ -1103,7 +1129,8 @@ def synthesis_inputs_preserved(chunks, effective):
                     or not excerpt.endswith(".") or excerpt.endswith("..")
                     or any(char in original for char in '«»“”„‟"‘')):
                 continue
-            if expected_permission_count_contrast(excerpt):
+            if (expected_permission_count_contrast(excerpt)
+                    or expected_availability_count_contrast(excerpt)):
                 retained.add(note)
             amounts = set()
             for match in re.finditer(r"(?<![\w€$£])([€$£])[ \u00a0\u202f]{0,3}([0-9]+)(?:[.,]([0-9]{1,2}))?(?!\w|[.,][0-9])", excerpt):

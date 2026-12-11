@@ -3974,7 +3974,8 @@ def summarize_segments(segments: list[dict[str, Any]],
             if counts[note] == bindings[note] == 1
             and (_qualified_financial_source_note(excerpt, original)
                  or _corrected_schedule_source_note(excerpt, original)
-                 or _permission_count_source_note(excerpt, original))
+                 or _permission_count_source_note(excerpt, original)
+                 or _availability_count_source_note(excerpt, original))
         )
 
     reduction_rounds = 0
@@ -4916,6 +4917,27 @@ def _permission_count_source_note(excerpt: str, original: str) -> bool:
             and bool(re.search(r"(?<!\w)(?:άδεια|άδειες|συγκατάθεση)(?!\w)", text))
             and bool(re.search(r"(?<!\w)(?:άρνηση|αρνήσεις|απορρίφθηκ\w*)(?!\w)", text))
             and bool(re.search(r"(?<!\w)(?:δεν|δε)\s+\w+(?:\s+\w+){0,3}\s+απάντηση(?!\w)", text)))
+
+
+def _availability_count_source_note(excerpt: str, original: str) -> bool:
+    """Protect selected, exact Greek confirmed-versus-pending headcounts.
+
+    This is deliberately narrow: two adjacent complete, unquoted sentences
+    with explicit positive confirmation and a distinct group still awaiting
+    a response. Do not infer availability from an expression of interest.
+    No generated note, speaker metadata or inferred number is admitted.
+    """
+    if (not excerpt or original.count(excerpt) != 1
+            or re.search(r'[«»“”„‟"‘]', original)
+            or not excerpt.endswith(".") or excerpt.endswith("..")):
+        return False
+    text = unicodedata.normalize("NFC", excerpt).lower()
+    count = r"(?:[1-9][0-9]{0,2}|ένας|μία|μια|ένα|δύο|δυο|τρεις|τρία|τέσσερις|τέσσερα|πέντε|έξι|επτά|οκτώ|εννέα|δέκα)"
+    return bool(re.fullmatch(
+        rf"{count}\s+(?:εθελοντ[έε]ς|εθελόντριες|μέλη|άτομα|συμμετέχοντες|συμμετέχουσες)\s+"
+        r"(?:είχαν\s+)?επιβεβαιώσει\s+ότι\s+(?:μπορούσαν|μπορούν|θα)\s+(?!δεν\b|μη\b|μην\b)[^.!?;\n]+\.\s+"
+        rf"(?:άλλοι|άλλες|άλλα)\s+{count}\s+(?:είχαν\s+)?εκφράσει\s+ενδιαφέρον\s+"
+        r"αλλά\s+δεν\s+(?:είχαν\s+)?απαντήσει(?:\s+[^.!?;\n]+)?\.", text))
 
 
 def _compact_selected_note_text(note: str) -> str:
