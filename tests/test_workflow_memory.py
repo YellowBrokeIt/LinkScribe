@@ -154,3 +154,65 @@ def test_system_sampling_failure_does_not_forge_complete_host_measurement():
     assert report["system_memory"]["measurement_complete"] is False
     assert report["system_memory"]["errors"] == ['OSError']
     assert report["system_memory"]["sample_count"] == 1
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux cgroup namespace paths")
+def test_shared_cgroup_memory_reads_visible_ancestor_and_not_host(tmp_path):
+    from smoke_full_local_workflow import shared_cgroup_memory, record_cgroup_memory
+    proc = tmp_path / 'proc'
+    mount = tmp_path / 'mount'
+    leaf = mount / 'job'
+    leaf.mkdir(parents=True)
+    for directory, limit, current in ((mount, '1000', '850'), (leaf, 'max', '400')):
+        (directory / 'memory.max').write_text(limit)
+        (directory / 'memory.current').write_text(current)
+    for pid in (42, 43):
+        p = proc / str(pid)
+        (p / 'ns').mkdir(parents=True)
+        (p / 'ns/mnt').symlink_to('mnt:[1]')
+        (p / 'ns/cgroup').symlink_to('cgroup:[2]')
+        (p / 'root').mkdir()
+        (p / 'root/cg').symlink_to(mount, target_is_directory=True)
+        (p / 'cgroup').write_text('0::/tenant/job\n')
+        (p / 'mountinfo').write_text('1 2 0:1 /tenant /cg rw - cgroup2 cgroup rw\n')
+    sample = shared_cgroup_memory([42, 43, 42], proc)
+    assert sample['leaf_current_bytes'] == 400
+    assert sample['visible_limit_bytes'] == 1000
+    assert sample['visible_headroom_bytes'] == 150
+    state = {}
+    record_cgroup_memory(state, sample, 0)
+    (mount / 'memory.current').write_text('990')
+    (leaf / 'memory.current').write_text('500')
+    record_cgroup_memory(state, shared_cgroup_memory([42, 43], proc), 1)
+    assert state['peak_leaf_sample']['leaf_current_bytes'] == 500
+    assert state['min_headroom_sample']['visible_headroom_bytes'] == 10
+    assert not state['scope_or_limit_changed']
+    (mount / 'memory.max').write_text('950')
+    record_cgroup_memory(state, shared_cgroup_memory([42, 43], proc), 2)
+    assert state['scope_or_limit_changed']
+    assert state['min_headroom_sample']['visible_headroom_bytes'] == -40
+    (proc / '43/cgroup').write_text('0::/tenant/other\n')
+    with pytest.raises(ValueError, match='do not share'):
+        shared_cgroup_memory([42, 43], proc)
+    (proc / '42/cgroup').write_text('0::/tenant/../escape\n')
+    with pytest.raises(ValueError, match='safe unified'):
+        shared_cgroup_memory([42], proc)
+    (proc / '42/cgroup').write_text('0::/tenant/job\n')
+    (leaf / 'memory.current').unlink()
+    with pytest.raises(OSError):
+        shared_cgroup_memory([42], proc)
+
+
+def test_cgroup_snapshot_is_separate_and_requires_every_sample():
+    sampler = object.__new__(ProcessMemory)
+    sampler.lock = threading.Lock()
+    sampler.state = {'sample_count': 2, 'endpoint_verified': True, 'sampler_stopped': True,
+                     'errors': [], 'pss_available_for_every_sample': True,
+                     'cgroup_memory': {'sample_count': 1, 'errors': []}}
+    assert sampler.snapshot()['measurement_complete'] is True
+    assert sampler.snapshot()['cgroup_memory']['measurement_complete'] is False
+    sampler.state['cgroup_memory']['sample_count'] = 2
+    assert sampler.snapshot()['cgroup_memory']['measurement_complete'] is True
+    assert not sampler.snapshot()['cgroup_memory']['whole_machine_fit_approved']
+    sampler.state['cgroup_memory']['scope_or_limit_changed'] = True
+    assert not sampler.snapshot()['cgroup_memory']['measurement_complete']

@@ -14,7 +14,7 @@ import hashlib
 import json
 import math
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import sys
 import threading
 import time
@@ -110,6 +110,89 @@ def record_system_memory(state, virtual, swap, elapsed):
         state["max_swap_used_sample"] = sample
 
 
+def shared_cgroup_memory(pids, proc_root=Path('/proc')):
+    """Read the common v2 leaf and visible ancestor limits, never host RAM.
+
+    Different/migrated memberships or inaccessible namespaces are unavailable,
+    not zero usage. The mounted hierarchy may hide ancestor constraints.
+    """
+    pids = sorted(set(pids))
+    if not pids:
+        raise ValueError('No measured processes.')
+    processes = [proc_root / str(pid) for pid in pids]
+    scopes = {(os.readlink(p / 'ns/mnt'), os.readlink(p / 'ns/cgroup'),
+               (p / 'cgroup').read_text()) for p in processes}
+    if len(scopes) != 1:
+        raise ValueError('Measured processes do not share one cgroup namespace and membership.')
+    mount_ns, group_ns, membership = scopes.pop()
+    groups = [line[3:] for line in membership.splitlines() if line.startswith('0::')]
+    if len(groups) != 1 or not groups[0].startswith('/') or '..' in groups[0].split('/'):
+        raise ValueError('No safe unified cgroup membership.')
+    group = PurePosixPath(groups[0])
+    candidates = []
+    for line in (processes[0] / 'mountinfo').read_text().splitlines():
+        before, sep, after = line.partition(' - ')
+        fields = before.split()
+        if not sep or not after.split() or after.split()[0] != 'cgroup2' or len(fields) < 5:
+            continue
+        def decode(value):
+            return value.replace('\\040', ' ').replace('\\011', '\t').replace('\\012', '\n').replace('\\134', '\\')
+        root, mount = PurePosixPath(decode(fields[3])), PurePosixPath(decode(fields[4]))
+        if not root.is_absolute() or not mount.is_absolute() or '..' in root.parts or '..' in mount.parts:
+            continue
+        try:
+            relative = group.relative_to(root)
+        except ValueError:
+            continue
+        candidates.append((len(root.parts), str(mount), root, relative))
+    if not candidates:
+        raise ValueError('No visible cgroup-v2 mount for membership.')
+    # Prefer the broadest visible mount, so ancestor limits are not omitted.
+    _, mount, root, relative = min(candidates)
+    base = processes[0] / 'root' / mount.lstrip('/')
+    leaf = base / str(relative)
+    rows = []
+    for directory in (leaf, *leaf.parents):
+        if directory != base and base not in directory.parents:
+            break
+        try:
+            raw = (directory / 'memory.max').read_text().strip()
+        except FileNotFoundError:
+            # A true hierarchy root has no memory-controller interface.
+            # Never mistake an absent leaf or delegated subtree for unlimited.
+            if directory == base and root == PurePosixPath('/') and rows:
+                break
+            raise
+        limit = None if raw == 'max' else int(raw)
+        current = int((directory / 'memory.current').read_text().strip())
+        if current < 0 or (limit is not None and limit < 0):
+            raise ValueError('Invalid cgroup memory counter.')
+        rows.append({'group': str(root / directory.relative_to(base)),
+                     'current_bytes': current, 'limit_bytes': limit})
+    finite = [r for r in rows if r['limit_bytes'] is not None]
+    return {'scope': [mount_ns, group_ns, str(group), str(root)], 'hierarchy': rows,
+            'leaf_current_bytes': rows[0]['current_bytes'],
+            'visible_limit_bytes': min((r['limit_bytes'] for r in finite), default=None),
+            'visible_headroom_bytes': min((r['limit_bytes'] - r['current_bytes'] for r in finite), default=None)}
+
+
+def record_cgroup_memory(state, sample, elapsed):
+    sample = {**sample, 'at_seconds': round(elapsed, 3)}
+    first = state.setdefault('first_sample', sample)
+    state['scope_or_limit_changed'] = (state.get('scope_or_limit_changed', False)
+        or first['scope'] != sample['scope']
+        or [(r['group'], r['limit_bytes']) for r in first['hierarchy']]
+           != [(r['group'], r['limit_bytes']) for r in sample['hierarchy']])
+    state['sample_count'] = state.get('sample_count', 0) + 1
+    state['last_sample'] = sample
+    if sample['leaf_current_bytes'] > state.get('peak_leaf_sample', {}).get('leaf_current_bytes', -1):
+        state['peak_leaf_sample'] = sample
+    headroom = sample['visible_headroom_bytes']
+    if headroom is not None and ('min_headroom_sample' not in state
+            or headroom < state['min_headroom_sample']['visible_headroom_bytes']):
+        state['min_headroom_sample'] = sample
+
+
 class ProcessMemory:
     def __init__(self, daemon_pid, interval=0.2):
         import psutil
@@ -130,7 +213,7 @@ class ProcessMemory:
         self.state = {"sample_count": 0, "sample_interval_seconds": interval,
                       "pss_available_for_every_sample": True, "errors": [],
                       "endpoint_verified": False, "sampler_stopped": False,
-                      "system_memory": {"errors": []},
+                      "system_memory": {"errors": []}, "cgroup_memory": {"errors": []},
                       "daemon_executable": command[0], "daemon_subcommand": command[1],
                       "scope": "This app process and descendants plus the supplied Ollama daemon and descendants, deduplicated by PID.",
                       "excluded": "OS, browser, unrelated processes, and filesystem cache outside the measured process residency; this is not whole-VM memory.",
@@ -178,6 +261,11 @@ class ProcessMemory:
                 virtual, swap = self.psutil.virtual_memory(), self.psutil.swap_memory()
             except Exception as exc:
                 system_error = type(exc).__name__
+            cgroup_error = None
+            try:
+                cgroup_sample = shared_cgroup_memory([entry['pid'] for entry in entries])
+            except (OSError, ValueError) as exc:
+                cgroup_error = type(exc).__name__
             with self.lock:
                 if self.accept_samples:
                     elapsed = time.monotonic() - self.started
@@ -190,6 +278,11 @@ class ProcessMemory:
                             system_error = type(exc).__name__
                     if system_error and system_error not in system["errors"] and len(system["errors"]) < 20:
                         system["errors"].append(system_error)
+                    cgroup = self.state.setdefault('cgroup_memory', {'errors': []})
+                    if cgroup_error is None:
+                        record_cgroup_memory(cgroup, cgroup_sample, elapsed)
+                    elif cgroup_error not in cgroup['errors'] and len(cgroup['errors']) < 20:
+                        cgroup['errors'].append(cgroup_error)
         except Exception as exc:
             message = f"{type(exc).__name__}: {exc}"
             with self.lock:
@@ -231,6 +324,13 @@ class ProcessMemory:
         system["scope"] = ("OS-reported available RAM and swap occupancy, including unrelated activity; "
                            "may describe the enclosing host rather than a container limit.")
         system["whole_machine_fit_approved"] = False
+        cgroup = result.setdefault('cgroup_memory', {})
+        cgroup['measurement_complete'] = (result['measurement_complete']
+            and cgroup.get('sample_count', 0) == result['sample_count']
+            and not cgroup.get('errors') and not cgroup.get('scope_or_limit_changed'))
+        cgroup['interpretation'] = ('Sampled shared cgroup and visible ancestor memory, including unrelated activity and cache; '
+            'hidden ancestors and transient peaks may be missed. Null limit means no visible finite limit, not unlimited host memory.')
+        cgroup['whole_machine_fit_approved'] = False
         return result
 
 
