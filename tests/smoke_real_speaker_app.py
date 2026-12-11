@@ -104,6 +104,95 @@ def alignment_observers(original_init, original_align, calls, persist):
     return observed_init, observed_align
 
 
+def verify_saved_outputs(client, application, library, identifier, record, run_dir, report,
+                         *, target, summary, warnings):
+    """Collect durable source evidence even when a requested enhancement failed."""
+    report["record"] = record
+    report["requested_enhancements"] = {
+        "translation": {"requested": target != "none", "target": target,
+                        "saved": target in record["translations"]},
+        "summary": {"requested": summary, "saved": bool(record["summary"])},
+    }
+    missing = [name for name, result in report["requested_enhancements"].items()
+               if result["requested"] and not result["saved"]]
+    report["missing_requested_enhancements"] = missing
+    exports = report["exports"] = {}
+    for fmt in ("json", "srt", "vtt", "txt", "zip"):
+        exported = client.get(f"/api/jobs/{identifier}/download/{fmt}")
+        assert exported.status_code == 200 and exported.content
+        output = run_dir / f"transcript.{fmt}"
+        output.write_bytes(exported.content)
+        exports[fmt] = {"path": str(output.resolve()), "sha256": sha(output)}
+    exported_json = json.loads((run_dir / "transcript.json").read_text())
+    assert exported_json["processing_metadata"] == record["processing_metadata"]
+    assert exported_json["segments"] == record["segments"]
+    optional = report["enhancement_exports"] = {}
+    for name, result in report["requested_enhancements"].items():
+        if not result["requested"]:
+            continue
+        formats = ("txt", "srt", "vtt", "json") if name == "translation" else ("md", "json")
+        for fmt in formats:
+            key = f"{name}_{fmt}"
+            response = client.get(f"/api/jobs/{identifier}/download/{key}")
+            optional[key] = response.status_code
+            assert response.status_code == (200 if result["saved"] else 404), key
+            if result["saved"]:
+                assert response.content
+                if fmt == "json":
+                    expected = ({"language": target, "segments": record["translations"][target]}
+                                if name == "translation" else record["summary"])
+                    assert response.json() == expected
+    application.jobs.clear()
+    durable = client.get(f"/api/library/{identifier}/download/json")
+    assert durable.status_code == 200 and durable.json() == exported_json
+    # Read the actual stored row in a fresh, stdlib-only process. This
+    # proves reload independently of the in-process library connection.
+    reload_code = """import json, sqlite3, sys
+from pathlib import Path
+with sqlite3.connect(Path(sys.argv[1]).resolve().as_uri() + '?mode=ro', uri=True) as db:
+    db.row_factory = sqlite3.Row
+    row = dict(db.execute('SELECT * FROM transcripts WHERE id=?', (sys.argv[2],)).fetchone())
+for key in ('segments', 'translations', 'summary', 'highlights', 'processing_metadata'):
+    row[key] = json.loads(row[key]) if row[key] is not None else None
+print(json.dumps(row, ensure_ascii=True))
+"""
+    reloaded = subprocess.run([sys.executable, "-c", reload_code, str(library.DB_FILE), identifier],
+                              capture_output=True, text=True, encoding="utf-8", timeout=20, check=True)
+    fresh_record = json.loads(reloaded.stdout)
+    assert fresh_record == record, "Fresh-process SQLite row differs from the accepted saved result."
+    report["separate_process_sqlite"] = {"record": fresh_record, "matches_saved_record": True,
+                                         "model_imports_or_calls": False}
+    backup = client.get("/api/library/backup")
+    assert backup.status_code == 200
+    backup_path = run_dir / "library-backup.zip"
+    backup_path.write_bytes(backup.content)
+    report["durable_download_after_job_eviction"] = True
+    report["backup"] = {"path": str(backup_path.resolve()), "sha256": sha(backup_path)}
+    # Restore into a new owned database, never the active QA database. Compare
+    # the complete row, not just the presence of a ZIP or matching record ID.
+    restore_db = run_dir / "restored-library.sqlite3"
+    assert not restore_db.exists()
+    restore_code = """import json, sys
+from pathlib import Path
+import library, library_backup
+library.DB_FILE = Path(sys.argv[1])
+with Path(sys.argv[2]).open('rb') as stream:
+    result = library_backup.restore_backup_file(stream)
+print(json.dumps({'result': result, 'record': library.get(sys.argv[3])}, ensure_ascii=True))
+"""
+    restored = subprocess.run([sys.executable, "-c", restore_code, str(restore_db.resolve()),
+                               str(backup_path.resolve()), identifier], cwd=ROOT, capture_output=True,
+                              text=True, encoding="utf-8", timeout=20, check=True)
+    restored_data = json.loads(restored.stdout)
+    assert restored_data["result"] == {"total": 1, "imported": 1, "already_present": 0}
+    assert restored_data["record"] == record, "Restored backup differs from saved record."
+    report["backup"]["restore_verified"] = True
+    # The original transcript and successful sibling enhancements remain useful.
+    # Missing requested enhancements still fail the complete workflow.
+    if missing:
+        raise AssertionError(f"Missing requested enhancements: {', '.join(missing)}; warnings: {warnings}")
+
+
 def main(argv=None):
     import resource
     parser = argparse.ArgumentParser(description=__doc__)
@@ -381,45 +470,10 @@ def main(argv=None):
             assert all("_words" not in item for item in record["segments"])
             labels = sorted({item["speaker"] for item in record["segments"] if item.get("speaker") != "Unknown speaker"})
             assert len(labels) >= 2, "The selected fixture did not produce two distinct labels (execution check only)."
-            if args.target != "none":
-                assert args.target in record["translations"], state["warnings"]
-            if args.summary:
-                assert record["summary"], state["warnings"]
-            exports = {}
-            for fmt in ("json", "srt", "vtt", "txt", "zip"):
-                exported = client.get(f"/api/jobs/{identifier}/download/{fmt}")
-                assert exported.status_code == 200 and exported.content
-                target = run_dir / f"transcript.{fmt}"
-                target.write_bytes(exported.content)
-                exports[fmt] = {"path": str(target.resolve()), "sha256": sha(target)}
-            exported_json = json.loads((run_dir / "transcript.json").read_text())
-            assert exported_json["processing_metadata"] == record["processing_metadata"]
-            application.jobs.clear()
-            durable = client.get(f"/api/library/{identifier}/download/json")
-            assert durable.status_code == 200 and durable.json() == exported_json
-            # Read the actual stored row in a fresh, stdlib-only process. This
-            # proves reload independently of the in-process library connection.
-            reload_code = """import json, sqlite3, sys
-from pathlib import Path
-with sqlite3.connect(Path(sys.argv[1]).resolve().as_uri() + '?mode=ro', uri=True) as db:
-    db.row_factory = sqlite3.Row
-    row = dict(db.execute('SELECT * FROM transcripts WHERE id=?', (sys.argv[2],)).fetchone())
-for key in ('segments', 'translations', 'summary', 'highlights', 'processing_metadata'):
-    row[key] = json.loads(row[key]) if row[key] is not None else None
-print(json.dumps(row, ensure_ascii=True))
-"""
-            reloaded = subprocess.run([sys.executable, "-c", reload_code, str(library.DB_FILE), identifier],
-                                      capture_output=True, text=True, encoding="utf-8", timeout=20, check=True)
-            fresh_record = json.loads(reloaded.stdout)
-            assert fresh_record == record, "Fresh-process SQLite row differs from the accepted saved result."
-            report["separate_process_sqlite"] = {"record": fresh_record, "matches_saved_record": True,
-                                                 "model_imports_or_calls": False}
-            backup = client.get("/api/library/backup")
-            assert backup.status_code == 200
-            (run_dir / "library-backup.zip").write_bytes(backup.content)
-            report.update({"complete": True, "record": record, "known_speaker_labels": labels,
-                           "exports": exports, "recognized_words_preserved": True,
-                           "durable_download_after_job_eviction": True})
+            report.update({"known_speaker_labels": labels, "recognized_words_preserved": True})
+            verify_saved_outputs(client, application, library, identifier, record, run_dir, report,
+                                 target=args.target, summary=args.summary, warnings=state["warnings"])
+            report["complete"] = True
             phase("complete")
         assert {name: sha(ROOT / name) for name in names} == report["source_sha256"], "Source changed during inference."
     except Exception as exc:
