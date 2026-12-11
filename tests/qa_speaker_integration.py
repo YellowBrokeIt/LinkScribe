@@ -27,18 +27,50 @@ require, sha, write_json = common.require, common.sha256, common.write_json
 DEFAULT_PLAN = ROOT / "docs/asr-speaker-constructor-followup-2026-11-28/hosted-plan.json"
 
 
+THREE_READER_EVIDENCE = "docs/speaker-next-stage-feasibility-2026-11-28/prospective-stage.json"
+THREE_READER_EVIDENCE_SHA256 = "9a27dc561e067ccaf5cfaf9bf29b24a17854b126d651bc424c6591bd168046d7"
+
+
+def fixture_contract(plan):
+    """Only the two explicitly frozen historical cohorts are admitted."""
+    if plan["protocol"] == "single_original_two_reader_speaker_pipeline_v1":
+        return "two_speakers_returning", 2, 4, "dc977c1cb0af1a30946eeb0c59218039987412462d2e8c5a2d23990b559f087f"
+    require(plan["protocol"] == "single_original_three_reader_speaker_pipeline_v1", "Wrong protocol")
+    return "three_speakers_returning", 3, 6, "8ddce1f24ae57e9f3d5041fda7022c363f2cd31c6272e3d9ba98fa45d04747bf"
+
+
+def validate_three_reader_source(fixture):
+    source = common.repo_file(THREE_READER_EVIDENCE)
+    require(sha(source) == THREE_READER_EVIDENCE_SHA256, "Three-reader evidence changed")
+    original = json.loads(source.read_text(encoding="utf-8"))["fixture"]
+    expected = [{"id": row["id"], "speaker_id": row["speaker_id_for_construction_and_scoring_only"],
+                 "sha256": row["sha256"], "row_index": row["source_row_index"],
+                 "rows_api_url": row["source_rows_url"],
+                 "asset_url_without_query": row["source_asset_url_without_expiring_signature"]}
+                for row in original["sources"]]
+    require(fixture["sources"] == expected and fixture["reference_intervals"] == original["reference_intervals_for_scoring_only"]
+            and fixture["sample_count"] == original["derived_sample_count"]
+            and fixture["duration_seconds"] == original["recorded_duration_seconds"]
+            and fixture["sample_rate_hz"] == original["sample_rate_hz"], "Three-reader source or reference changed")
+
+
 def validate(plan_path):
     plan = json.loads(Path(plan_path).read_text(encoding="utf-8"))
-    require(plan["protocol"] == "single_original_two_reader_speaker_pipeline_v1", "Wrong protocol")
+    case_id, speaker_count, clip_count, fixture_digest = fixture_contract(plan)
     require(plan["attempts"] == 1 and plan["model_execution_hosted_only"] is True, "Wrong execution scope")
     for item in plan["source_files"]:
         source = common.repo_file(item["path"])
         require(sha(source) == item["sha256"], "Frozen source changed: " + item["path"])
-    require(plan["fixture"]["sha256"] == "dc977c1cb0af1a30946eeb0c59218039987412462d2e8c5a2d23990b559f087f",
-            "Original two-reader fixture changed")
-    require(plan["fixture"]["filename"] == "two_speakers_returning.wav", "Unexpected fixture output path")
-    require(len(plan["fixture"]["sources"]) == 4 and len(plan["fixture"]["reference_intervals"]) == 4,
+    require(plan["fixture"]["sha256"] == fixture_digest, "Original speaker fixture changed")
+    require(plan["fixture"]["filename"] == case_id + ".wav", "Unexpected fixture output path")
+    require(len(plan["fixture"]["sources"]) == clip_count and len(plan["fixture"]["reference_intervals"]) == clip_count,
             "Incomplete fixture construction")
+    if speaker_count == 3:
+        validate_three_reader_source(plan["fixture"])
+        require(plan["controlled_fixture_criteria"]["speaker_count"] == 3 and
+                plan["controlled_fixture_criteria"]["minimum_assigned_core_fraction"] == 0.8 and
+                plan["controlled_fixture_criteria"]["minimum_permutation_matched_label_purity"] == 0.95,
+                "Three-reader acoustic criteria changed")
     require(set(plan["models"]) == {"recognizer", "speaker"} and
             plan["models"]["recognizer"]["repo"] == "Systran/faster-whisper-small" and
             plan["models"]["speaker"]["repo"] == "speechbrain/spkrec-ecapa-voxceleb" and
@@ -228,13 +260,14 @@ def strict_cleanup(process):
     return result
 
 
-def construct_fixture(sources, full_clips, target):
-    """Exact historical two-reader construction, independently testable offline."""
+def construct_fixture(sources, full_clips, target, *, expected_clips=4):
+    """Exact historical construction for either frozen cohort, testable offline."""
     import hashlib
     import wave
     import numpy as np
     from smoke_real_speakers import write_wav
-    require(len(sources) == len(full_clips) == 4, "Four original source clips required")
+    require(expected_clips in (4, 6) and len(sources) == len(full_clips) == expected_clips,
+            "Wrong number of original source clips")
     pieces, references, offset = [np.zeros(8000, dtype=np.float32)], [], 8000
     for source, full in zip(sources, full_clips):
         require(full.dtype == np.float32 and full.ndim == 1 and 64000 <= len(full) <= 30 * 16000 and
@@ -288,7 +321,8 @@ def prepare(plan, work, evidence):
         from diarization import decode_mono
         target = inputs / plan["fixture"]["filename"]
         clips = [decode_mono(inputs / (source["id"] + ".flac"), 30) for source in plan["fixture"]["sources"]]
-        constructed = construct_fixture(plan["fixture"]["sources"], clips, target)
+        constructed = construct_fixture(plan["fixture"]["sources"], clips, target,
+                                        expected_clips=fixture_contract(plan)[2])
         del clips
         require(all(constructed[key] == plan["fixture"][key] for key in ("sha256", "sample_count", "reference_intervals")),
                 "Recovered original fixture differs")
@@ -341,6 +375,11 @@ def completed_contract(plan, report):
     require(speaker["revision"] == plan["models"]["speaker"]["revision"] and
             speaker["sha256"] == {name: item["sha256"] for name, item in plan["models"]["speaker"]["files"].items()},
             "Unpinned speaker model")
+
+
+def persisted_labels(report):
+    return sorted({row["speaker"] for row in report["record"]["segments"]
+                   if isinstance(row.get("speaker"), str) and row["speaker"] not in ("", "Unknown speaker")})
 
 
 def execute(plan, plan_path, work, evidence, *, test_command=None):
@@ -423,9 +462,15 @@ def execute(plan, plan_path, work, evidence, *, test_command=None):
         # Original controlled-voice annotations are evaluated only after the
         # owned model process has exited. This is not natural-meeting accuracy.
         from smoke_real_speakers import score
-        case = {"id": "two_speakers_returning", "kind": "clean", "expected_speakers": 2,
+        case_id, speaker_count, _, _ = fixture_contract(plan)
+        case = {"id": case_id, "kind": "clean", "expected_speakers": speaker_count,
                 "reference_intervals": plan["fixture"]["reference_intervals"]}
         result["controlled_fixture_acoustic_assessment"] = score(case, report["acoustic_analysis_calls"][0]["result"])
+        if speaker_count == 3:
+            # This is an execution/persistence check, not an attribution score.
+            labels = persisted_labels(report)
+            result["persisted_known_speaker_labels"] = labels
+            require(len(labels) == 3, "Three-reader result did not persist three known labels")
         result["pipeline_contract_pass"] = True
         result["controlled_fixture_acoustic_pass"] = result["controlled_fixture_acoustic_assessment"]["status"] == "passed"
         result["broader_speaker_or_word_timing_accuracy_approved"] = False
