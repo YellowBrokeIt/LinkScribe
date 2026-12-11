@@ -3343,6 +3343,15 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                     raw = protected[0] + "".join(separator + part
                                                 for separator, part in zip(separators, protected[1:]))
                     retry_user = {"role": "user", "content": raw}
+                elif ((source, target) == ("en", "el") and len(cores) == len(batch) == 1
+                      and batch[0][-1] and len(cores[0].encode("utf-8")) >= DENSE_TRANSLATION_PARAGRAPH_BYTES):
+                    # The actual dense reference recovery echoed the protected
+                    # English JSON value and clipped it. Send only the complete
+                    # masked source paragraph, retaining the one-entry schema,
+                    # shared retry budget and exact marker restoration checks.
+                    retry_user = {"role": "user", "content": protected[0]}
+                    task += ("Το μήνυμα χρήστη είναι μία πλήρης παράγραφος του πρωτοτύπου, όχι JSON. "
+                             "Μετάφρασε όλες τις προτάσεις ως το μοναδικό στοιχείο του πίνακα translations. ")
                 else:
                     retry_user = {"role": "user", "content": f"Translate each text into {target_name}. Keep all content, never summarize. JSON input: {_translation_json(protected)}"}
             if name_mask is not None:
