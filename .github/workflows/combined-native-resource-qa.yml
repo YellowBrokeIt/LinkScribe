@@ -1,0 +1,78 @@
+name: Combined native resource QA
+
+on:
+  push:
+    branches: ['review/linkscribe-combined-native-20261211']
+    paths:
+      - '.github/workflows/combined-native-resource-qa.yml'
+      - 'tests/qa_full_workflow_hosted.py'
+      - 'tests/test_full_workflow_hosted.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: combined-native-resource-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  combined:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      HF_HUB_DISABLE_TELEMETRY: '1'
+      ORT_DISABLE_TELEMETRY: '1'
+      TOKENIZERS_PARALLELISM: 'false'
+      PIP_DISABLE_PIP_VERSION_CHECK: '1'
+      PLAN: docs/speaker-current-head-2026-12-11/hosted-plan.json
+    steps:
+      - name: Define isolated workspace
+        run: |
+          printf '%s\n' "QA_ROOT=$RUNNER_TEMP/linkscribe-combined-native" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate source-bound audio and model plan
+        run: >-
+          python tests/qa_speaker_integration.py --action validate
+          --plan "$PLAN" --evidence "$QA_ROOT/evidence"
+      - name: Install pinned CPU runtime and test measurement and launcher controls
+        run: |
+          python -m venv "$QA_ROOT/runtime"
+          "$QA_ROOT/runtime/bin/python" -m pip install --retries 0 \
+            --report "$QA_ROOT/evidence/runtime-install.json" \
+            -r docs/asr-speaker-timing-integration-2026-11-28/hosted-runtime.txt \
+            'psutil>=5.9,<8' pytest > "$QA_ROOT/evidence/runtime-install.log" 2>&1
+          "$QA_ROOT/runtime/bin/python" -m pip freeze > "$QA_ROOT/evidence/installed-packages.txt"
+          "$QA_ROOT/runtime/bin/python" -m pip check > "$QA_ROOT/evidence/pip-check.txt"
+          "$QA_ROOT/runtime/bin/python" -m pytest -q tests/test_workflow_memory.py tests/test_full_workflow_hosted.py
+      - name: Recover original public fixture and pinned ASR and speaker weights
+        run: >-
+          "$QA_ROOT/runtime/bin/python" tests/qa_speaker_integration.py --action prepare
+          --plan "$PLAN" --work "$QA_ROOT/work" --evidence "$QA_ROOT/evidence"
+      - name: Download and verify the previously tested Ollama binary
+        run: |
+          set -euo pipefail
+          mkdir -p "$QA_ROOT/ollama"
+          curl --fail --location --retry 2 --max-time 300 \
+            https://github.com/ollama/ollama/releases/download/v0.40.12/ollama-linux-amd64.tar.zst \
+            --output "$QA_ROOT/ollama.tar.zst"
+          printf '%s  %s\n' f8adcb7e08d272283a4bd3abc18cf581afe37e64b2aee04fda4f407f215485ba "$QA_ROOT/ollama.tar.zst" | sha256sum --check
+          tar --zstd -xf "$QA_ROOT/ollama.tar.zst" -C "$QA_ROOT/ollama" \
+            --exclude='lib/ollama/cuda_v12' --exclude='lib/ollama/cuda_v13' --exclude='lib/ollama/vulkan'
+          rm "$QA_ROOT/ollama.tar.zst"
+      - name: Execute combined native app workflow with CPU and memory measurement
+        run: >-
+          "$QA_ROOT/runtime/bin/python" tests/qa_full_workflow_hosted.py
+          --plan "$PLAN" --work "$QA_ROOT/work" --evidence "$QA_ROOT/evidence"
+          --ollama "$QA_ROOT/ollama/bin/ollama"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linkscribe-combined-native-${{ github.sha }}
+          path: ${{ env.QA_ROOT }}/evidence/
+          if-no-files-found: warn
+          retention-days: 30
