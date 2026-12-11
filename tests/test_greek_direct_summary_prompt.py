@@ -43,7 +43,8 @@ def test_indexed_direct_request_keeps_full_source_and_protocol(monkeypatch, spea
     source_length = len(' '.join(part['text'] for part in source).strip())
     assert system == e._greek_direct_indexed_prompt(
         e._greek_direct_sentence_limit(source_length), source_length * 3 // 5,
-        source_length * 3 // 4, has_speakers=speakers)
+        source_length * 3 // 4, has_speakers=speakers,
+        word_target=len(' '.join(part['text'] for part in source).split()) * 3 // 5)
     assert 'τελικές αποφάσεις, διορθώσεις, όροι και εκκρεμείς ενέργειες' in system
     assert len(system.encode('utf-8')) <= 1800
     assert source == before
@@ -57,7 +58,8 @@ def test_indexed_direct_request_keeps_full_source_and_protocol(monkeypatch, spea
 def test_native_indexed_prompt_budget(length, has_speakers):
     sentence_limit = e._greek_direct_sentence_limit(length)
     target, limit = length * 3 // 5, length * 3 // 4
-    system = e._greek_direct_indexed_prompt(sentence_limit, target, limit, has_speakers=has_speakers)
+    system = e._greek_direct_indexed_prompt(sentence_limit, target, limit, has_speakers=has_speakers,
+                                           word_target=target // 6)
     assert len(system.encode('utf-8')) <= 1800
     assert f'Έως {sentence_limit} διαφορετικές πλήρεις προτάσεις' in system
     assert f'Στόχος {target} χαρακτήρες, ανώτατο όριο {limit} συνολικά' in system
@@ -68,23 +70,22 @@ def test_native_indexed_prompt_budget(length, has_speakers):
                      'καταγραφή, δημοσίευση, χρήση, κοινοποίηση',
                      'πράξεις που έγιναν, σχέδια και αναπάντητα ερωτήματα',
                      'Μην επινοείς υπευθύνους, παραλήπτες, ιδιοκτησία ή αιτίες',
-                     'μία ανά στοιχείο', 'μην γεμίζεις το όριο ή αντιγράφεις όλο το κείμενο',
+                     'μία ανά στοιχείο', 'Σύνδεσε γεγονότα· όχι αντιγραφή ή γέμισμα',
                      'διαφορετικοί δείκτες των κύριων προτάσεων από το 1',
                      'όχι ημερομηνίες ή χρόνοι', 'σύντομος ελληνικός τίτλος, όχι μέσα στην περίληψη',
-                     'Όχι επανάληψη οδηγιών, τύπων JSON ή περιγραφών σχήματος',
+                     'Όχι οδηγίες, τύποι JSON ή περιγραφές σχήματος',
                      'Μόνο JSON σύμφωνα με το σχήμα'):
         assert required in system
 
 
 @pytest.mark.parametrize('length', [600, 859, 872, 3200])
-def test_soft_average_budget_agrees_with_joined_target(length):
+def test_soft_word_budget_does_not_invite_filling_each_slot(length):
     count = e._greek_direct_sentence_limit(length)
     target, limit = length * 3 // 5, length * 3 // 4
-    average = (target - count + 1) // count
-    prompt = e._greek_direct_indexed_prompt(count, target, limit, has_speakers=True)
-    assert f'για {count}: μέσο {average} χαρακτήρες.' in prompt
-    assert 'κάτω από 180 χαρακτήρες' not in prompt
-    assert count * average + count - 1 <= target
+    words = target // 6
+    prompt = e._greek_direct_indexed_prompt(count, target, limit, has_speakers=True, word_target=words)
+    assert f'Σύμπτυξε σε περίπου {words} λέξεις, χωρίς επανάληψη γεγονότων.' in prompt
+    assert 'μέσο' not in prompt and 'κάτω από 180 χαρακτήρες' not in prompt
     assert len(prompt.encode()) <= 1800
     # Still a soft instruction, not the previously failing native hard cap.
     assert e._greek_direct_indexed_schema(count)['properties']['sentences']['items']['maxLength'] == 240

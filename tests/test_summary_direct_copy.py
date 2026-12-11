@@ -39,7 +39,7 @@ def test_substantial_complete_copy_rejected(monkeypatch, source, language, varia
     with pytest.raises(e.EnhancementError, match='entire transcript instead of a concise summary'):
         e.summarize_segments(source, language)
     assert source == before and len(calls) == 1
-    assert ('not the entire transcript' if language == 'en' else 'μην γεμίζεις το όριο ή αντιγράφεις όλο το κείμενο') in calls[0]['messages'][0]['content']
+    assert ('not the entire transcript' if language == 'en' else 'Σύνδεσε γεγονότα· όχι αντιγραφή ή γέμισμα') in calls[0]['messages'][0]['content']
 
 
 @pytest.mark.parametrize('source,language', [(SOURCE, 'en'), (GREEK, 'el')])

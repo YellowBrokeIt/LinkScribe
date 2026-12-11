@@ -126,3 +126,45 @@ def test_shortened_actual_clause_cannot_pass_direct_admission(monkeypatch):
     hypothetical = {'summary': OBSERVED_CLAUSE, 'key_points': [OBSERVED_CLAUSE],
                     'chapters': [{'start': CASE['segments'][0]['start'], 'title': 'Παράδοση'}]}
     assert not evaluator.indexed_greek_projection_preserved(CASE, chunks, events[:1], hypothetical)
+
+
+# Actual 8fa7f8b QA 48705995892, artifact 16484715934: sixth workshop
+# sentence independently asserted a completed postponement, without its condition.
+# Full response was rejected for length; this shorter hypothetical cannot pass.
+OBSERVED_ASSERTION = ('Οι προσφορές δεν έχουν επιβεβαιωθεί, οπότε '
+                      'η παράδοση των δύο ποδηλάτων αναβλήθηκε.')
+
+
+@pytest.mark.parametrize('source,output,rejected', [
+    (SOURCE, OBSERVED_ASSERTION, True),
+    (SOURCE, 'Η παράδοση των δύο ποδηλάτων αναβλήθηκε.', True),
+    (SOURCE, OBSERVED_ASSERTION.replace('αναβλήθηκε', 'θα αναβληθεί'), False),
+    (SOURCE, OBSERVED_ASSERTION.replace('αναβλήθηκε', 'δεν αναβλήθηκε'), False),
+    (SOURCE, OBSERVED_ASSERTION.replace('δύο ποδηλάτων', 'τριών ποδηλάτων'), False),
+    (SOURCE, 'Η παράδοση αναβλήθηκε.', False),
+    (SOURCE, 'Η παράδοση των δύο ποδηλάτων αναβλήθηκε;', False),
+    (SOURCE, 'Ίσως οι προσφορές δεν επιβεβαιώθηκαν, οπότε η παράδοση των δύο ποδηλάτων αναβλήθηκε.', False),
+    (SOURCE, 'Αν δεν επιβεβαιώθηκαν οι προσφορές, οπότε η παράδοση των δύο ποδηλάτων αναβλήθηκε.', False),
+    (SOURCE, 'Δεν ισχύει ότι οι προσφορές δεν επιβεβαιώθηκαν, οπότε η παράδοση των δύο ποδηλάτων αναβλήθηκε.', False),
+    (SOURCE, '«' + OBSERVED_ASSERTION + '»', False),
+    (SOURCE + ' Η προηγούμενη παράδοση αναβλήθηκε.', OBSERVED_ASSERTION, False),
+])
+def test_condition_dropped_for_exact_qualified_subject(source, output, rejected):
+    if rejected:
+        with pytest.raises(e.EnhancementError, match='conditional postponement'):
+            e._reject_greek_conditional_postponement(source, output)
+    else:
+        e._reject_greek_conditional_postponement(source, output)
+    assert evaluator.observed_conditional_postponement_conflict(source, output) is rejected
+
+
+def test_actual_assertion_cannot_pass_as_shorter_direct_summary(monkeypatch):
+    fields = {'sentences': [OBSERVED_ASSERTION], 'key_points': [1], 'chapter_title': 'Παράδοση'}
+    events = []
+    with pytest.raises(e.EnhancementError, match='conditional postponement'):
+        run_summary(monkeypatch, 'el', CASE['segments'], lambda *_: result(**fields), events)
+    assert [event['phase'] for event in events] == ['direct', 'unload']
+    chunks = e._summary_source_chunks(CASE['segments'], source_language='el')
+    hypothetical = {'summary': OBSERVED_ASSERTION, 'key_points': [OBSERVED_ASSERTION],
+                    'chapters': [{'start': CASE['segments'][0]['start'], 'title': 'Παράδοση'}]}
+    assert not evaluator.indexed_greek_projection_preserved(CASE, chunks, events[:1], hypothetical)

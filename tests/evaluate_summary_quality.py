@@ -620,6 +620,17 @@ def observed_conditional_postponement_conflict(source, output):
                     or not all(re.fullmatch(r"\w+", word) for word in parts)
                     or set(parts) & {"δεν", "δε", "μη", "μην", "ούτε"}):
                 continue
+            if len(parts) >= 3:
+                assertion = subject + " " + past
+                for sentence in output_sentences:
+                    text = sentence.removesuffix(".")
+                    if text == assertion:
+                        return True
+                    if text.endswith(", οπότε " + assertion):
+                        prefix = text[:-(len(assertion) + len(", οπότε "))]
+                        uncertain = set(re.findall(r"\w+", prefix)) & {word.casefold() for word in ("αν", "εάν", "μήπως", "ίσως", "ότι", "πως")}
+                        if not uncertain and not any(ch in prefix for ch in "?;;") and "δεν ισχύει" not in prefix:
+                            return True
             variants = {condition}
             tokens = condition.split()
             if len(tokens) >= 3 and tokens[-2] in {"τη", "την", "τον", "το", "τις", "τους", "τα"}:
