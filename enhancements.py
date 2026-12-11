@@ -1634,6 +1634,7 @@ def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, 
     _check_translation_silence_consent([item["text"] for item in segments],
                                         [item["text"] for item in results], source, target)
     _check_translation_equipment(segments, results, source, target)
+    _check_translation_monetary_donation(segments, results, source, target)
     return results
 
 
@@ -2031,6 +2032,59 @@ def _check_translation_equipment(segments, results, source, target):
                 )
 
 
+# A numeric value can survive while the financial transaction changes meaning.
+# Limit the guard to explicit monetary donations, not organ or object donations.
+
+
+def _explicit_monetary_donation(text):
+    # Bind the amount to the donation itself, not another amount elsewhere.
+    for match in _FINANCIAL_AMOUNT.finditer(text):
+        if re.search(r"\bdonations?\s*(?:(?:of|was|were|worth|totaled|totalled|amounted to)\s+|:\s*)?$",
+                     text[max(0, match.start() - 50):match.start()], re.IGNORECASE):
+            return True
+        if re.match(r"\s+donations?\b", text[match.end():match.end() + 16], re.IGNORECASE):
+            return True
+    return False
+
+
+_DONATION_CONFLICT_EN = re.compile(r"\b(?:supplements?|add[ -]?ons?|additives?|extras?|surcharges?|additional|supplementary)\b")
+_DONATION_CONFLICT_EL = re.compile(r"\b(?:προσθετο|προσθετου|προσθετα|προσθετων)\b")
+_DONATION_EQUIVALENT_EL = re.compile(
+    r"\b(?:δωρε\w*|χορηγ\w*|συνεισφορ\w*|εισφορ\w*|προσφορ\w*|ενισχυσ\w*|βοηθει\w*|χρηματοδοτ\w*|donations?)\b")
+
+
+def _check_translation_monetary_donation(segments, results, source, target):
+    """Reject the observed donation/add-on substitution, not free paraphrase.
+
+    Compare complete entries and aligned paragraphs. The source must contain
+    an explicit financial amount; if it also mentions a legitimate supplement,
+    or the target contains plausible donation wording, the conflict is ambiguous.
+    No generated text is silently rewritten.
+    """
+    if (source, target) != ("en", "el"):
+        return
+
+    def paragraphs(text):
+        return [part for part in re.split(r"(?:\r?\n[ \t]*){2,}", text.strip()) if part.strip()]
+
+    for before, after in zip(segments, results):
+        original, translated = before["text"], after["text"]
+        a_parts, b_parts = paragraphs(original), paragraphs(translated)
+        pairs = [(original, translated)]
+        if len(a_parts) == len(b_parts) > 1:
+            pairs.extend(zip(a_parts, b_parts))
+        for a, b in pairs:
+            a_normal, b_normal = _normalized_duration_text(a), _normalized_duration_text(b)
+            if (_explicit_monetary_donation(a)
+                    and not _DONATION_CONFLICT_EN.search(a_normal)
+                    and _DONATION_CONFLICT_EL.search(b_normal)
+                    and not _DONATION_EQUIVALENT_EL.search(b_normal)):
+                raise EnhancementError(
+                    "The translation changed a monetary donation into an add-on. "
+                    "It was not saved as a completed translation; the original transcript remains available."
+                )
+
+
 # Explicit Greek-origin names written in Latin script. This is intentionally a
 # small, observed-confusion guard, not general named-entity recognition.
 # Other source spellings (including English equivalents) make a peer ambiguous.
@@ -2093,6 +2147,11 @@ def _translation_context_guidance(segments: list[dict[str, Any]], source: str | 
     ]
     guidance: list[str] = []
     if (source, target) == ("en", "el"):
+        if any(_explicit_monetary_donation(segment["text"]) for segment in segments):
+            guidance.append(
+                "Monetary donation means δωρεά or οικονομική συνεισφορά, not πρόσθετο. "
+                "Keep donations distinct from charges and expenses. "
+            )
         if any(_AUDIO_RECORDER_REMOVAL.search(text) for text in normalized):
             guidance.append(
                 "Recording-device distinction: the recorder that stores files is a "
