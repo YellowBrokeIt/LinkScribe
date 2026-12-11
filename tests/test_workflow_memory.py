@@ -216,3 +216,44 @@ def test_cgroup_snapshot_is_separate_and_requires_every_sample():
     assert not sampler.snapshot()['cgroup_memory']['whole_machine_fit_approved']
     sampler.state['cgroup_memory']['scope_or_limit_changed'] = True
     assert not sampler.snapshot()['cgroup_memory']['measurement_complete']
+
+
+def test_cgroup_cpu_cumulative_usage_and_discontinuity():
+    from smoke_full_local_workflow import record_cgroup_cpu
+    def sample(usage, quota=400000, cpus='0-3'):
+        return {'scope': ['mnt', 'cg', '/', '/'], 'cpu': {
+            'counters': {'usage_usec': usage, 'nr_throttled': usage // 100000},
+            'quotas': [{'group': '/', 'quota_usec': quota, 'period_usec': 100000}],
+            'effective_cpuset': cpus}}
+    state = {}
+    record_cgroup_cpu(state, sample(100000), 0.1)
+    record_cgroup_cpu(state, sample(500000), 0.3)
+    assert state['delta']['usage_usec'] == 400000
+    assert state['average_logical_cpus'] == pytest.approx(2)
+    record_cgroup_cpu(state, sample(300000), 0.4)
+    assert state['counter_discontinuity'] and 'delta' not in state
+    state = {}
+    record_cgroup_cpu(state, sample(100000), 0)
+    record_cgroup_cpu(state, sample(500000, quota=200000), 1)
+    assert state['scope_or_limit_changed'] and 'average_logical_cpus' not in state
+    record_cgroup_cpu(state, {'cpu': {'error': 'FileNotFoundError'}}, 2)
+    assert state['errors'] == ['FileNotFoundError'] and state['sample_count'] == 2
+
+
+def test_read_cgroup_cpu_visible_quota_and_counter_validation(tmp_path):
+    from pathlib import PurePosixPath
+    from smoke_full_local_workflow import read_cgroup_cpu
+    base = tmp_path
+    leaf = base / 'job'
+    leaf.mkdir()
+    (base / 'cpu.max').write_text('400000 100000')
+    (leaf / 'cpu.max').write_text('max 100000')
+    (leaf / 'cpu.stat').write_text('usage_usec 123\nnr_throttled 2\n')
+    (leaf / 'cpuset.cpus.effective').write_text('0-3')
+    rows = [{'group': '/job'}, {'group': '/'}]
+    result = read_cgroup_cpu(leaf, base, rows, PurePosixPath('/'))
+    assert result['counters'] == {'usage_usec': 123, 'nr_throttled': 2}
+    assert [row['quota_usec'] for row in result['quotas']] == [None, 400000]
+    (leaf / 'cpu.stat').write_text('usage_usec 123\nusage_usec 124\n')
+    with pytest.raises(ValueError):
+        read_cgroup_cpu(leaf, base, rows, PurePosixPath('/'))

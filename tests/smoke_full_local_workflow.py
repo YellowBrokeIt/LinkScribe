@@ -170,10 +170,69 @@ def shared_cgroup_memory(pids, proc_root=Path('/proc')):
         rows.append({'group': str(root / directory.relative_to(base)),
                      'current_bytes': current, 'limit_bytes': limit})
     finite = [r for r in rows if r['limit_bytes'] is not None]
-    return {'scope': [mount_ns, group_ns, str(group), str(root)], 'hierarchy': rows,
+    # CPU evidence is optional and separate: an unavailable controller must
+    # not invalidate an otherwise complete memory sample.
+    try:
+        cpu = read_cgroup_cpu(leaf, base, rows, root)
+    except (OSError, ValueError) as exc:
+        cpu = {'error': type(exc).__name__}
+    return {'scope': [mount_ns, group_ns, str(group), str(root)], 'hierarchy': rows, 'cpu': cpu,
             'leaf_current_bytes': rows[0]['current_bytes'],
             'visible_limit_bytes': min((r['limit_bytes'] for r in finite), default=None),
             'visible_headroom_bytes': min((r['limit_bytes'] - r['current_bytes'] for r in finite), default=None)}
+
+
+def read_cgroup_cpu(leaf, base, rows, root):
+    """Cumulative leaf CPU time and visible controller limits, not process CPU."""
+    counters = {}
+    for line in (leaf / 'cpu.stat').read_text().splitlines():
+        key, value = line.split()
+        if key in counters or not value.isascii() or not value.isdecimal():
+            raise ValueError('Invalid cgroup CPU counter.')
+        counters[key] = int(value)
+    if 'usage_usec' not in counters:
+        raise ValueError('Missing cgroup CPU usage counter.')
+    quotas = []
+    for row in rows:
+        directory = base / str(PurePosixPath(row['group']).relative_to(root))
+        quota, period = (directory / 'cpu.max').read_text().split()
+        period = int(period)
+        quota = None if quota == 'max' else int(quota)
+        if period <= 0 or (quota is not None and quota <= 0):
+            raise ValueError('Invalid cgroup CPU quota.')
+        quotas.append({'group': row['group'], 'quota_usec': quota, 'period_usec': period})
+    cpus = (leaf / 'cpuset.cpus.effective').read_text().strip()
+    if not cpus:
+        raise ValueError('Missing effective CPU set.')
+    return {'counters': counters, 'quotas': quotas, 'effective_cpuset': cpus}
+
+
+def record_cgroup_cpu(state, sample, elapsed):
+    """Retain bounded cumulative CPU evidence; never infer a pass from it."""
+    cpu = sample.get('cpu', {'error': 'Unavailable'})
+    if 'error' in cpu:
+        errors = state.setdefault('errors', [])
+        if cpu['error'] not in errors and len(errors) < 20:
+            errors.append(cpu['error'])
+        return
+    current = {**cpu, 'scope': sample['scope'], 'at_seconds': elapsed}
+    first = state.setdefault('first_sample', current)
+    previous = state.get('last_sample', current)
+    state['scope_or_limit_changed'] = (state.get('scope_or_limit_changed', False)
+        or any(first[key] != current[key] for key in ('scope', 'quotas', 'effective_cpuset')))
+    old, new = previous['counters'], current['counters']
+    state['counter_discontinuity'] = (state.get('counter_discontinuity', False)
+        or old.keys() != new.keys() or any(new[k] < old[k] for k in old.keys() & new.keys())
+        or elapsed < previous['at_seconds'])
+    state['sample_count'] = state.get('sample_count', 0) + 1
+    state['last_sample'] = current
+    if not state['scope_or_limit_changed'] and not state['counter_discontinuity']:
+        state['delta'] = {k: new[k] - first['counters'][k] for k in new}
+        span = elapsed - first['at_seconds']
+        state['average_logical_cpus'] = state['delta']['usage_usec'] / (span * 1e6) if span > 0 else None
+    else:
+        state.pop('delta', None)
+        state.pop('average_logical_cpus', None)
 
 
 def record_cgroup_memory(state, sample, elapsed):
@@ -281,6 +340,7 @@ class ProcessMemory:
                     cgroup = self.state.setdefault('cgroup_memory', {'errors': []})
                     if cgroup_error is None:
                         record_cgroup_memory(cgroup, cgroup_sample, elapsed)
+                        record_cgroup_cpu(self.state.setdefault('cgroup_cpu', {}), cgroup_sample, elapsed)
                     elif cgroup_error not in cgroup['errors'] and len(cgroup['errors']) < 20:
                         cgroup['errors'].append(cgroup_error)
         except Exception as exc:
@@ -331,6 +391,16 @@ class ProcessMemory:
         cgroup['interpretation'] = ('Sampled shared cgroup and visible ancestor memory, including unrelated activity and cache; '
             'hidden ancestors and transient peaks may be missed. Null limit means no visible finite limit, not unlimited host memory.')
         cgroup['whole_machine_fit_approved'] = False
+        cpu = result.setdefault('cgroup_cpu', {})
+        cpu['measurement_complete'] = (cgroup['measurement_complete']
+            and cpu.get('sample_count', 0) == result['sample_count']
+            and cpu.get('sample_count', 0) >= 2 and cpu.get('average_logical_cpus') is not None
+            and not cpu.get('errors') and not cpu.get('scope_or_limit_changed')
+            and not cpu.get('counter_discontinuity'))
+        cpu['interpretation'] = ('Shared cgroup cumulative CPU usage includes unrelated activity; '
+            'average logical CPUs is not peak utilization or proof of a CPU limit. '
+            'Visible quotas and effective CPU set are recorded, not whole-machine fit approval.')
+        cpu['whole_machine_fit_approved'] = False
         return result
 
 
