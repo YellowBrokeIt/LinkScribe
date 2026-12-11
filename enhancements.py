@@ -1162,6 +1162,48 @@ def _repeated_translation_batch(cores: list[str], translated: list[str],
         _translation_repeats_passage(a, b) for a, b in zip(cores, translated))
 
 
+def _check_translation_entry_collapse(cores: list[str], translated: list[str],
+                                      source: str | None, target: str) -> None:
+    """Reject catastrophic multi-entry loss, not ordinary compact translations.
+
+    A native speaker-fragment recovery returned a correctly sized Greek array
+    consisting almost entirely of disconnected words. Two distinct substantial
+    source entries each became at most two target-language words. Cardinality,
+    script, and copy checks did not detect that loss. Require both independently
+    collapsed entries; single short clauses and repeated source text are not
+    sufficient evidence. This is intentionally not a general meaning check.
+    """
+    if {source, target} != {"en", "el"} or len(cores) != len(translated):
+        return
+    source_script = "LATIN " if source == "en" else "GREEK "
+    target_script = "GREEK " if target == "el" else "LATIN "
+
+    def in_script(word: str, script: str) -> bool:
+        letters = [char for char in word if char.isalpha()]
+        return bool(letters) and all(unicodedata.name(char, "").startswith(script)
+                                     for char in letters)
+
+    collapsed = set()
+    for before, after in zip(cores, translated):
+        source_words = list(_translation_letter_runs(before))
+        if len(source_words) < 10 or not all(in_script(word, source_script) for word in source_words):
+            continue
+        # Do not count punctuation/numeric/opaque-code output as a two-word
+        # target-language answer. Those have their own validation contracts.
+        output_words = list(_translation_letter_runs(after))
+        if (not 1 <= len(output_words) <= 2
+                or not all(in_script(word, target_script) for word in output_words)
+                or any(char.isnumeric() for char in after)):
+            continue
+        collapsed.add(tuple(unicodedata.normalize("NFKC", word).casefold()
+                            for word in source_words))
+        if len(collapsed) >= 2:
+            raise EnhancementError(
+                "The translation collapsed multiple substantial source segments into isolated words. "
+                "It was not saved as a completed translation; the original transcript remains available."
+            )
+
+
 def _repeated_translation_error() -> EnhancementError:
     return EnhancementError(
         "The translation repeated a long passage not repeated in the source. "
@@ -1596,6 +1638,8 @@ def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, 
     if _repeated_translation_batch([item["text"] for item in segments],
                                    [item["text"] for item in results], source, target):
         raise _repeated_translation_error()
+    _check_translation_entry_collapse([item["text"] for item in segments],
+                                      [item["text"] for item in results], source, target)
     _check_translation_scripts(segments, results)
     _check_translation_numbers(segments, results, source, target)
     _check_translation_financial_units(segments, results, source, target)
@@ -2990,6 +3034,7 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                 raise EnhancementError("Ollama could not return the expected number of translations. Try a better language model.")
             for text in translated:
                 _validate_translation_text(text)
+            _check_translation_entry_collapse(cores, translated, source, target)
             return translated
 
         # A previous batch may have consumed the only recovery request. Protect
