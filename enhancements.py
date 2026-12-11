@@ -1633,6 +1633,7 @@ def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, 
         raise _editorial_translation_clip_error()
     _check_translation_silence_consent([item["text"] for item in segments],
                                         [item["text"] for item in results], source, target)
+    _check_translation_equipment(segments, results, source, target)
     return results
 
 
@@ -1964,6 +1965,72 @@ def _check_translation_interview_objects(segments, results, source, target):
             )
 
 
+# Explicit audio-device and battery substitutions seen in actual English-to-
+# Greek inference. Match the relation, not every mention of a microphone or
+# battery. The source may legitimately discuss both objects.
+_AUDIO_RECORDER_REMOVAL = re.compile(
+    r"\b(?:erase|erased|erasing|delete|deleted|deleting|remove|removed|removing)\b"
+    r"\s+(?:(?:the|a|an|his|her|their|its|my|our|your|original|saved|audio)\s+)*"
+    r"(?:them|it|files?|recordings?|data)\s+from\s+"
+    r"(?:(?:the|a|an|his|her|their|its|my|our|your)\s+)?"
+    r"(?:(?:audio|voice|digital)\s+)?recorder\b")
+_MICROPHONE_ORIGIN = re.compile(
+    r"\bfrom\s+(?:(?:the|a|an|his|her|their|its|my|our|your)\s+)?"
+    r"(?:[\w-]+\s+){0,2}microphones?\b")
+_GREEK_MICROPHONE_ORIGIN = re.compile(
+    r"\bαπο\s+(?:(?:το|τα|ενα|τον)\s+)?μικροφων\w*\b")
+_GREEK_RECORDER_ORIGIN = re.compile(
+    r"\bαπο\s+(?:(?:το|τα|τη|την|τον|ενα|μια)\s+)?"
+    r"(?:καταγραφ\w*|ηχογραφ\w*|εγγραφ\w*|μαγνητοφων\w*|συσκευ\w*|recorder)\b")
+_PHYSICAL_BATTERIES = re.compile(
+    r"\b(?:replacement|spare|rechargeable|alkaline|lithium(?:-ion)?)\s+batter(?:y|ies)\b")
+_BATTERY_CONFLICT_SOURCE = re.compile(r"\b(?:pyrotechn\w*|fireworks?|fire\s*mechan\w*)\b")
+_BATTERY_CONFLICT_GREEK = re.compile(r"\bπυρομηχανικ\w*\b")
+_GREEK_BATTERIES = re.compile(r"\b(?:μπαταρι\w*|συσσωρευτ\w*|batter(?:y|ies))\b")
+
+
+def _check_translation_equipment(segments, results, source, target):
+    """Reject explicit substitutions, not missing words or free paraphrases.
+
+    Compare complete entries and aligned paragraphs. The two observed errors
+    are not evidence of general semantic accuracy, nor are they corrected by
+    substituting words into a generated translation.
+    """
+    if (source, target) != ("en", "el"):
+        return
+
+    def conflict(before, after):
+        if (_AUDIO_RECORDER_REMOVAL.search(before)
+                and not _MICROPHONE_ORIGIN.search(before)
+                and _GREEK_MICROPHONE_ORIGIN.search(after)
+                and not _GREEK_RECORDER_ORIGIN.search(after)):
+            return "the recording device into a microphone"
+        if (_PHYSICAL_BATTERIES.search(before)
+                and not _BATTERY_CONFLICT_SOURCE.search(before)
+                and _BATTERY_CONFLICT_GREEK.search(after)
+                and not _GREEK_BATTERIES.search(after)):
+            return "replacement or electrical batteries into unrelated equipment"
+        return None
+
+    def paragraphs(text):
+        return [part for part in re.split(r"(?:\r?\n[ \t]*){2,}", text.strip()) if part.strip()]
+
+    for before, after in zip(segments, results):
+        original = _normalized_duration_text(before["text"])
+        translated = _normalized_duration_text(after["text"])
+        original_parts, translated_parts = paragraphs(original), paragraphs(translated)
+        pairs = [(original, translated)]
+        if len(original_parts) == len(translated_parts) > 1:
+            pairs.extend(zip(original_parts, translated_parts))
+        for a, b in pairs:
+            problem = conflict(a, b)
+            if problem:
+                raise EnhancementError(
+                    f"The translation changed {problem}. "
+                    "It was not saved as a completed translation; the original transcript remains available."
+                )
+
+
 # Explicit Greek-origin names written in Latin script. This is intentionally a
 # small, observed-confusion guard, not general named-entity recognition.
 # Other source spellings (including English equivalents) make a peer ambiguous.
@@ -2025,6 +2092,19 @@ def _translation_context_guidance(segments: list[dict[str, Any]], source: str | 
         for segment in segments
     ]
     guidance: list[str] = []
+    if (source, target) == ("en", "el"):
+        if any(_AUDIO_RECORDER_REMOVAL.search(text) for text in normalized):
+            guidance.append(
+                "Recording-device distinction: the recorder that stores files is a "
+                "συσκευή ηχογράφησης or καταγραφικό, not a μικρόφωνο. Preserve which device "
+                "files were or were not erased from. "
+            )
+        if any(_PHYSICAL_BATTERIES.search(text) for text in normalized):
+            guidance.append(
+                "Electrical batteries are μπαταρίες or συσσωρευτές (electrical power sources). "
+                "Replacement batteries are ανταλλακτικές μπαταρίες; keep their cost distinct "
+                "from other amounts. "
+            )
     if any(_INTERVIEW_NOUNS[source].search(text) for text in normalized):
         guidance.append(
             "Interview-object distinction: an interview (συνέντευξη) is a spoken exchange, "
@@ -3361,6 +3441,8 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                 "It was not saved as a completed translation; the original transcript remains available."
             )
         _check_translation_silence_consent(cores, translated, source, target)
+        _check_translation_equipment([{"text": part} for part in cores],
+                                     [{"text": part} for part in translated], source, target)
         for (index, leading, core, trailing, paragraph), text in zip(batch, translated):
             if paragraph:
                 _check_translation_numbers([{"text": core}], [{"text": text}], source, target)
