@@ -2,10 +2,12 @@ name: Focused native archive translation trial
 
 on:
   push:
-    branches: [review/linkscribe-dense-reference-retry-20261211]
+    branches: [review/linkscribe-dense-reference-retry-20261211, review/linkscribe-dense-color-retry-20261211]
     paths:
       - enhancements.py
       - tests/test_dense_reference_raw_retry.py
+      - tests/test_dense_color_reference_retry.py
+      - tests/fixtures/dense_color_retry_2026_12_11.json
       - tests/fixtures/reference_retry_2026_12_11.json
       - .github/workflows/dense-reference-translation.yml
 

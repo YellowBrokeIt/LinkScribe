@@ -3191,6 +3191,19 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
             if color_recovery or reference_hint:
                 task += _color_retry_lexicon(cores, source, target)
             masked = _protect_translation_reference_codes(cores, whole_segments) if reference_hint else None
+            # A dense paragraph can be its own batch. The color-only recovery
+            # used to bypass the raw paragraph path in that case, even when
+            # a correct reference was present. A real retry copied English
+            # and damaged that reference. Reuse the bounded masked raw path
+            # for a single interior identifier, without another model call.
+            dense_color_mask = False
+            if (masked is None and color_only and (source, target) == ("en", "el")
+                    and len(cores) == len(batch) == 1 and batch[0][-1]
+                    and len(cores[0].encode("utf-8")) >= DENSE_TRANSLATION_PARAGRAPH_BYTES
+                    and len(_TRANSLATION_REFERENCE_CODE.findall(cores[0])) == 1
+                    and "[[" not in cores[0] and "]]" not in cores[0]):
+                masked = _protect_translation_reference_codes(cores, [False])
+                dense_color_mask = masked is not None
             amount_mask = (_protect_financial_amounts(cores, whole_segments, source, target)
                            if copied and not reference_hint and name_mask is None else None)
             day_mask = None
@@ -3463,6 +3476,14 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                         joined += separator + part.strip()
                     cores, translated = [original_core], [joined]
                 if masked is not None and reference_paragraph is None:
+                    if dense_color_mask:
+                        # Require a stand-alone exact marker, just as on the
+                        # existing isolated color/reference recovery path.
+                        marker = ledger[0][0][0]
+                        remainder = translated[0].replace(marker, "")
+                        if ("[[" in remainder or "]]" in remainder
+                                or not re.search(r"(?<![\w\[])" + re.escape(marker) + r"(?![\w\]])", translated[0])):
+                            raise EnhancementError("The translation did not preserve the protected reference markers. The original transcript remains available.")
                     translated = _restore_translation_reference_codes(translated, ledger)
                 if name_mask is not None:
                     translated = _restore_protected_greek_names(translated, name_ledger)
