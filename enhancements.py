@@ -4043,6 +4043,10 @@ def summarize_segments(segments: list[dict[str, Any]],
         # recording offset and speaker. Never rewrite a model claim or silently
         # substitute an extractive summary for the requested generated one.
         result["summary"] = _retain_earlier_summary_excerpt(result["summary"], source_excerpt)
+    if compact_mode and not has_closing_source:
+        # Bounded compact synthesis can have no room for the original ending.
+        # Keep that complete source context visible, not as generated prose.
+        result["summary"] = _retain_greek_closing_source(result["summary"], chunks)
     return result
 
 
@@ -4169,6 +4173,35 @@ def _retain_earlier_summary_excerpt(summary: str, excerpt: str) -> str:
     combined = summary + "\n\nEarlier source excerpt (verbatim): " + excerpt
     if len(combined) > 12000:
         raise EnhancementError("Ollama summary and earlier source excerpt exceed the summary limit.")
+    return combined
+
+
+def _retain_greek_closing_source(summary: str, chunks: list[list[dict[str, Any]]]) -> str:
+    """Keep a bounded complete closing group separately from generated Greek prose.
+
+    This is only used when compact synthesis could not include the original
+    closing excerpt. Do not copy a partial turn, remove any generated text,
+    or interpret the source as an additional model claim. The earlier complete
+    transcript remains the authoritative source; this is not semantic validation.
+    """
+    if len(chunks) < 2 or not chunks[-1]:
+        return summary
+    closing = chunks[-1]
+    counts = Counter(part["source_index"] for group in chunks for part in group)
+    if any(counts[part["source_index"]] != 1 for part in closing):
+        return summary
+    speech = [part["text"] for part in closing if part["text"].strip()]
+    if not speech:
+        return summary
+    excerpt = _summary_excerpt(closing)
+    if len(excerpt.encode("utf-8")) > MAX_SUMMARY_INPUT_BYTES // 2:
+        return summary
+    normalize = lambda value: " ".join(unicodedata.normalize("NFKC", value).casefold().split())
+    if all(normalize(text) in normalize(summary) for text in speech):
+        return summary
+    combined = summary + "\n\nΤελικό απόσπασμα πηγής (αυτούσιο, όχι περίληψη):\n" + excerpt
+    if len(combined) > 12000:
+        raise EnhancementError("Ollama summary and closing source excerpt exceed the summary limit.")
     return combined
 
 

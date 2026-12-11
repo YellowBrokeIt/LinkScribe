@@ -1362,6 +1362,37 @@ def english_source_excerpt_projection_preserved(case, chunks, effective, summary
         return False
 
 
+def greek_closing_source_projection_preserved(case, chunks, effective, summary):
+    """Check the separately labelled original closing context independently."""
+    if case.get("source_language") != "el" or len(chunks) < 2 or not effective:
+        return True
+    try:
+        final = effective[-1]
+        if (final["phase"] != "synthesis"
+                or final["request"].get("format") != expected_greek_compact_synthesis_schema()):
+            return True
+        if not synthesis_inputs_preserved(chunks, effective) or not source_coverage(case, chunks):
+            return False
+        raw = json.loads(final["response_json"]["message"]["content"])["summary"].strip()
+        original = case["segments"]
+        closing = chunks[-1]
+        complete = all(part["text"] == original[part["source_index"]]["text"]
+                       and sum(other["source_index"] == part["source_index"]
+                               for group in chunks for other in group) == 1 for part in closing)
+        excerpt = expected_source_request(closing)
+        text = final["request"]["messages"][-1]["content"]
+        supplied = text.endswith("\n\n[Original closing transcript excerpt]\n" + excerpt)
+        normalized = lambda value: " ".join(unicodedata.normalize("NFKC", value).casefold().split())
+        missing = any(normalized(part["text"]) not in normalized(raw)
+                      for part in closing if part["text"].strip())
+        expected = raw
+        if not supplied and complete and missing and len(excerpt.encode("utf-8")) <= 1600:
+            expected += "\n\nΤελικό απόσπασμα πηγής (αυτούσιο, όχι περίληψη):\n" + excerpt
+        return len(expected) <= 12000 and summary.get("summary") == expected
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+        return False
+
+
 def inspect_case(case, record, requests, payloads, source_chunks):
     summary = record.get("summary") or {}
     starts = {item["start"] for item in case["segments"]}
@@ -1386,6 +1417,7 @@ def inspect_case(case, record, requests, payloads, source_chunks):
               "synthesis_inputs_preserved": synthesis_inputs_preserved(source_chunks, effective),
               "indexed_greek_projection_preserved": indexed_greek_projection_preserved(case, source_chunks, effective, summary),
               "english_source_excerpt_projection_preserved": english_source_excerpt_projection_preserved(case, source_chunks, effective, summary),
+              "greek_closing_source_projection_preserved": greek_closing_source_projection_preserved(case, source_chunks, effective, summary),
               "transcript_txt_preserved": payloads.get("transcript.txt") == text.encode("utf-8"),
               "transcript_json_preserved": json.loads(payloads["transcript.json"])["segments"] == case["segments"],
               "summary_json_preserved": json.loads(payloads.get("summary.json", b"null")) == summary,
