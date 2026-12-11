@@ -1931,13 +1931,38 @@ _INTERVIEW_ALTERNATIVES = {
 }
 
 
+# Explicit publication-object relation: a correct interview noun elsewhere in
+# a paragraph must not conceal a different object of publication. Restrict
+# intervening words to determiners/quantifiers, not arbitrary nouns or verbs.
+_INTERVIEW_PUBLICATION_PREFIX = {
+    "en": r"\b(?:publish(?:es|ed|ing)?|publication\s+of|release(?:s|d)?|releasing)\s+(?:(?:the|any|additional|more|further|other|these|those|recorded|particular)\s+){0,4}",
+    "el": r"\b(?:δημοσιευ(?:ση|σησ|σει|σουν|σεισ|ονται|τηκαν)|δημοσιοποι(?:ηση|ησησ|ησει|ησουν|ησεισ|ουν))\s+(?:(?:τησ|των|τισ|τεσ|τα|του|το|την|τη|αλλ\w*|επιπλεον|περισσοτερ\w*|οποιαδηποτε|συγκεκριμεν\w*|ηχογραφημεν\w*)\s+){0,4}",
+}
+_INTERVIEW_PUBLISHED = {
+    language: re.compile(prefix + _INTERVIEW_NOUNS[language].pattern)
+    for language, prefix in _INTERVIEW_PUBLICATION_PREFIX.items()
+}
+_INTERVIEW_WRONG_PUBLISHED = {
+    language: re.compile(prefix + _INTERVIEW_CONFLICTS[language].pattern)
+    for language, prefix in _INTERVIEW_PUBLICATION_PREFIX.items()
+}
+# Other words that may legitimately be rendered as letters or visits.
+_INTERVIEW_PUBLICATION_AMBIGUOUS = {
+    "en": re.compile(r"\b(?:correspondence|mail|messages?|notes?|trips?|calls?)\b"),
+    "el": re.compile(r"\b(?:αλληλογραφ\w*|γραμμ\w*|μηνυμα\w*|σημειωσ\w*|ταξιδ\w*|κλησ\w*)\b"),
+}
+
+
 def _check_translation_interview_objects(segments, results, source, target):
     """Detect an explicit interview-to-visit/letter substitution.
 
     Compare complete entries, and matching paragraph positions when both
     entries retain the same paragraph count. Skip mixed source objects: if
     the source discusses visits or letters too, their presence in the output
-    is not proof of substitution. No semantic repair or name inference is made.
+    is not proof of substitution. An explicit wrong publication object is
+    also evidence when the expected interview noun appears elsewhere; exclude
+    competing source objects and ambiguous correspondence/visit paraphrases.
+    No semantic repair or name inference is made.
     """
     if {source, target} != {"en", "el"}:
         return
@@ -1945,8 +1970,13 @@ def _check_translation_interview_objects(segments, results, source, target):
         return [part for part in re.split(r"(?:\r?\n[ \t]*){2,}", text.strip()) if part.strip()]
 
     def conflict(before, after):
+        if _INTERVIEW_CONFLICTS[source].search(before):
+            return False
+        if (_INTERVIEW_PUBLISHED[source].search(before)
+                and not _INTERVIEW_PUBLICATION_AMBIGUOUS[source].search(before)
+                and _INTERVIEW_WRONG_PUBLISHED[target].search(after)):
+            return True
         return (_INTERVIEW_NOUNS[source].search(before)
-                and not _INTERVIEW_CONFLICTS[source].search(before)
                 and _INTERVIEW_CONFLICTS[target].search(after)
                 and not _INTERVIEW_NOUNS[target].search(after)
                 and not _INTERVIEW_ALTERNATIVES[target].search(after))
@@ -2169,6 +2199,11 @@ def _translation_context_guidance(segments: list[dict[str, Any]], source: str | 
             "Interview-object distinction: an interview (συνέντευξη) is a spoken exchange, "
             "not a visit (επίσκεψη) or letter (επιστολή). Preserve which object each count, "
             "recording, permission and action concerns. "
+        )
+    if any(_INTERVIEW_PUBLISHED[source].search(text) for text in normalized):
+        guidance.append(
+            "Keep interviews as the object of publication or release; do not move that "
+            "object to a nearby action or substitute letters or visits. "
         )
     if any(_APPROVAL_ACTION[source].search(text) for text in normalized):
         guidance.append(
