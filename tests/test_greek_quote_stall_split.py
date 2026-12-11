@@ -11,6 +11,7 @@ import evaluate_summary_quality as evaluator
 
 FIXTURES = Path(__file__).parent / 'fixtures'
 CAPTURE = json.loads(gzip.decompress((FIXTURES / 'summary_quote_stall_7d554f9.json.gz').read_bytes()))
+FAILURE = json.loads((FIXTURES / 'summary_separated_turn_failure_5b6a61f.json').read_text(encoding='utf-8'))
 CASE = next(case for case in json.loads((FIXTURES / 'summary_quality_cases.json').read_text(encoding='utf-8'))['cases']
             if case['id'] == CAPTURE['case_id'])
 
@@ -20,7 +21,8 @@ def digest(value):
                                      separators=(',', ':')).encode()).hexdigest()
 
 
-def test_actual_stalled_quote_replay_then_one_new_reduction(monkeypatch):
+@pytest.mark.parametrize('mode', ['selected', 'actual_length', 'wrong_speaker', 'invented', 'partial', 'extra_field'])
+def test_actual_stalled_quote_replay_then_one_new_reduction(monkeypatch, mode):
     case = deepcopy(CASE)
     before = deepcopy(case)
     chunks = e._summary_source_chunks(case['segments'], source_language='el')
@@ -50,24 +52,42 @@ def test_actual_stalled_quote_replay_then_one_new_reduction(monkeypatch):
             if phase == 'reduce':
                 assert text == neighbor  # Entire unquoted turn, speaker intact.
                 assert protected not in text
-                assert request['format'] == evaluator.expected_greek_reduction_schema(separated_turn=True)
+                assert request['format'] == evaluator.expected_separated_turn_schema(neighbor)
                 assert request['options']['num_predict'] == 384
-                fields = {'notes': ['Λεζάντες στα ελληνικά· ξένες επιγραφές μόνο μετά από έλεγχο, χωρίς επινόηση τοποθεσίας.',
-                                    'Ο Μιχάλης θα κρατούσε αντίγραφο υψηλής ανάλυσης· η Κλειώ θα σημείωνε εκκρεμείς ελέγχους.']}
+                choices = request['format']['properties']['notes']['enum']
+                selected = max(choices, key=len)
+                fields = {'notes': selected}
+                if mode == 'wrong_speaker':
+                    fields['notes'] = selected.replace('Speaker 1', 'Speaker 2')
+                elif mode == 'invented':
+                    fields['notes'] = selected + ' Άλλο.'
+                elif mode == 'partial':
+                    fields['notes'] = selected[:-1]
+                elif mode == 'extra_field':
+                    fields['extra'] = True
             else:
                 assert phase == 'synthesis' and protected in text
+                assert max(e._separated_turn_choices(neighbor), key=len) in text
                 assert 'δεν περιέγραφε πραγματική απόφαση' in text
                 assert len(text.encode()) <= 3200
                 fields = {'summary': 'Συνθετική δοκιμή, όχι αξιολόγηση μοντέλου.',
                           'key_points': ['Το παράδειγμα δεν ήταν απόφαση.']}
-            reply = {'done': True, 'done_reason': 'stop',
-                     'message': {'content': json.dumps(fields, ensure_ascii=False)}}
+            reply = (deepcopy(FAILURE['response_json']) if phase == 'reduce' and mode == 'actual_length'
+                     else {'done': True, 'done_reason': 'stop',
+                           'message': {'content': json.dumps(fields, ensure_ascii=False)}})
         events.append({'kind': 'control' if control else 'inference', 'phase': phase,
                        'request': deepcopy(request), 'timeout_seconds': timeout,
                        'response_json': deepcopy(reply), 'response_evidence_available': True})
         return reply
 
     monkeypatch.setattr(e, 'local_ollama_json', transport)
+    if mode != 'selected':
+        with pytest.raises(e.EnhancementError):
+            e.summarize_segments(case['segments'], 'el')
+        assert [event['phase'] for event in events[len(actual):]] == ['reduce', 'unload']
+        assert case == before
+        assert evaluator.effective_summary_requests(case, events, chunks) is None
+        return
     saved = e.summarize_segments(case['segments'], 'el')
     assert case == before
     assert len(actual) == 30
@@ -82,8 +102,9 @@ def test_actual_stalled_quote_replay_then_one_new_reduction(monkeypatch):
         damaged = deepcopy(effective)
         reductions = [event for event in damaged if event['phase'] == 'reduce']
         target = reductions[0 if wrong_phase == 'before_split' else -1]
-        target['request']['format'] = evaluator.expected_greek_reduction_schema(
-            separated_turn=wrong_phase == 'before_split')
+        target['request']['format'] = (evaluator.expected_separated_turn_schema(neighbor)
+                                       if wrong_phase == 'before_split'
+                                       else evaluator.expected_greek_reduction_schema(separated_turn=True))
         assert not evaluator.synthesis_inputs_preserved(chunks, damaged)
     for phase, old, new in [('reduce', neighbor, neighbor[:-1]),
                             ('reduce', neighbor, neighbor.replace('Speaker 1', 'Speaker 2')),
@@ -172,3 +193,66 @@ def test_separated_turn_schema_does_not_relax_admission(facts):
         e._greek_reduction_fact_note({'notes': facts})
     with pytest.raises(ValueError):
         evaluator.observed_greek_reduction_note(event, separated_turn=True)
+
+
+@pytest.mark.parametrize('speech,eligible', [
+    ('Πρώτο γεγονός. Δεύτερο γεγονός. Τρίτο γεγονός.', True),
+    ('Πρώτο γεγονός. Εγκρίθηκαν 12 εικόνες. Τρίτο γεγονός.', True),
+    ('Εγκρίθηκαν 12 εικόνες. Άλλο θέμα. Εκκρεμούν 6 άδειες.', False),
+    ('Πρώτη πρόταση. Ατελές τέλος', False),
+    ('«Λάθος». Δεν ήταν οδηγία.', False),
+    ('Ατελές… Δεύτερο γεγονός.', False),
+    ('? Δεύτερο γεγονός.', False),
+    ('Μοναδική πρόταση.', False),
+    ('Α' * 200 + '. ' + 'Β' * 200 + '.', False),
+])
+def test_separated_turn_choices_keep_complete_source_and_digit_sentences(speech, eligible):
+    text = '[speaker="Speaker 2"] ' + speech
+    choices = e._separated_turn_choices(text)
+    assert bool(choices) == eligible
+    assert list(choices) == evaluator.expected_separated_turn_choices(text)
+    for value in choices:
+        assert value.startswith('[speaker="Speaker 2"] ')
+        assert value[len('[speaker="Speaker 2"] '):] in speech
+        assert len(value) <= 199 and len(value.encode()) < len(text.encode())
+        assert '12' not in speech or 'Εγκρίθηκαν 12 εικόνες.' in value
+
+
+@pytest.mark.parametrize('mutation', ['invented', 'partial', 'wrong_speaker', 'wrong_schema',
+                                     'wrong_prompt', 'wrong_phase', 'length', 'extra_field',
+                                     'wrong_budget', 'wrong_source', 'wrong_context'])
+def test_exact_separated_reduction_rejects_unbound_or_incomplete_evidence(mutation):
+    source = '[speaker="Speaker 2"] Πρώτη πρόταση. Εγκρίθηκαν 12 εικόνες. Τρίτη πρόταση.'
+    schema = evaluator.expected_separated_turn_schema(source)
+    choice = schema['properties']['notes']['enum'][0]
+    event = {'phase': 'reduce', 'request': {'format': schema, 'options': {'num_predict': 384},
+             'messages': [{'role': 'system', 'content': evaluator.expected_separated_turn_prompt()},
+                          {'role': 'user', 'content': source}]}, 'response_evidence_available': True,
+             'response_json': {'done': True, 'done_reason': 'stop',
+                               'message': {'content': json.dumps({'notes': choice}, ensure_ascii=False)}}}
+    assert evaluator.observed_greek_reduction_note(event, separated_turn=True) == choice
+    context = True
+    if mutation == 'invented':
+        event['response_json']['message']['content'] = json.dumps({'notes': choice.replace('12', '13')})
+    elif mutation == 'partial':
+        event['response_json']['message']['content'] = json.dumps({'notes': choice[:-1]})
+    elif mutation == 'wrong_speaker':
+        event['response_json']['message']['content'] = json.dumps({'notes': choice.replace('Speaker 2', 'Speaker 1')})
+    elif mutation == 'wrong_schema':
+        schema['properties']['notes']['enum'].append('Επινοημένο γεγονός.')
+    elif mutation == 'wrong_prompt':
+        event['request']['messages'][0]['content'] += ' Άλλο.'
+    elif mutation == 'wrong_phase':
+        event['phase'] = 'map'
+    elif mutation == 'length':
+        event['response_json']['done_reason'] = 'length'
+    elif mutation == 'extra_field':
+        event['response_json']['message']['content'] = json.dumps({'notes': choice, 'extra': True})
+    elif mutation == 'wrong_budget':
+        event['request']['options']['num_predict'] = 385
+    elif mutation == 'wrong_source':
+        event['request']['messages'][1]['content'] = source.replace('12', '13')
+    elif mutation == 'wrong_context':
+        context = False
+    with pytest.raises(ValueError):
+        evaluator.observed_greek_reduction_note(event, separated_turn=context)

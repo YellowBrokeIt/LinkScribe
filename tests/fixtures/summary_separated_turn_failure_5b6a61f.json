@@ -1,0 +1,28 @@
+{
+  "artifact_id": 16477953650,
+  "source_commit": "5b6a61f3c0fb1fd920b00b32f019ec2596ed5ac9",
+  "evaluation_sha256": "2b85cc1d192692aa0314b6c7d5b54ab901c06faee57d715c73ce2d74ae214b2d",
+  "case_id": "summary-long-el-photo-archive",
+  "event_index": 30,
+  "request_sha256": "b683ebc7af5679c4c91ed3d4d5f0082e4f971ecf912d4196957964f28a5d6da5",
+  "phase": "reduce",
+  "timeout_seconds": 240,
+  "elapsed_seconds": 107.818,
+  "response_json": {
+    "model": "qwen3:4b",
+    "created_at": "2026-12-11T01:53:14.912548503Z",
+    "message": {
+      "role": "assistant",
+      "content": "{\n  \"notes\": [\n    \"Οι βασικές λεζάντες θα γράφονταν στα ελληνικά\",\n    \"Επιγραφές σε άλλη γλώσσα θα επιστρέφονταν σε ελεγχόμενη ανάγνωση πριν προστεθεί εξήγηση μόνο αφού ελεγχθεί η ανάγνωση για ανάγνωση σε άλλη γλώσσα με εξήγηση μόνο αφού ελεγχθεί η ανάγνωση για ανάγνωση σε άλλη γλώσσα με εξήγηση μόνο αφού ελεγχθεί η ανάγνωση για ανάγνωση σε άλλη γλώσσα με εξήγηση μόνο αφού ελεγχθεί η ανάγνωση για ανάγνωση σε άλλη γλώσσα με εξήγηση μόνο αφού ελεγχθεί η α"
+    },
+    "done": true,
+    "done_reason": "length",
+    "total_duration": 107815918327,
+    "load_duration": 4170600749,
+    "prompt_eval_count": 1066,
+    "prompt_eval_cached_count": 0,
+    "prompt_eval_duration": 36422166000,
+    "eval_count": 384,
+    "eval_duration": 67218589000
+  }
+}
