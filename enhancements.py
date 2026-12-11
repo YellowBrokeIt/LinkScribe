@@ -5427,8 +5427,11 @@ def _summary_title(response: Any, source: str | None) -> str:
 
 
 _SUMMARY_INSTRUCTION_ECHO = re.compile(
-    r"a concise factual summary of the transcript content in (?:english|greek), "
-    r"at most \d+ key points\.?",
+    r"(?:a concise factual summary of the transcript(?: content)? in (?:english|greek), "
+    r"at most \d+ key points|"
+    r"a list of at most \d+ concise key points, each a distinct complete proposition|"
+    r"each key point must be a concrete fact from the transcript|"
+    r"a short chapter title directly from the transcript)\.?",
     re.IGNORECASE,
 )
 
