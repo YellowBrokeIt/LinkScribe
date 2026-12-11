@@ -3417,6 +3417,35 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                             f"The user message contains exactly {len(cores)} source paragraphs, not JSON. "
                             "Translate each complete paragraph as a separate item in the translations array, in the same order. "
                         )
+            # Speaker alignment can produce isolated words inside otherwise
+            # continuous sentences. A real English-to-Greek combined run
+            # returned unchanged source twice. For an entirely copied batch
+            # of whole, one-line speaker segments, try raw lines instead of
+            # another JSON input. Keep the existing single retry and schema;
+            # never merge turns, infer a speaker, or redistribute timestamps.
+            if ((source, target) == ("en", "el") and copied and partial_original is None
+                    and not (duration_recovery or weekday_recovery or action_contrast_recovery
+                             or color_recovery or reference_hint or paragraph_recovery
+                             or editorial_clip or consent_loss)
+                    and retry_user is messages[1] and len(cores) == len(batch) >= 2
+                    and len({index for index, *_ in batch}) == len(batch)
+                    and all(whole_segments) and not any(paragraph for _, _, _, _, paragraph in batch)
+                    and all(mask is None for mask in (masked, name_mask, amount_mask, day_mask))
+                    and all(isinstance(segments[index].get("speaker"), str)
+                            and segments[index]["speaker"].strip() for index, *_ in batch)
+                    and any(segments[index]["speaker"] == "Unknown speaker" and len(core.split()) <= 2
+                            for index, _, core, _, _ in batch)
+                    and any(segments[index]["speaker"] != "Unknown speaker" and len(core.split()) >= 3
+                            for index, _, core, _, _ in batch)
+                    and all(core.splitlines() == [core] for core in cores)):
+                raw = "\n".join(cores)
+                if len(raw.encode("utf-8")) <= MAX_JSON_TRANSLATION_INPUT_BYTES:
+                    retry_user = {"role": "user", "content": raw}
+                    task += (f"Το μήνυμα χρήστη περιέχει ακριβώς {len(cores)} γραμμές πρωτοτύπου, όχι JSON. "
+                             "Κάθε γραμμή είναι ξεχωριστό χρονικό τμήμα, ακόμη και αν είναι μόνο μία λέξη. "
+                             "Χρησιμοποίησε τα συμφραζόμενα μόνο για τη μετάφραση, χωρίς να μεταφέρεις "
+                             "λέξεις ή περιεχόμενο σε άλλη γραμμή. Μετάφρασε κάθε γραμμή ως ένα στοιχείο "
+                             "του πίνακα translations, στην ίδια σειρά, χωρίς συγχώνευση ή παράλειψη. ")
             retry_messages = [
                 {"role": "system", "content": task + "Preserve names and technical terms. "
                  + retry_context + weekday_hint + entry_hint + retry_numeric + reference_hint
