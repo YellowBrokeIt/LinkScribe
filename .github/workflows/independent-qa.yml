@@ -116,12 +116,12 @@ jobs:
     timeout-minutes: 35
     needs: api-test-matrix
     strategy:
-      # Both full corpora are required. A failed translation run must not
-      # cancel the summary run, and neither may consume the other's deadline.
+      # All cases are required. The long Greek case gets its own unchanged
+      # job deadline, rather than inheriting the other five cases' elapsed time.
       fail-fast: false
       max-parallel: 2
       matrix:
-        suite: [translation, summary]
+        suite: [translation, summary, summary-long-el]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -191,6 +191,16 @@ jobs:
               ;;
             summary)
               PYTHONPATH=. python tests/evaluate_summary_quality.py \
+                --case summary-en-consent-and-roles \
+                --case summary-el-workshop-counts \
+                --case summary-en-quoted-command \
+                --case summary-el-quotation-and-correction \
+                --case summary-long-en-board-game-day \
+                --output "$RUNNER_TEMP/linkscr-language-qa/summary-evaluation.json" || qa_status=$?
+              ;;
+            summary-long-el)
+              PYTHONPATH=. python tests/evaluate_summary_quality.py \
+                --case summary-long-el-photo-archive \
                 --output "$RUNNER_TEMP/linkscr-language-qa/summary-evaluation.json" || qa_status=$?
               ;;
             *) echo "Unknown language QA suite" >&2; exit 2 ;;
@@ -217,3 +227,28 @@ jobs:
             ${{ runner.temp }}/linkscr-language-qa/ollama-server.log
           if-no-files-found: warn
           retention-days: 30
+
+  summary-corpus-coverage:
+    name: Verify combined actual summary corpus coverage
+    needs: real-ollama-integration
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: linkscribe-language-qa-${{ github.sha }}-summary
+          path: summary-short-report
+      - uses: actions/download-artifact@v4
+        with:
+          name: linkscribe-language-qa-${{ github.sha }}-summary-long-el
+          path: summary-long-el-report
+      - name: Require exact-source disjoint complete structural results
+        run: |
+          python tests/verify_summary_shards.py --commit "$GITHUB_SHA" \
+            --short summary-short-report/summary-evaluation.json \
+            --long-el summary-long-el-report/summary-evaluation.json
