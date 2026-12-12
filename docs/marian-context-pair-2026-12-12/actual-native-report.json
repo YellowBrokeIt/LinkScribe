@@ -1,0 +1,83 @@
+{
+  "parent": "52286d1fabddcd29ff60dc77bda080c96086b7f8",
+  "prior_artifact": 16600560099,
+  "case": "dev-el-en-negation-scope",
+  "semantic_quality": "unreviewed",
+  "complete": true,
+  "trials": [
+    {
+      "forced": false,
+      "structural_pass": false,
+      "source": "Δεν είπα ότι η Άννα πούλησε όλα τα βιβλία. Είπα ότι δεν πούλησε κανένα χθες. Σήμερα μπορεί να πουλήσει ένα, αλλά αυτό δεν έχει αποφασιστεί.",
+      "source_tokens": 29,
+      "prefix_tokens": 21,
+      "elapsed_seconds": 0.536,
+      "output_tokens": 36,
+      "raw_output": "I didn't say Anna sold all the books, I said she didn't sell any yesterday, today she can sell one, but that hasn't been decided.",
+      "error": "ValueError: Paired translation cannot safely preserve the previous segment."
+    },
+    {
+      "forced": true,
+      "structural_pass": false,
+      "source": "Δεν είπα ότι η Άννα πούλησε όλα τα βιβλία. Είπα ότι δεν πούλησε κανένα χθες. Σήμερα μπορεί να πουλήσει ένα, αλλά αυτό δεν έχει αποφασιστεί.",
+      "source_tokens": 29,
+      "prefix_tokens": 21,
+      "elapsed_seconds": 0.498,
+      "output_tokens": 22,
+      "raw_output": "I didn't say Anna sold all the books. I said he didn't sell any yesterday.",
+      "error": "ValueError: Paired translation cannot safely preserve the previous segment."
+    }
+  ],
+  "source": [
+    {
+      "start": 0.0,
+      "end": 7.5,
+      "text": "Δεν είπα ότι η Άννα πούλησε όλα τα βιβλία. Είπα ότι δεν πούλησε κανένα χθες.",
+      "speaker": "Speaker 3"
+    },
+    {
+      "start": 7.5,
+      "end": 12.5,
+      "text": "Σήμερα μπορεί να πουλήσει ένα, αλλά αυτό δεν έχει αποφασιστεί.",
+      "speaker": "Speaker 3"
+    }
+  ],
+  "runtime": {
+    "backend": "marian-ctranslate2",
+    "pair": "el-en",
+    "repository": "Helsinki-NLP/opus-mt-tc-big-el-en",
+    "revision": "a69108562775c6727edf3540346f9d8900b73634",
+    "archive_sha256": "7f44ee3eddd632b1934bedbae79ad7ba2650fb932803a098234da3a76ccd4f47",
+    "model_sha256": "66bc596962b53f56ea1e9412fb1612b6b2b4c405c99dd92709a62dbe3f5d240d",
+    "license": "CC-BY-4.0",
+    "ctranslate2": "4.9.1",
+    "sentencepiece": "0.2.1",
+    "settings": {
+      "device": "cpu",
+      "compute_type": "int8",
+      "beam_size": 4,
+      "length_penalty": 1.0,
+      "max_source_tokens": 128,
+      "max_decoding_length": 1024,
+      "max_input_length": 0,
+      "inter_threads": 1,
+      "intra_threads": 4
+    }
+  },
+  "baseline_seconds": 0.255,
+  "baseline": [
+    {
+      "start": 0.0,
+      "end": 7.5,
+      "text": "I didn't say Anna sold all the books. I said he didn't sell any yesterday.",
+      "speaker": "Speaker 3"
+    },
+    {
+      "start": 7.5,
+      "end": 12.5,
+      "text": "Today he can sell one, but that hasn't been decided.",
+      "speaker": "Speaker 3"
+    }
+  ],
+  "structural_pass": false
+}
