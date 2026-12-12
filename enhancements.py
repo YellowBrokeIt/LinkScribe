@@ -4213,6 +4213,11 @@ def summarize_segments(segments: list[dict[str, Any]],
     if compact_mode:
         _validate_greek_compact_synthesis(response)
     result = _summary_result(response, chapters[:100])
+    if fact_mode:
+        # The inference budget may leave no room for the original contrast or
+        # its explicit qualification. Retain bounded, separately labelled
+        # source evidence even then, without changing any model request.
+        source_excerpt = _english_count_context(chunks, source_excerpt)
     if source_excerpt:
         # The model can omit even an explicitly supplied source qualification.
         # Keep it visibly separate from generated prose, with its original
@@ -4306,6 +4311,26 @@ def _summary_synthesis_input(notes: list[str], closing_group: list[dict[str, Any
     return joined, False
 
 
+def _english_count_contrast_source(chunks: list[list[dict[str, Any]]]):
+    """Return the unique whole, unquoted source sentence and its exact span."""
+    number = r"(?:[0-9]{1,6}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)"
+    pattern = re.compile(rf"\b{number} (?:definite|confirmed) offers? and {number} expressions? of interest\b", re.I)
+    indices = Counter(part["source_index"] for group in chunks for part in group)
+    candidates = []
+    for group in chunks[:-1]:
+        for part in group:
+            speech = part["text"]
+            if indices[part["source_index"]] != 1 or re.search(r'[«»“”„‟"‘]|(?<!\w)\'(?=\w)', speech):
+                continue
+            for match in re.finditer(r"\S.*?[.!?;…](?=\s|$)", speech, re.S):
+                sentence = match.group()
+                if (sentence[0].isupper() and sentence.endswith(".")
+                        and not sentence.endswith("..") and pattern.search(sentence)
+                        and speech.count(sentence) == 1):
+                    candidates.append((part, match))
+    return candidates[0] if len(candidates) == 1 else None
+
+
 def _supplement_english_count_contrast(text: str, chunks: list[list[dict[str, Any]]]) -> tuple[str, bool]:
     """Use spare final-input bytes for one omitted, exact count contrast.
 
@@ -4314,30 +4339,45 @@ def _supplement_english_count_contrast(text: str, chunks: list[list[dict[str, An
     and speaker, without replacing notes or the original closing excerpt.
     Only an unambiguous whole, unquoted segment can supply the addition.
     """
-    number = r"(?:[0-9]{1,6}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)"
-    pattern = re.compile(rf"\b{number} (?:definite|confirmed) offers? and {number} expressions? of interest\b", re.I)
-    indices = Counter(part["source_index"] for group in chunks for part in group)
-    candidates = []
-    for group in chunks[:-1]:
-        for part in group:
-            speech = part["text"]
-            if indices[part["source_index"]] != 1 or re.search(r'[«»“”„‟"]', speech):
-                continue
-            for match in re.finditer(r"\S.*?[.!?;…](?=\s|$)", speech, re.S):
-                sentence = match.group()
-                if (sentence[0].isupper() and sentence.endswith(".")
-                        and not sentence.endswith("..") and pattern.search(sentence)
-                        and speech.count(sentence) == 1):
-                    candidates.append((part, sentence))
-    if len(candidates) != 1:
+    binding = _english_count_contrast_source(chunks)
+    if binding is None:
         return text, False
-    part, sentence = candidates[0]
+    part, match = binding
+    sentence = match.group()
     if sentence.casefold() in text.casefold():
         return text, False
     addition = "\n\n[Src] " + _summary_prefix(part) + sentence
     if len((text + addition).encode("utf-8")) > MAX_SUMMARY_INPUT_BYTES:
         return text, False
     return text + addition, True
+
+
+def _english_count_context(chunks: list[list[dict[str, Any]]], admitted: str = "") -> str:
+    """Bind earlier count evidence independently of remaining inference space.
+
+    Extend a unique whole-turn count sentence only by its immediately adjacent,
+    explicit non-confirmation sentence. Keep exact source whitespace and speaker;
+    never infer confirmation status or combine sentences from different turns.
+    A new output-only excerpt is bounded to 420 UTF-8 bytes including its source prefix.
+    Previously admitted excerpts are not removed if the extension cannot fit.
+    """
+    binding = _english_count_contrast_source(chunks)
+    if binding is None:
+        return admitted
+    part, match = binding
+    prefix = _summary_prefix(part)
+    excerpt = prefix + match.group()
+    if admitted and admitted != excerpt:
+        return admitted
+    speech = part["text"]
+    qualification = re.match(
+        r"\s+(?:An? |The )?expressions? of interest (?:was|were|is|are) not "
+        r"(?:an? )?confirmed (?:shifts?|offers?|commitments?)\.(?=\s|$)", speech[match.end():], re.I)
+    if qualification:
+        extended = prefix + speech[match.start():match.end() + qualification.end()]
+        if len(extended.encode("utf-8")) <= 420:
+            excerpt = extended
+    return excerpt if len(excerpt.encode("utf-8")) <= 420 else admitted
 
 
 def _retain_earlier_summary_excerpt(summary: str, excerpt: str) -> str:

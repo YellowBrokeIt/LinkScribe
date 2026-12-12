@@ -1370,7 +1370,7 @@ def synthesis_inputs_preserved(chunks, effective):
             for group in chunks[:-1]:
                 for part in group:
                     speech = part["text"]
-                    if indices.count(part["source_index"]) != 1 or any(mark in speech for mark in '«»“”„‟"'):
+                    if indices.count(part["source_index"]) != 1 or any(mark in speech for mark in '«»“”„‟"‘') or re.search(r"(?<!\w)'(?=\w)", speech):
                         continue
                     for sentence in re.findall(r"\S.*?[.!?;…](?=\s|$)", speech, re.S):
                         if (sentence[0].isupper() and sentence.endswith(".") and not sentence.endswith("..")
@@ -1413,35 +1413,68 @@ def synthesis_inputs_preserved(chunks, effective):
 
 
 def english_source_excerpt_projection_preserved(case, chunks, effective, summary):
-    """Verify that supplemental source text is separately attributed, not model prose."""
+    """Independently verify bounded count evidence, including output-only context."""
     if case.get("source_language") != "en" or len(chunks) <= 1 or not effective:
         return True
     try:
         event = effective[-1]
         if event.get("phase") != "synthesis":
             return True
-        messages = event["request"]["messages"]
-        if "[Src] marks an earlier verbatim transcript excerpt" not in messages[0]["content"]:
+        if not any(item["phase"] in {"map", "reduce"}
+                   and item["request"].get("format") == expected_english_fact_schema(item["phase"])
+                   for item in effective[:-1]):
             return True
         if not synthesis_inputs_preserved(chunks, effective):
             return False
-        _, separator, excerpt = messages[-1]["content"].rpartition("\n\n[Src] ")
-        if not separator:
-            return False
-        originals = []
+        messages = event["request"]["messages"]
+        admitted = ""
+        if "[Src] marks an earlier verbatim transcript excerpt" in messages[0]["content"]:
+            _, separator, admitted = messages[-1]["content"].rpartition("\n\n[Src] ")
+            if not separator:
+                return False
+        cardinal = r"(?:[0-9]{1,6}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)"
+        contrast = re.compile(rf"\b{cardinal} (?:definite|confirmed) offers? and {cardinal} expressions? of interest\b", re.I)
+        indices = [part["source_index"] for group in chunks for part in group]
+        candidates = []
         for group in chunks[:-1]:
             for part in group:
-                prefix = expected_source_request([{**part, "text": ""}])
-                if excerpt.startswith(prefix):
-                    sentence = excerpt[len(prefix):]
-                    if sentence and part["text"].count(sentence) == 1:
-                        originals.append(sentence)
-        if len(originals) != 1:
+                speech = part["text"]
+                if indices.count(part["source_index"]) != 1 or any(mark in speech for mark in '«»“”„‟"‘') or re.search(r"(?<!\w)'(?=\w)", speech):
+                    continue
+                for item in re.finditer(r"\S.*?[.!?;…](?=\s|$)", speech, re.S):
+                    sentence = item.group()
+                    if (sentence[0].isupper() and sentence.endswith(".") and not sentence.endswith("..")
+                            and contrast.search(sentence) and speech.count(sentence) == 1):
+                        candidates.append((part, item))
+        excerpt = admitted
+        sentence = ""
+        if len(candidates) == 1:
+            part, item = candidates[0]
+            initial = expected_source_request([{**part, "text": item.group()}])
+            if admitted and admitted != initial:
+                return False
+            text = part["text"]
+            sentence = item.group()
+            adjacent = re.match(r"\s+", text[item.end():])
+            extended = initial
+            if adjacent:
+                offset = item.end() + adjacent.end()
+                following = re.match(r"[^.!?;…]+\.(?=\s|$)", text[offset:])
+                if following and re.fullmatch(
+                        r"(?:An? |The )?expressions? of interest (?:was|were|is|are) not (?:an? )?confirmed (?:shifts?|offers?|commitments?)\.",
+                        following.group(), re.I):
+                    complete = text[item.start():offset + following.end()]
+                    combined = expected_source_request([{**part, "text": complete}])
+                    if len(combined.encode("utf-8")) <= 420:
+                        extended, sentence = combined, complete
+            if len(extended.encode("utf-8")) <= 420:
+                excerpt = extended
+        elif admitted:
             return False
         raw = json.loads(event["response_json"]["message"]["content"])["summary"].strip()
         normalize = lambda value: " ".join(unicodedata.normalize("NFKC", value).casefold().split())
         expected = raw
-        if normalize(originals[0]) not in normalize(raw):
+        if excerpt and normalize(sentence) not in normalize(raw):
             expected += "\n\nEarlier source excerpt (verbatim): " + excerpt
         return len(expected) <= 12000 and summary.get("summary") == expected
     except (AttributeError, IndexError, KeyError, TypeError, ValueError):

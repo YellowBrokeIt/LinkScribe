@@ -37,14 +37,22 @@ ACTUAL_FINAL = {
         "Nadia will update the unpublished notice before publication",
     ],
 }
-PRESENTATION = '\n\nEarlier source excerpt (verbatim): ' + ADDITION.removeprefix('\n\n[Src] ')
+QUALIFICATION = 'An expression of interest was not a confirmed shift.'
+CONTEXT = SENTENCE + ' ' + QUALIFICATION
+PRESENTATION = '\n\nEarlier source excerpt (verbatim): ' + ADDITION.removeprefix('\n\n[Src] ') + ' ' + QUALIFICATION
 
 
+@pytest.mark.parametrize('extra_closing', [False, True])
 @pytest.mark.parametrize('final', [ACTUAL_FINAL, {'summary': 'Synthetic summary.', 'key_points': ['Synthetic point.']},
-                                  {'summary': SENTENCE, 'key_points': [SENTENCE]}])
-def test_actual_map_notes_keep_earlier_exact_count_contrast(monkeypatch, tmp_path, final):
+                                  {'summary': SENTENCE, 'key_points': [SENTENCE]},
+                                  {'summary': CONTEXT, 'key_points': [SENTENCE]}])
+def test_actual_map_notes_keep_earlier_exact_count_contrast(monkeypatch, tmp_path, final, extra_closing):
     cases = json.loads((Path(__file__).parent / 'fixtures/summary_quality_cases.json').read_text(encoding='utf-8'))['cases']
     case = next(c for c in cases if c['id'] == 'summary-long-en-board-game-day')
+    if extra_closing:
+        # Synthetic variation: the closing excerpt still fits but its additional
+        # sentence occupies the spare bytes previously used for the count.
+        case['segments'][-1]['text'] += ' The next meeting date was still unknown.'
     source = deepcopy(case['segments'])
     chunks = e._summary_source_chunks(source, source_language='en')
     events = []
@@ -63,9 +71,14 @@ def test_actual_map_notes_keep_earlier_exact_count_contrast(monkeypatch, tmp_pat
             reply = result(notes=note, chapter_title=title)
         else:
             assert phase == 'synthesis'
-            assert request['messages'][-1]['content'].endswith(ADDITION)
-            assert len(request['messages'][-1]['content'].encode()) == 3199
-            assert '[Src] marks an earlier verbatim transcript excerpt' in request['messages'][0]['content']
+            if extra_closing:
+                assert ADDITION not in request['messages'][-1]['content']
+                assert 'The next meeting date was still unknown.' in request['messages'][-1]['content']
+                assert '[Src] marks an earlier verbatim transcript excerpt' not in request['messages'][0]['content']
+            else:
+                assert request['messages'][-1]['content'].endswith(ADDITION)
+                assert len(request['messages'][-1]['content'].encode()) == 3199
+                assert '[Src] marks an earlier verbatim transcript excerpt' in request['messages'][0]['content']
             reply = result(**final)
         events.append({'kind': 'control' if control else 'inference', 'phase': phase,
                        'request': deepcopy(request), 'timeout_seconds': timeout,
@@ -78,18 +91,18 @@ def test_actual_map_notes_keep_earlier_exact_count_contrast(monkeypatch, tmp_pat
     effective = qa.effective_summary_requests(case, events, chunks)
     assert qa.source_requests_preserve_source(case, chunks, events)
     assert qa.synthesis_inputs_preserved(chunks, effective)
-    expected = final['summary'] if SENTENCE in final['summary'] else final['summary'] + PRESENTATION
+    expected = final['summary'] if CONTEXT in final['summary'] else final['summary'] + PRESENTATION
     assert saved['summary'] == expected
     assert saved['key_points'] == final['key_points']
     assert qa.english_source_excerpt_projection_preserved(case, chunks, effective, saved)
-    if SENTENCE not in final['summary']:
+    if CONTEXT not in final['summary']:
         for changed in (final['summary'], expected.replace('Speaker 2', 'Speaker 1'),
                         expected.replace('four expressions', 'five expressions'), 'Changed prose.' + PRESENTATION):
             assert not qa.english_source_excerpt_projection_preserved(case, chunks, effective,
                                                                        {**saved, 'summary': changed})
     # Persist the actual reply projection, export it, and restore it from an
     # application-created validated backup. No changes to the original source.
-    if final is ACTUAL_FINAL:
+    if final is ACTUAL_FINAL and not extra_closing:
         import app
         import library
         import library_backup
@@ -114,7 +127,7 @@ def test_actual_map_notes_keep_earlier_exact_count_contrast(monkeypatch, tmp_pat
         restored = library.get('a' * 32)
         assert restored['summary'] == saved and restored['segments'] == source
         assert app._exports(restored, include_zip=False) == {k: v for k, v in exports.items() if k != 'transcript.zip'}
-    for wrong in ('', ADDITION.replace('four', 'five'), ADDITION.replace('Speaker 2', 'Speaker 1')):
+    for wrong in (() if extra_closing else ('', ADDITION.replace('four', 'five'), ADDITION.replace('Speaker 2', 'Speaker 1'))):
         bad = deepcopy(effective)
         bad[-1]['request']['messages'][-1]['content'] = bad[-1]['request']['messages'][-1]['content'].replace(ADDITION, wrong)
         assert not qa.synthesis_inputs_preserved(chunks, bad)
@@ -161,3 +174,44 @@ def test_source_excerpt_projection_does_not_truncate_to_fit():
         e._retain_earlier_summary_excerpt('x' * 12000, ADDITION.removeprefix('\n\n[Src] '))
     with pytest.raises(e.EnhancementError, match='invalid source binding'):
         e._retain_earlier_summary_excerpt('Original.', SENTENCE)
+
+
+@pytest.mark.parametrize('kind', ['exact', 'whitespace', 'different_turn', 'unrelated', 'quoted', 'single_quoted', 'curly_single_quoted', 'split', 'ambiguous', 'long', 'same_timestamp'])
+def test_output_only_count_context_is_exact_and_bounded(kind):
+    part = {'start': 270.5, 'source_index': 0, 'speaker': 'Speaker 2', 'text': CONTEXT}
+    closing = {'start': 300, 'source_index': 1, 'text': 'Closing.'}
+    chunks = [[part], [closing]]
+    expected = CONTEXT
+    if kind == 'whitespace':
+        part['text'] = expected = SENTENCE + '\n  ' + QUALIFICATION
+    elif kind == 'different_turn':
+        part['text'] = expected = SENTENCE
+        chunks[0].append({'start': 280, 'source_index': 2, 'text': QUALIFICATION})
+    elif kind == 'unrelated':
+        part['text'] = SENTENCE + ' The rota was revised. ' + QUALIFICATION
+        expected = SENTENCE
+    elif kind == 'quoted':
+        part['text'] = 'A sample notice: “' + CONTEXT + '”'
+        expected = ''
+    elif kind in {'single_quoted', 'curly_single_quoted'}:
+        left, right = ("'", "'") if kind == 'single_quoted' else ('‘', '’')
+        part['text'] = 'A sample notice: ' + left + CONTEXT + right
+        expected = ''
+    elif kind == 'split':
+        chunks[0].append({**part, 'text': 'Another fragment.'})
+        expected = ''
+    elif kind == 'ambiguous':
+        chunks[0].append({**part, 'source_index': 2, 'start': 280})
+        expected = ''
+    elif kind == 'same_timestamp':
+        chunks[0].insert(0, {**part, 'source_index': 2, 'text': 'A quoted notice: “' + SENTENCE + '”'})
+    elif kind == 'long':
+        part['text'] = 'Celeste ' + 'x' * 420 + ' received six definite offers and four expressions of interest. ' + QUALIFICATION
+        expected = ''
+    # No spare inference bytes, even though a bounded output projection may fit.
+    assert e._supplement_english_count_contrast('x' * 3200, chunks) == ('x' * 3200, False)
+    excerpt = e._english_count_context(chunks)
+    assert excerpt == (e._summary_prefix(part) + expected if expected else '')
+    if excerpt:
+        assert len(excerpt.encode('utf-8')) <= 420
+        assert e._retain_earlier_summary_excerpt('Original.', excerpt).endswith(excerpt)
