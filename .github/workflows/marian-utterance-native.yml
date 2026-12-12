@@ -1,0 +1,44 @@
+name: Pinned Marian whole-utterance development comparison
+
+on:
+  push:
+    branches: [review/linkscribe-marian-utterance-20261212]
+    paths:
+      - tests/test_marian_utterance_trial.py
+      - .github/workflows/marian-utterance-native.yml
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      LINKSCRIBE_TRANSLATION_THREADS: '4'
+      OMP_NUM_THREADS: '4'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install previously tested native runtime
+        run: python -m pip install ctranslate2==4.9.1 sentencepiece==0.2.1
+      - name: Prepare the checksum-pinned public English to Greek model
+        run: |
+          set -euo pipefail
+          export LINKSCRIBE_TRANSLATION_CACHE="$RUNNER_TEMP/linkscr-marian-cache"
+          mkdir -p "$RUNNER_TEMP/linkscr-marian-trial"
+          /usr/bin/time -v python -m marian_translation --pair en-el 2>&1 | tee "$RUNNER_TEMP/linkscr-marian-trial/setup.log"
+      - name: Measure native whole-utterance inference and release
+        run: |
+          set -euo pipefail
+          export LINKSCRIBE_TRANSLATION_CACHE="$RUNNER_TEMP/linkscr-marian-cache"
+          PYTHONPATH=. python tests/test_marian_utterance_trial.py --output "$RUNNER_TEMP/linkscr-marian-trial/evaluation.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linkscribe-marian-utterance-native-${{ github.sha }}
+          path: ${{ runner.temp }}/linkscr-marian-trial/
+          if-no-files-found: warn
+          retention-days: 30
