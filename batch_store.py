@@ -1,0 +1,340 @@
+"""Crash-recoverable local batch journal.
+
+Only public, canonical video URLs and validated transcription settings are stored.
+The journal lives in the same SQLite database as the transcript library.
+Browser backups export transcripts only, not batch work. No media is stored here.
+"""
+from __future__ import annotations
+
+from contextlib import contextmanager
+import json
+import sqlite3
+import time
+from typing import Any, Iterator
+
+import library
+
+REMOVED_ERROR = "Transcript was removed from the library after processing."
+UNREADABLE_OPTIONS = "Saved batch settings could not be read; completed transcripts remain available."
+UNREADABLE_BATCH_STATUS = "Saved batch status could not be read; stored batch data was not changed."
+UNREADABLE_ITEM_METADATA = "Saved batch item source, title, error or status could not be read; stored item data was not changed."
+
+# Only native, recognized states can be read or admitted for worker claims.
+# SQL projection avoids decoding malformed TEXT or interpreting BLOB states.
+_STATUS_SQL = "CASE WHEN typeof(status)='text' AND status IN ('queued','working','done','error') THEN status END AS status"
+
+# Read options as bytes so invalid SQLite TEXT cannot abort the parent query.
+UNREADABLE_LIBRARY_LINK = "Saved batch item library link could not be read; stored item data was not changed."
+# A batch transcript is saved under its job ID. Never expose a damaged link
+# to another transcript, or decode a malformed SQLite TEXT/BLOB value.
+_LIBRARY_LINK_SQL = "CASE WHEN typeof(library_id)='text' AND (library_id='' OR library_id=job_id) THEN library_id END AS library_id"
+_BATCH_COLUMNS = f"id, CAST(options AS BLOB) AS options, typeof(options) AS options_type, {_STATUS_SQL}, created_at, updated_at"
+
+
+@contextmanager
+def _db() -> Iterator[sqlite3.Connection]:
+    conn = library._connect()
+    try:
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute("""CREATE TABLE IF NOT EXISTS batch_queue (
+            id TEXT PRIMARY KEY,
+            options TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'queued',
+            created_at REAL NOT NULL,
+            updated_at REAL NOT NULL
+        )""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS batch_queue_items (
+            batch_id TEXT NOT NULL REFERENCES batch_queue(id) ON DELETE CASCADE,
+            position INTEGER NOT NULL,
+            job_id TEXT NOT NULL UNIQUE,
+            source TEXT NOT NULL,
+            title TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'queued',
+            error TEXT NOT NULL DEFAULT '',
+            library_id TEXT NOT NULL DEFAULT '',
+            updated_at REAL NOT NULL,
+            PRIMARY KEY(batch_id, position)
+        )""")
+        with conn:
+            yield conn
+    finally:
+        conn.close()
+
+
+def create(batch_id: str, items: list[dict[str, str]], options: dict[str, Any]) -> None:
+    """Commit all job metadata atomically, before putting work in the thread pool."""
+    # Reject data that the journal's own reader cannot faithfully recover.
+    # Validate before opening the transaction or reserving any durable rows.
+    try:
+        if type(options) is not dict:
+            raise ValueError("Batch options must be an object")
+        encoded_options = json.dumps(options, separators=(",", ":"), allow_nan=False)
+        if library._decode_optional_json(encoded_options) != options:
+            raise ValueError("Batch options changed during JSON serialization")
+    except (ValueError, TypeError, RecursionError):
+        raise ValueError(UNREADABLE_OPTIONS) from None
+    try:
+        for value in (batch_id, *(item[field] for item in items
+                                   for field in ("id", "source", "title"))):
+            if type(value) is not str:
+                raise ValueError("Invalid journal text type")
+            value.encode("utf-8", errors="strict")
+    except (ValueError, TypeError, KeyError):
+        raise ValueError(UNREADABLE_ITEM_METADATA) from None
+    now = time.time()
+    with _db() as conn:
+        conn.execute("INSERT INTO batch_queue(id,options,status,created_at,updated_at) VALUES (?,?,?,?,?)",
+                     (batch_id, encoded_options, "queued", now, now))
+        conn.executemany("""INSERT INTO batch_queue_items
+            (batch_id,position,job_id,source,title,status,error,library_id,updated_at)
+            VALUES(?,?,?,?,?,?,?,?,?)""", [
+            (batch_id, index, item["id"], item["source"], item["title"], "queued", "", "", now)
+            for index, item in enumerate(items)
+        ])
+
+
+def mark_batch(batch_id: str, status: str) -> None:
+    assert status in {"queued", "working", "done", "error"}
+    with _db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(f"SELECT {_STATUS_SQL} FROM batch_queue WHERE id=?", (batch_id,)).fetchone()
+        if row is None:
+            raise KeyError(f"Missing batch: {batch_id}")
+        if row["status"] is None:
+            raise ValueError(UNREADABLE_BATCH_STATUS)
+        cursor = conn.execute("UPDATE batch_queue SET status=?,updated_at=? WHERE id=?",
+                              (status, time.time(), batch_id))
+        if cursor.rowcount != 1:
+            raise KeyError(f"Missing batch: {batch_id}")
+
+
+def _admit_item_write(conn: sqlite3.Connection, job_id: str) -> dict[str, Any]:
+    """Recheck journal admission inside the same transaction as the write."""
+    row = conn.execute(f"""SELECT {_STATUS_SQL}, batch_id, {_LIBRARY_LINK_SQL},
+        CAST(source AS BLOB) source, typeof(source) source_type,
+        CAST(title AS BLOB) title, typeof(title) title_type,
+        CAST(error AS BLOB) error, typeof(error) error_type
+        FROM batch_queue_items WHERE job_id=?""", (job_id,)).fetchone()
+    if row is None:
+        raise KeyError(f"Missing batch job: {job_id}")
+    if row["status"] is None:
+        raise ValueError(UNREADABLE_ITEM_METADATA)
+    if row["library_id"] is None:
+        raise ValueError(UNREADABLE_LIBRARY_LINK)
+    parent = conn.execute(f"SELECT {_STATUS_SQL} FROM batch_queue WHERE id=?",
+                          (row["batch_id"],)).fetchone()
+    if parent is None or parent["status"] is None:
+        raise ValueError(UNREADABLE_BATCH_STATUS)
+    encoding = conn.execute("PRAGMA encoding").fetchone()[0]
+    decoded = {}
+    for field in ("source", "title", "error"):
+        try:
+            if row[field + "_type"] != "text":
+                raise ValueError("Invalid stored display text type")
+            decoded[field] = row[field].decode(encoding, errors="strict")
+            decoded[field].encode("utf-8", errors="strict")
+        except (UnicodeError, ValueError):
+            raise ValueError(UNREADABLE_ITEM_METADATA) from None
+    return {"status": row["status"], "error": decoded["error"], "source": decoded["source"]}
+
+
+def _decode_options(raw: bytes, storage: str, encoding: str) -> dict[str, Any] | None:
+    try:
+        if storage != "text":
+            return None
+        options = library._decode_optional_json(raw.decode(encoding, errors="strict"))
+        return options if isinstance(options, dict) else None
+    except (ValueError, TypeError, RecursionError):
+        return None
+
+
+def claim_item(job_id: str, *, expected_source: str | None = None,
+               expected_options: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """Start a pending item, or return its terminal journal state unchanged."""
+    with _db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = _admit_item_write(conn, job_id)
+        if row["status"] in {"done", "error"}:
+            return {"status": row["status"], "error": row["error"]}
+        if expected_source is not None and row["source"] != expected_source:
+            raise ValueError("Saved batch source changed before processing; no media was retrieved.")
+        # A submitted or recovered worker may hold an earlier settings
+        # snapshot. Do not start new media work if its durable settings have
+        # become unreadable. Keep acknowledgements of in-flight work separate.
+        settings = conn.execute("""SELECT CAST(b.options AS BLOB) AS options,
+            typeof(b.options) AS options_type FROM batch_queue b
+            JOIN batch_queue_items i ON i.batch_id=b.id WHERE i.job_id=?""",
+            (job_id,)).fetchone()
+        encoding = conn.execute("PRAGMA encoding").fetchone()[0]
+        options = None if settings is None else _decode_options(settings["options"], settings["options_type"], encoding)
+        if options is None:
+            raise ValueError(UNREADABLE_OPTIONS)
+        if expected_options is not None:
+            # Older journals predate the optional highlights setting. Other
+            # worker inputs must match exactly, including their types (bool
+            # must not compare equal to an integer). Ignore unused extra keys.
+            for key, expected in expected_options.items():
+                actual = options.get(key, False if key == "highlights" else None)
+                if type(actual) is not type(expected) or actual != expected:
+                    raise ValueError("Saved batch settings changed before processing; no media was retrieved.")
+        conn.execute("UPDATE batch_queue_items SET status='working',error='',library_id='',updated_at=? WHERE job_id=?",
+                     (time.time(), job_id))
+        return None
+
+
+def mark_item(job_id: str, status: str, title: str = "", error: str = "", library_id: str = "") -> str:
+    assert status in {"queued", "working", "done", "error"}
+    with _db() as conn:
+        # Serialize the saved-record check with edits and deletion. A late
+        # worker must not acknowledge a transcript that no longer exists.
+        conn.execute("BEGIN IMMEDIATE")
+        previous = _admit_item_write(conn, job_id)
+        # The journal and transcript library share the job identity. A worker
+        # acknowledgement must not create a pointer to a different transcript.
+        if type(library_id) is not str or library_id not in ("", job_id):
+            raise ValueError(UNREADABLE_LIBRARY_LINK)
+        if status == "done" and library_id != job_id:
+            raise ValueError(UNREADABLE_LIBRARY_LINK)
+        # SQLite accepts BLOBs and coerces numbers into TEXT. Reject invalid
+        # worker display fields before they can poison future journal reads.
+        for value in (title, error):
+            if type(value) is not str:
+                raise ValueError(UNREADABLE_ITEM_METADATA)
+            try:
+                value.encode("utf-8", errors="strict")
+            except UnicodeError:
+                raise ValueError(UNREADABLE_ITEM_METADATA) from None
+        if status == "done":
+            saved = conn.execute("SELECT CAST(title AS BLOB) AS title, typeof(title) AS title_type "
+                                 "FROM transcripts WHERE id=?", (library_id,)).fetchone()
+            if saved is not None:
+                # Preserve valid edits, but never copy damaged library text
+                # into the journal. Both rows remain unchanged on failure.
+                try:
+                    if saved["title_type"] != "text":
+                        raise ValueError("Invalid stored title type")
+                    encoding = conn.execute("PRAGMA encoding").fetchone()[0]
+                    title = saved["title"].decode(encoding, errors="strict")
+                    title.encode("utf-8", errors="strict")
+                except (UnicodeError, ValueError):
+                    raise ValueError(UNREADABLE_ITEM_METADATA) from None
+            else:
+                status, error, library_id = "error", REMOVED_ERROR, ""
+                title = ""  # Preserve the latest journal title.
+        if status == "error":
+            if previous["error"] == REMOVED_ERROR:
+                error, library_id, title = REMOVED_ERROR, "", ""
+        cursor = conn.execute("""UPDATE batch_queue_items
+            SET status=?,title=CASE WHEN ?!='' THEN ? ELSE title END,
+                error=?,library_id=?,updated_at=? WHERE job_id=?""",
+                (status, title, title, error, library_id, time.time(), job_id))
+        if cursor.rowcount != 1:
+            raise KeyError(f"Missing batch job: {job_id}")
+        return status
+
+
+def delete_library_record(identifier: str) -> bool:
+    """Delete a transcript and record its removal in the same transaction.
+
+    The journal may still say 'working' if deletion happens just after the
+    transcript is saved. A durable terminal status closes that recovery gap.
+    """
+    with _db() as conn:
+        deleted = conn.execute("DELETE FROM transcripts WHERE id=?", (identifier,))
+        if not deleted.rowcount:
+            return False
+        conn.execute("""UPDATE batch_queue_items SET status='error', error=?,
+                     library_id='', updated_at=? WHERE job_id=?""",
+                     (REMOVED_ERROR,
+                      time.time(), identifier))
+        return True
+
+
+def _read_batch(conn: sqlite3.Connection, batch: sqlite3.Row) -> dict[str, Any]:
+    # SQLite's default TEXT decoder can abort the whole query on one damaged
+    # display field. Inspect the raw bytes in the database's declared encoding
+    # and keep identity on its original strict read path.
+    # Never use substituted text to resume or update a damaged journal.
+    encoding = conn.execute("PRAGMA encoding").fetchone()[0]
+    children = []
+    for row in conn.execute(f"""SELECT job_id id, position, {_STATUS_SQL}, {_LIBRARY_LINK_SQL},
+                     CAST(source AS BLOB) source, typeof(source) source_type,
+                     CAST(title AS BLOB) title, typeof(title) title_type,
+                     CAST(error AS BLOB) error, typeof(error) error_type
+                     FROM batch_queue_items WHERE batch_id=? ORDER BY position""", (batch["id"],)):
+        item = dict(row)
+        for field in ("source", "title", "error"):
+            storage = item.pop(field + "_type")
+            try:
+                if storage != "text":
+                    raise ValueError("Invalid stored display text type")
+                item[field] = item[field].decode(encoding, errors="strict")
+                item[field].encode("utf-8", errors="strict")
+            except (UnicodeError, ValueError):
+                item[field] = {"source": "(Unreadable saved source)",
+                               "title": "(Unreadable saved title)",
+                               "error": UNREADABLE_ITEM_METADATA}[field]
+                item["journal_warning"] = UNREADABLE_ITEM_METADATA
+        if item["status"] is None:
+            # A damaged status is not evidence that the item was pending.
+            # Expose an explicit error view, without changing its durable state.
+            item["status"] = "error"
+            item["error"] = UNREADABLE_ITEM_METADATA
+            item["journal_warning"] = UNREADABLE_ITEM_METADATA
+        if item["library_id"] is None:
+            item["library_id"] = ""
+            item.setdefault("journal_warning", UNREADABLE_LIBRARY_LINK)
+        children.append(item)
+    options = _decode_options(batch["options"], batch["options_type"], encoding)
+    # Never substitute default settings for a damaged journal. Recovery must
+    # fail closed for this batch, while history and completed exports remain readable.
+    result = dict(batch)
+    result.pop("options_type")
+    if result["status"] is None:
+        result["status"] = "error"
+        result["journal_warning"] = UNREADABLE_BATCH_STATUS
+    return {**result, "options": options, "jobs": children}
+
+
+def get(batch_id: str) -> dict[str, Any] | None:
+    with _db() as conn:
+        # A SELECT alone does not begin a transaction with sqlite3's default
+        # transaction control. Pin the parent and children to one WAL snapshot.
+        conn.execute("BEGIN")
+        batch = conn.execute(f"SELECT {_BATCH_COLUMNS} FROM batch_queue WHERE id=?", (batch_id,)).fetchone()
+        return _read_batch(conn, batch) if batch is not None else None
+
+
+def unfinished() -> list[dict[str, Any]]:
+    with _db() as conn:
+        conn.execute("BEGIN")
+        rows = conn.execute(f"""SELECT {_BATCH_COLUMNS} FROM batch_queue WHERE typeof(status)='text' AND status IN ('queued','working')
+                                 ORDER BY created_at""").fetchall()
+        return [_read_batch(conn, row) for row in rows]
+
+
+def recent(limit: int = 50) -> list[dict[str, Any]]:
+    with _db() as conn:
+        conn.execute("BEGIN")
+        rows = conn.execute(f"""SELECT {_BATCH_COLUMNS} FROM batch_queue ORDER BY created_at DESC
+                               LIMIT ?""", (min(max(limit, 1), 100),)).fetchall()
+        return [_read_batch(conn, row) for row in rows]
+
+
+@contextmanager
+def archive_snapshot(batch_id: str):
+    """Keep journal and streamed transcript reads in one WAL snapshot.
+
+    The reader is valid only inside this context. Read one record at a time
+    instead of retaining every transcript in a potentially large batch.
+    """
+    with _db() as conn:
+        conn.execute("BEGIN")
+        batch = conn.execute(f"SELECT {_BATCH_COLUMNS} FROM batch_queue WHERE id=?", (batch_id,)).fetchone()
+        stored = _read_batch(conn, batch) if batch is not None else None
+
+        def get_record(identifier: str) -> dict[str, Any] | None:
+            row = library._select_record(conn, identifier)
+            return library._row(row) if row is not None else None
+
+        yield stored, get_record

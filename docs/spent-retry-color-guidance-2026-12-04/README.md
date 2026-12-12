@@ -1,0 +1,15 @@
+# Proactive color guidance after exhausted translation recovery — 2026-12-04
+
+Parent: bed49fbd988da30f9f885e2a86aa3efdd671bb5c. Exact parent cross-platform, candidate archive, browser, independent API (3.11/3.13), fresh Linux and actual Whisper upload/export jobs passed. Live-source run 47406713140 actually passed Dailymotion and both nonspeech cases; three individual YouTube/Vimeo cases failed and the overall provider workflow failed. The restored-tail checker reported restored-policy pass, candidate-tail-regression false; do not infer general timing quality. Independent QA 47406713230 had 7 automatic translation passes, 4 review, 1 error and 5/6 structural summary passes. Long Greek summary timed out at its final stage (919.524 s total); source remained preserved. All language meaning remains unapproved.
+
+## Failure and fix
+
+Actual long-en-el-community-archive translation first dropped the second paragraph, using the existing single recovery to restore paragraph structure. The final request had an already-protected LA-27 reference marker but the model changed yellow box to κόκκινο κουτί. The final guard rejected the result. Artifact 15882545728 ZIP SHA-256 bf1ae45e9323ad14bad25bd9e39d6d019f313f65dd7a0a7324e78eeac9ae066a. Candidate uses the existing bounded bilingual color/object lexicon proactively in later ordinary and protected-reference requests, only after the one recovery was spent. Ambiguous pairs and unrelated fragments remain excluded. No extra inference, schema change, output substitution, limit relaxation or new claim of semantic correctness.
+
+## Verification
+
+Recovered exact source from candidate archive artifact 15880500040, outer SHA-256 bbdd06228bb6010b5632d4638f6c40d6ac2c1dd80e199a8b370ceb4d5c38909c; parent enhancements.py Git blob 87892894b6dc0bc39eae93582c5d902cec44bbe9 verified against GitHub. Selected maintained translation/summary tests: 893 passed. Focused color/reference/context selection: 68 passed. New tests parent 1/5, candidate 5/5. First new test attempt exposed short unchanged text not consuming recovery; test fixture corrected to exercise intended path. Short unchanged output in mixed translations remains a separate admission concern, not fixed here.
+
+Offline transport replay of actual archive case: parent 8/8 exact, same color error. Candidate 7/8 exact, only final system message changed (lexical anchor yellow box = κίτρινο κουτί); same actual response still rejected. With a synthetic minimal color correction only, all 8 requests complete and original source, LA-27 and 16:30 preserved. Other actual semantic errors remain. No fresh candidate inference. Tested Git blobs enhancements.py 74a9d96d8314275c039933d7afeb270a4c966ecd and tests/test_spent_retry_color_guidance.py 79ffb460bdd7fdf5ce5c31e8a3331d3ab6554a73.
+
+Next: inspect actual candidate results, diagnose long Greek synthesis timeout, address short copied-output admission without rejecting legitimate invariant strings, continue broader acoustic/provider/resource gates. No acceptance gate weakened or closed. Version remains 0.3.0.

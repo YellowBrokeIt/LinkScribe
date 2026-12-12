@@ -1,0 +1,13 @@
+# Bounded decoded PCM checkpoint (2026-12-09)
+
+Parent `1ed89573b3571b0771922e935d13efcfb2ec70b9`. Version 0.3.0; draft PR #2. The old recognition path called the full faster-whisper decoder before checking the two-hour sample limit. Container duration can be unknown or inaccurate; the old check therefore admitted an unbounded decoded buffer before rejection. This candidate applies the unchanged 16 kHz, two-hour sample limit incrementally before appending each resampled PCM frame (including flush). It uses the same mono signed-16-bit resampling and 500,000-input-sample FIFO grouping policy, and converts accepted PCM to float32 with in-place normalization. It does not truncate audio or change the silence/VAD/timing policy. The limit error is preserved instead of being wrapped as a generic decoder failure. Existing ASR tests now substitute the new app decoder boundary, with their original assertions retained.
+
+## Verification
+
+Local Python/NumPy tests used the exact new function in a minimal app shim with simulated PyAV native frames, FIFO and resampler. Five deterministic checks passed: exact limit and signed PCM conversion, overflow during resampling or flush (overflow frame never copied), empty input, and stopping without consuming remaining native frames. Four real WAV parity tests (8 kHz stereo, 16 kHz mono, 44.1 kHz stereo, 48 kHz mono) were skipped because actual PyAV and faster-whisper are not installed. These are not real speech recognition or whole-process memory measurements. Local helper SHA-256: `0367e2a427826d407fe93234b61e9cb13dc516eb9d7239533e2f75fbb3ac28a4`. Test SHA-256: `4326c86969f6301d72c96157f8eadd0f1472f8e7b64a758ede61cc7a5aa6eeb6`. Git blob of locally tested test file: `a078aacb04153dc0977ad99b8fa7c01c3b7c69bf`.
+
+All five parent push workflows failed. Platform run 48203798507 returned null steps for each OS; Ubuntu job 147962495425 log retrieval returned HTTP 404 BlobNotFound. Local direct Git DNS failed; missing PyAV, faster-whisper and yt-dlp. No redundant manual hosted rerun.
+
+## Remaining risk
+
+Real PyAV equivalence (including compressed media and corrupt frames), the updated full ASR suite, provider paths, browser/package integration and language quality are unverified. The cap bounds accumulated PCM, not native decoder/FIFO/resampler allocations, BytesIO growth overhead, downstream frontend memory or total machine RSS. At two hours the accepted mono PCM payload is 230,400,000 bytes and its float32 waveform 460,800,000 bytes; their simultaneous existence plus native and allocator overhead must be measured, not inferred as a whole-machine pass. No acceptance gate weakened or closed. The change remains a candidate pending real backend verification.

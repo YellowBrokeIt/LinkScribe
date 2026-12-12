@@ -1,0 +1,15 @@
+# Complete bounded DEFLATE backup members — 9 December 2026
+
+Parent: de9d534ae89c953d5f4d4259ae5d8577ec6b7e87; draft PR #2. Version 0.3.0 remains unchanged.
+
+## Reproduced defect and correction
+
+A correct uncompressed byte count and CRC do not prove that the declared compressed member is a complete DEFLATE stream. Actual ZIPs with a missing final compressed byte, trailing garbage or a second stream were accepted by the parent's bounded ZipExtFile reader, including checksum-valid manifest and payload records. Four restore-level regressions reached the actual library connection boundary despite damage. The correction validates the local header/name and overlap through the standard ZIP reader, then reads the raw DEFLATE range in bounded 64 KiB chunks, enforcing a complete stream with no trailing compressed data, exact uncompressed length and CRC. Stored entries require matching compressed/uncompressed sizes and CRC. No private ZipExtFile decoder attributes are used. Standard stored/DEFLATE ZIPs, data descriptors and v1/v2 generated backups remain supported; malformed local/central flags or method disagreement is now rejected for DEFLATE. No cap or acceptance gate is relaxed.
+
+## Verification
+
+Linux Python 3.13.5. Exact retrieved full parent backup module Git blob 76a50a01ac92ab61b54b20771b622fa2d0e26850, SHA-256 68c4d526cb260fcaa906965b151a5e8c906b5d2e19167bb58e0d332875bf6a70. Candidate Git blob 6e82e6bc5052f1e0808b1e44c44473a7cf6b6fc9, SHA-256 bc3eb4056b7d5aa974f45cd85c8cadda35228111b4f711cc584599a895f9715e. New test blob df24a6bceb5792e18b7d02c078f7117b1321be5e. Full backup module, real ZIP and SQLite files, five extracted library helpers and fail-if-invoked highlight validator stub (fixtures omit highlights); no full application or cross-platform inference. Parent: 64 passed, 12 failed (local test adapter changes only helper call arity); candidate: 76 passed. Candidate plus exact previous 31-case ZIP suite: 107 passed in 0.66s. Candidate compiles. Eight direct malformed stream cases and four complete backup regressions reject damage; 64 positive controls include empty members, chunk boundaries, low/high entropy, data descriptors and both codecs. Restore tests prove existing rows remain unchanged, normal restore and re-export into a new database preserve bilingual text, speaker label, translation and chapters. Previous exact-size and 8 MiB underclaim memory regression also pass. These are isolated backup workflows, not a browser or restart-process pass. No whole-app resource measurement claimed.
+
+## Infrastructure
+
+Exact-parent push platform run 48336740933, independent QA 48336740929, browser 48336740974 and archive 48336740932 all failed; Linux job 148419772623 had null steps and actual log retrieval returned HTTP 404 BlobNotFound. No demonstrated code cause; no manual retry dispatched. Direct Git DNS failed again; local av, faster_whisper, yt_dlp, transformers and Ollama remain unavailable; no model cache found in checked locations. ASR, bilingual semantic quality and integrated browser/installation remain unverified. No release gate weakened or closed.

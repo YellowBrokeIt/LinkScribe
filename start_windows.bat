@@ -18,7 +18,7 @@ if errorlevel 1 (
   exit /b 1
 )
 echo.
-echo LinkScribe starts at http://127.0.0.1:8765
-start "" "http://127.0.0.1:8765"
-.venv\Scripts\python.exe -m uvicorn app:app --host 127.0.0.1 --port 8765
+.venv\Scripts\python.exe desktop_launcher.py
+set "launcher_status=%errorlevel%"
 pause
+exit /b %launcher_status%

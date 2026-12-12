@@ -1,0 +1,17 @@
+# Isolate explicit color recovery — 4 December 2026
+
+Exact parent: 8aeef8a6075ef63a87be295f356a595809d012f2. [Independent QA 47206627884](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/47206627884) failed real translation (6 automatic passes, 4 review, 2 errors; 12 cases completed) and summary (2/6 structural passes; both short Greek cases timed out at 240s, both long cases failed). API Python 3.11/3.13, fresh Linux and actual upload passed; [platform](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/47206628381), [browser](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/47206628198), [archive](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/47206627921) workflows succeeded.
+
+## Actual failures and fix
+
+The objects-and-times retry repeated green instead of blue and additionally changed the neighboring return action into an exclusion. The long archive final core changed yellow box to red; the retry copied only the first English paragraph and dropped the second. Both were rejected. When color is the only detected recoverable defect, the candidate retries only affected entries and retains untouched translations by original index. A single eligible multi-paragraph core uses the existing raw-source paragraph-array retry, with exact separator restoration and unchanged per-paragraph number/copy/weekday and final reference/color guards. Competing recovery paths remain unchanged. The shared one-extra-request budget, original source, model, decoding options, timeouts, admission bounds and provider rules remain unchanged.
+
+## Evidence
+
+- Candidate source artifact 15776136564, SHA256 727a6babe1f4a8e2dcfa064c4bb27cc7df916fc73829cabc3e607d4d2e7cff95; inner source ZIP d62065961da481f667b5719469d23e82a1360006853961dfa4fd557ea3341687 matches manifest. Direct Git DNS unavailable.
+- Translation artifact 15775938794 SHA256 43ed47f87983bc96ac5736bb209611f1b3da976478fce6535ddcc714cc166c07; summary artifact 15777078148 SHA256 f135d4f39606c2e7021e5f261401f770621a602e3607f3308052a4ea91eb6d2b; both match actual upload logs.
+- 751 local maintained translation/summary tests passed, including 27 color controls. Tested blobs enhancements.py de6ffd67a9ee10b5a693ac93c1206f0a4512e7ba, tests/test_translation_color_objects.py ea46190d8f0260b3d713bcb58c45eeebe55dc9ae.
+- Offline actual parent request/response replay matched all 3 and 8 transport events including unload and reproduced both failures. Candidate matched 2/3 and 7/8; only final retry messages/schema changed, other transport fields identical. Counterfactual retry responses based on retained bad text rejected; synthetic minimal color correction (long case: splitting corrected initial response at its existing paragraph boundary) completed both translations. These are not new inference results or semantic approval. Retry payload bytes: short 2540 to 2115; long 3852 to 4705 (serialized instructions grow despite unchanged admitted source). Other semantic errors remain.
+- The narrower retry reduces collateral rewriting but does not guarantee color correction; raw paragraph recovery can still fail, and ordinary validation cannot prove meaning. New real inference and the open provider, acoustic, resource and language gates are required. No gate changed; version remains 0.3.0.
+
+Continuation: inspect the newest exact-head artifacts, avoid repeated identical model experiments, and pursue independent model/summary approaches. Do not equate synthetic completion with actual language quality.
