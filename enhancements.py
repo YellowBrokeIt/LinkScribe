@@ -3740,7 +3740,11 @@ def summarize_segments(segments: list[dict[str, Any]],
                 num_predict=1024,
             )
             sentence_count = len(response["sentences"]) if isinstance(response, dict) and isinstance(response.get("sentences"), list) else 0
-            response = _project_greek_direct_indexed(response)
+            projected = _project_greek_direct_indexed(response)
+            clean_sentences = [sentence.strip() for sentence in response["sentences"]]
+            restored = _restore_greek_conditional_scope([part["text"] for part in chunks[0]], clean_sentences)
+            response = (_project_greek_direct_indexed({**response, "sentences": restored})
+                        if restored != clean_sentences else projected)
         else:
             response = summary_call(
                 f"Write a concise factual summary, at most {MAX_SUMMARY_KEY_POINTS} concise key points "
@@ -4639,6 +4643,61 @@ def _reject_greek_conditional_postponement(source: str, summary: str) -> None:
                     and "δεν ισχύει" not in prefix)))
             if asserted or any(re.search(p, output) for p in alternatives):
                 raise EnhancementError("Ollama changed a conditional postponement into a completed action.")
+
+
+def _restore_greek_conditional_scope(source_turns: list[str], sentences: list[str]) -> list[str]:
+    """Restore an omitted genitive scope from one uniquely matched future action.
+
+    This is a conservative source projection, not general semantic correction.
+    Only an identical condition (apart from one optional article), future verb,
+    and exact unqualified subject can bind. Preserve the generated wording and
+    references; the caller revalidates the entire projected result and its caps.
+    """
+    source = " ".join(source_turns)
+    plans = _greek_conditional_postponements(source)
+    # Never join a condition from one source turn to an action in another.
+    if (len(plans) != 1 or sum(_greek_conditional_postponements(turn) == plans for turn in source_turns) != 1
+            or any(ch in "«»“”„‟\"‘’" for text in sentences for ch in text)):
+        return sentences
+    condition, subject, past = plans[0]
+    head, sep, scope = subject.partition(" ")
+    noun, sep2, qualifier = scope.partition(" ")
+    # Only an explicit genitive qualification, in its original lowercase NFC
+    # spelling. Do not infer the scope of named or ambiguous actions.
+    if not sep or not sep2 or not re.fullmatch(r"(?:των|του|της) [α-ωάέήίόύώϊϋΐΰ]+(?: [α-ωάέήίόύώϊϋΐΰ]+){0,4}", qualifier):
+        return sentences
+    if (source.count(subject) != 1 or not re.fullmatch(r"[α-ωάέήίόύώϊϋΐΰ]+", noun)
+            or not re.fullmatch(r"[α-ωάέήίόύώϊϋΐΰ0-9 ]+", condition)):
+        return sentences
+    future = "θα αναβληθεί" if past == "αναβλήθηκε" else "θα αναβληθούν"
+    if len(re.findall(r"\bαναβλ(?:ηθ(?:εί|ούν)|ήθηκ(?:ε|αν))\b", _greek_status_text(source))) != 1:
+        return sentences
+    variants = [condition]
+    words = condition.split()
+    if len(words) >= 3 and words[-2] in {"τη", "την", "τον", "το", "τις", "τους", "τα"}:
+        variants.append(" ".join(words[:-2] + words[-1:]))
+    condition_pattern = "(?:" + "|".join(re.escape(v) for v in variants) + ")"
+    short = re.escape(head + " " + noun)
+    verb = re.escape(future)
+    pattern = re.compile(
+        rf"(?:^|(?<= και )|(?<=, ))(?:{verb} (?P<after>{short})|(?P<before>{short}) {verb}) "
+        rf"(?:αν|εάν) {condition_pattern}\.$", re.IGNORECASE)
+    # One occurrence across all generated sentences. No conflicting second
+    # postponement, question or unbound paraphrase is eligible for projection.
+    if len(re.findall(r"\bαναβλ(?:ηθ(?:εί|ούν)|ήθηκ(?:ε|αν))\b", _greek_status_text(" ".join(sentences)))) != 1:
+        return sentences
+    matches = [(i, m) for i, sentence in enumerate(sentences)
+               if (m := pattern.search(sentence)) is not None]
+    if len(matches) != 1:
+        return sentences
+    index, match = matches[0]
+    prefix = _greek_status_text(sentences[index][:match.start()])
+    if re.search(r"\b(?:ότι|πως|μήπως|ίσως|αν|εάν)\b|[:?;;]", prefix, re.I):
+        return sentences
+    end = match.end("after" if match.group("after") is not None else "before")
+    restored = list(sentences)
+    restored[index] = restored[index][:end] + " " + qualifier + restored[index][end:]
+    return restored
 
 
 def _greek_direct_sentence_limit(source_length: int) -> int:

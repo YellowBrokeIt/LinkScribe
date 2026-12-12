@@ -53,7 +53,12 @@ def test_actual_direct_reply_and_counterfactual_future(monkeypatch, bad):
     assert 'υπό όρο αναβολή: μέλλοντας' in body['messages'][0]['content']
     assert len(body['messages'][0]['content'].encode()) <= 1800
     assert body['options']['num_predict'] == 1024 and calls[0]['timeout_seconds'] == 240
-    hypothetical = {'summary': ' '.join(fields['sentences']), 'key_points': fields['sentences'],
+    expected = deepcopy(fields['sentences'])
+    if not bad:
+        # The future-only counterfactual still drops the explicitly scoped
+        # subject. Verify source-bound restoration without changing the model reply.
+        expected[2] = expected[2].replace('η παράδοση θα αναβληθεί', 'η παράδοση των δύο ποδηλάτων θα αναβληθεί')
+    hypothetical = {'summary': ' '.join(expected), 'key_points': expected,
                     'chapters': [{'start': case['segments'][0]['start'], 'title': fields['chapter_title']}]}
     assert evaluator.indexed_greek_projection_preserved(case, chunks, calls[:1], hypothetical) is (not bad)
     if not bad:

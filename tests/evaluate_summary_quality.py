@@ -648,6 +648,78 @@ def observed_conditional_postponement_conflict(source, output):
     return False
 
 
+def expected_greek_conditional_scope(source_turns, clean):
+    """Independently reconstruct the narrowly source-bound scope insertion."""
+    source = " ".join(source_turns)
+    if any(ch in source + "".join(clean) for ch in '«»“”„‟"‘’'):
+        return clean
+    def future_count(value):
+        words = re.findall(r"\w+", unicodedata.normalize("NFC", value).casefold())
+        return sum(words.count(word) for word in ("αναβληθεί", "αναβληθούν", "αναβλήθηκε", "αναβλήθηκαν"))
+    if future_count(source) != 1 or future_count(" ".join(clean)) != 1:
+        return clean
+    plans = []
+    for sentence in re.split(r"(?<=[.!?;;])\s+", " ".join(unicodedata.normalize("NFC", source).casefold().split())):
+        condition, comma, rest = sentence.partition(", ")
+        if not comma or condition.split()[0:1] not in (["αν"], ["εάν"]):
+            continue
+        condition = condition.split(" ", 1)[1]
+        if not 8 <= len(condition) <= 180 or not re.fullmatch(r"[α-ωάέήίόύώϊϋΐΰ0-9 ]+", condition):
+            continue
+        for verb in ("θα αναβληθεί", "θα αναβληθούν"):
+            ending = " " + verb
+            clause = rest.removesuffix(".")
+            if not clause.endswith(ending):
+                continue
+            subject = clause[:-len(ending)]
+            words = subject.split()
+            if not 4 <= len(words) <= 8 or words[0] not in {"η", "ο", "το", "οι", "τα"}:
+                continue
+            if not all(re.fullmatch(r"\w+", word) for word in words) or set(words) & {"δεν", "δε", "μη", "μην", "ούτε"}:
+                continue
+            qualifier = " ".join(words[2:])
+            if (words[2] not in {"των", "του", "της"} or len(words[3:]) > 5
+                    or not re.fullmatch(r"[α-ωάέήίόύώϊϋΐΰ]+", words[1])
+                    or not all(re.fullmatch(r"[α-ωάέήίόύώϊϋΐΰ]+", word) for word in words[3:])
+                    or source.count(subject) != 1):
+                continue
+            # Verify the full clause occurs within exactly one source turn.
+            if sum(sentence in re.split(r"(?<=[.!?;;])\s+", " ".join(unicodedata.normalize("NFC", turn).casefold().split()))
+                   for turn in source_turns) != 1:
+                continue
+            plans.append((condition, " ".join(words[:2]), qualifier, verb))
+    if len(plans) != 1:
+        return clean
+    condition, head, qualifier, verb = plans[0]
+    variants = [condition]
+    words = condition.split()
+    if len(words) >= 3 and words[-2] in {"τη", "την", "τον", "το", "τις", "τους", "τα"}:
+        variants.append(" ".join(words[:-2] + words[-1:]))
+    matches = []
+    for index, sentence in enumerate(clean):
+        lower = sentence.casefold()
+        for variant in variants:
+            for conjunction in ("αν", "εάν"):
+                for order, action in enumerate((verb + " " + head, head + " " + verb)):
+                    suffix = action + " " + conjunction + " " + variant + "."
+                    if not lower.endswith(suffix):
+                        continue
+                    offset = len(sentence) - len(suffix)
+                    before = lower[:offset]
+                    if before and not before.endswith((" και ", ", ")):
+                        continue
+                    if re.search(r"\b(?:ότι|πως|μήπως|ίσως|αν|εάν)\b|[:?;;]", before, re.I):
+                        continue
+                    end = offset + (len(action) if order == 0 else len(head))
+                    matches.append((index, end))
+    if len(matches) != 1:
+        return clean
+    index, end = matches[0]
+    projected = list(clean)
+    projected[index] = projected[index][:end] + " " + qualifier + projected[index][end:]
+    return projected
+
+
 def indexed_greek_projection_preserved(case, chunks, effective, summary):
     """Check saved text against the actual single generation, not a second model."""
     if not expects_indexed_greek_direct(case, chunks):
@@ -687,7 +759,9 @@ def indexed_greek_projection_preserved(case, chunks, effective, summary):
                 return False
             normalized.add(key)
             clean.append(text)
-        if len(" ".join(clean)) > source_length * 3 // 4:
+        clean = expected_greek_conditional_scope([part["text"] for part in chunks[0]], clean)
+        if (len(" ".join(clean)) > source_length * 3 // 4 or any(len(text) >= 240 for text in clean)
+                or len({tuple(re.findall(r"\w+", unicodedata.normalize("NFKC", text).casefold())) for text in clean}) != len(clean)):
             return False
         # Independently reject the observed capped leading-copy failure. A
         # byte-identical persisted projection is not sufficient coverage.
