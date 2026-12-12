@@ -1,11 +1,11 @@
-name: Complete utterance translation development trial
+name: Bounded single-field utterance development trial
 
 on:
   push:
-    branches: [review/linkscribe-complete-utterance-20261212]
+    branches: [review/linkscribe-bounded-utterance-20261212]
     paths:
       - tests/probe_complete_utterance_translation.py
-      - tests/test_complete_utterance_translation.py
+      - tests/test_bounded_utterance_translation.py
       - .github/workflows/complete-utterance-native.yml
 
 permissions:
@@ -32,7 +32,7 @@ jobs:
           printf '%s  %s\n' f8adcb7e08d272283a4bd3abc18cf581afe37e64b2aee04fda4f407f215485ba "$archive" | sha256sum --check
           tar --zstd -xf "$archive" -C "$runtime_dir" \
             --exclude='lib/ollama/cuda_v12' --exclude='lib/ollama/cuda_v13' --exclude='lib/ollama/vulkan'
-      - name: Run the bounded plain utterance translation trial
+      - name: Run the bounded single-field utterance translation trial
         env:
           OLLAMA_HOST: 127.0.0.1:11434
           OLLAMA_NO_CLOUD: '1'
@@ -72,7 +72,7 @@ jobs:
               assert result.get('status') == 'success', result
           PY
           mkdir -p "$RUNNER_TEMP/linkscr-complete-utterance"
-          PYTHONPATH=. python tests/probe_complete_utterance_translation.py --output "$RUNNER_TEMP/linkscr-complete-utterance/complete-utterance.json"
+          PYTHONPATH=. python tests/test_bounded_utterance_translation.py --output "$RUNNER_TEMP/linkscr-complete-utterance/complete-utterance.json"
       - name: Capture bounded diagnostics
         if: always()
         run: |
@@ -83,7 +83,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: linkscribe-complete-utterance-native-${{ github.sha }}
+          name: linkscribe-bounded-utterance-native-${{ github.sha }}
           path: ${{ runner.temp }}/linkscr-complete-utterance/
           if-no-files-found: warn
           retention-days: 30
