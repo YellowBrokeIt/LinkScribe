@@ -2417,6 +2417,7 @@ def _greek_article_name_forms(text: str) -> list[str]:
 # frozen regression case. This is deliberately not a general name translator.
 _GREEK_NAME_ENGLISH_ALTERNATIVES = {
     "eleni": frozenset({"helen"}),
+    "elena": frozenset({"helena"}),
 }
 
 
@@ -2431,7 +2432,7 @@ def _unambiguous_greek_name_pairs(text: str) -> list[tuple[str, str]]:
     words = set(re.findall(r"\w+", _normalized_duration_text(text)))
     pairs = []
     for name, peer, peer_forms in (
-        ("eleni", "elena", {"ελενα", "ελενασ", "elena"}),
+        ("eleni", "elena", {"ελενα", "ελενασ", "elena", "helena"}),
         ("elena", "eleni", {"ελενη", "ελενησ", "ελενι", "ελενισ", "eleni", "elene", "helen"}),
     ):
         if name in forms and not words.intersection(peer_forms):
@@ -2501,7 +2502,8 @@ def _check_translation_greek_name_roles(
         target_text = _normalized_duration_text(translated["text"])
         target_words = set(re.findall(r"[a-z]+", target_text))
         for form in forms:
-            if re.search(rf"\bthe\s+{re.escape(form)}\b", target_text):
+            names = {form, *_GREEK_NAME_ENGLISH_ALTERNATIVES.get(form, ())}
+            if any(re.search(rf"\bthe\s+{re.escape(name)}\b", target_text) for name in names):
                 raise EnhancementError(
                     "The translation rendered a Greek personal-name article as English 'the'. "
                     "It was not saved as a completed translation; the original transcript remains available."
@@ -2510,7 +2512,8 @@ def _check_translation_greek_name_roles(
             # A correct occurrence elsewhere in a long segment must not hide
             # an introduced peer. The source-wide check already excludes cases
             # where the peer is named anywhere in the original transcript.
-            if name in forms and peer in target_words:
+            peer_targets = {peer, *_GREEK_NAME_ENGLISH_ALTERNATIVES.get(peer, ())}
+            if name in forms and peer_targets.intersection(target_words):
                 raise EnhancementError(
                     "The translation substituted a different Greek personal name. "
                     "It was not saved as a completed translation; the original transcript remains available."
@@ -2537,15 +2540,15 @@ def _check_translation_greek_name_roles(
                 common[:length] for length in range(3, len(common) + 1)
                 if length < len(left) and length < len(right)
             }
-            if ((left in transcript_words or right in transcript_words)
+            left_targets = {left, *_GREEK_NAME_ENGLISH_ALTERNATIVES.get(left, ())}
+            right_targets = {right, *_GREEK_NAME_ENGLISH_ALTERNATIVES.get(right, ())}
+            if ((left_targets | right_targets).intersection(transcript_words)
                     and shared_prefixes.intersection(transcript_words)):
                 raise EnhancementError(
                     "The translation shortened distinct Greek personal names to a shared prefix. "
                     "It was not saved as a completed translation; the original transcript remains available."
                 )
 
-            left_targets = {left, *_GREEK_NAME_ENGLISH_ALTERNATIVES.get(left, ())}
-            right_targets = {right, *_GREEK_NAME_ENGLISH_ALTERNATIVES.get(right, ())}
             if left_targets.isdisjoint(right_targets):
                 for source_forms, target_words in segment_name_data:
                     has_left = left in source_forms
