@@ -2918,6 +2918,61 @@ def _check_translation_duration_roles(
             )
 
 
+def _speaker_fragment_batch_cut(batch, incoming, segments, source, target):
+    """Prefer a completed sentence over a capacity cut through a speaker fragment.
+
+    This is request packing, not diarization or target-word alignment. Only a
+    bounded suffix of consecutive, whole, timed entries with an uncertain
+    speaker and at most one known speaker may move to the next request.
+    """
+    if {source, target} != {"en", "el"} or len(batch) < 2:
+        return len(batch)
+
+    def sentence_end(text):
+        text = text.rstrip().rstrip(_TRANSLATION_CLOSING_QUOTES).rstrip()
+        if not text or text[-1] not in _TRANSLATION_SENTENCE_ENDINGS:
+            return False
+        if text[-1] == ".":
+            match = re.search(r"([\w.]+)$", text)
+            token = match.group(1) if match else ""
+            if (token.casefold() in _TRANSLATION_ABBREVIATIONS
+                    or (len(token.rstrip(".")) == 1 and token.rstrip(".").isupper())):
+                return False
+        return True
+
+    if sentence_end(batch[-1][2]):
+        return len(batch)
+    for cut in range(len(batch) - 1, (len(batch) + 1) // 2 - 1, -1):
+        if not sentence_end(batch[cut - 1][2]):
+            continue
+        suffix = batch[cut:] + [incoming]
+        if (len(suffix) > MAX_TRANSLATION_BATCH_ITEMS
+                or len(_translation_json([entry[2] for entry in suffix]).encode("utf-8"))
+                > MAX_JSON_TRANSLATION_INPUT_BYTES):
+            continue
+        indices = [entry[0] for entry in suffix]
+        if indices != list(range(indices[0], indices[0] + len(indices))):
+            continue
+        rows = [segments[index] for index in indices]
+        if any(entry[4] or entry[2] != row["text"].strip()
+               for entry, row in zip(suffix, rows)):
+            continue
+        labels = [row.get("speaker") for row in rows]
+        if ("Unknown speaker" not in labels
+                or any(not isinstance(label, str) or not re.fullmatch(r"Speaker [1-9]\d*|Unknown speaker", label)
+                       for label in labels)
+                or len(set(labels) - {"Unknown speaker"}) != 1):
+            continue
+        valid_times = all(type(row.get(key)) in (int, float) and 0 <= row[key] < float("inf")
+                          for row in rows for key in ("start", "end"))
+        if (not valid_times or any(row["end"] <= row["start"] for row in rows)
+                or any(not 0 <= after["start"] - before["end"] <= 0.5
+                       for before, after in zip(rows, rows[1:]))):
+            continue
+        return cut
+    return len(batch)
+
+
 @_ollama_phase("translation")
 def translate_segments(segments: list[dict[str, Any]], target: str,
                        source_language: str | None = None) -> list[dict[str, Any]]:
@@ -3641,11 +3696,17 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                 batch.append((index, leading, core, trailing, paragraph))
                 finish_batch()
                 continue
+            incoming = (index, leading, core, trailing, paragraph)
             candidate = [part for _index, _leading, part, _trailing, _paragraph in batch] + [core]
             if batch and (len(candidate) > MAX_TRANSLATION_BATCH_ITEMS
                           or len(_translation_json(candidate).encode("utf-8")) > MAX_JSON_TRANSLATION_INPUT_BYTES):
+                cut = (_speaker_fragment_batch_cut(batch, incoming, segments, source, target)
+                       if os.environ.get("LINKSCRIBE_EXPERIMENT_SPEAKER_BATCH_PACKING") == "1" else len(batch))
+                carried = batch[cut:]
+                del batch[cut:]
                 finish_batch()
-            batch.append((index, leading, core, trailing, paragraph))
+                batch.extend(carried)
+            batch.append(incoming)
     finish_batch()
     results = [{**segment, "text": "".join(parts) if parts else segment["text"]}
                for segment, parts in zip(segments, translations)]
