@@ -1,0 +1,47 @@
+name: Pinned Marian bidirectional N-best development comparison
+
+on:
+  push:
+    branches: [review/linkscribe-marian-reverse-ranking-20261212]
+    paths:
+      - tests/probe_marian_reverse_ranking.py
+      - tests/test_marian_reverse_ranking.py
+      - .github/workflows/marian-reverse-ranking.yml
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      LINKSCRIBE_TRANSLATION_THREADS: '4'
+      OMP_NUM_THREADS: '4'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install pinned native runtime and verify deterministic controls
+        run: |
+          python -m pip install ctranslate2==4.9.1 sentencepiece==0.2.1 pytest
+          python -m pytest -q tests/test_marian_reverse_ranking.py tests/test_marian_translation.py
+      - name: Prepare both checksum-pinned public models
+        run: |
+          set -euo pipefail
+          export LINKSCRIBE_TRANSLATION_CACHE="$RUNNER_TEMP/linkscr-marian-cache"
+          mkdir -p "$RUNNER_TEMP/linkscr-marian-reverse"
+          /usr/bin/time -v python -m marian_translation --pair both 2>&1 | tee "$RUNNER_TEMP/linkscr-marian-reverse/setup.log"
+      - name: Measure forward candidates and reverse ranking without reference input
+        run: |
+          set -euo pipefail
+          export LINKSCRIBE_TRANSLATION_CACHE="$RUNNER_TEMP/linkscr-marian-cache"
+          PYTHONPATH=. python tests/probe_marian_reverse_ranking.py --output "$RUNNER_TEMP/linkscr-marian-reverse/evaluation.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linkscribe-marian-reverse-ranking-${{ github.sha }}
+          path: ${{ runner.temp }}/linkscr-marian-reverse/
+          if-no-files-found: warn
+          retention-days: 30
