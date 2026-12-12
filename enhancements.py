@@ -4003,6 +4003,8 @@ def summarize_segments(segments: list[dict[str, Any]],
         # Multiple pieces of one source segment still have just one authentic
         # chapter start. Retain its first title rather than inventing timecodes.
         title = _summary_title(response, source)
+        if compact_mode and source == "el":
+            title = _complete_compact_chapter_title(title, group)
         if start not in chapter_starts:
             chapters.append({"start": start, "title": title})
             chapter_starts.add(start)
@@ -5460,6 +5462,31 @@ def _compact_available_prefix(group: list[str], excess: int,
         if (prefix, recompress) not in stalled:
             return count
     return None
+
+
+def _complete_compact_chapter_title(title: str, group: list[dict[str, Any]]) -> str:
+    """Repair a cap-cut final Greek word only from unique adjacent source words.
+
+    This is not a spelling model. Keep the title unchanged if the complete
+    ending occurs in source, if completion is ambiguous, or if no literal
+    source phrase supports it. Never modify the note or inference budget.
+    """
+    if len(title) != MAX_COMPACT_SUMMARY_TITLE_CHARS:
+        return title
+    # Both tokens must be full Greek letter sequences (no digits, punctuation,
+    # or mixed script). Do not complete a word across source turns.
+    match = re.search(r"(?<!\w)([Α-Ωα-ωΆ-Ώά-ώΐΰϊϋ]{3,}) ([Α-Ωα-ωΆ-Ώά-ώΐΰϊϋ]{4,})$", title)
+    if not match:
+        return title
+    previous, prefix = match.groups()
+    pattern = re.compile(r"(?<!\w)" + re.escape(previous) + r"[ \t]+(" + re.escape(prefix)
+                         + r"[Α-Ωα-ωΆ-Ώά-ώΐΰϊϋ]*)(?![\w\u0300-\u036f])")
+    endings = {ending for part in group for ending in pattern.findall(part["text"])}
+    if len(endings) != 1 or prefix in endings:
+        return title
+    ending = next(iter(endings))
+    completed = title[:match.start(2)] + ending
+    return completed if len(completed) <= 120 else title
 
 
 def _summary_title(response: Any, source: str | None) -> str:
