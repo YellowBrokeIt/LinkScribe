@@ -7,6 +7,7 @@ license and attribution remain beside the converted files.
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 from functools import lru_cache
 import gc
 import hashlib
@@ -415,6 +416,43 @@ def _translate_batch(engine, source_tokenizer, target_tokenizer, texts: list[str
     return translated
 
 
+# A copied leading-zero decimal with exactly three fractional digits is read
+# as a grouped integer in the other locale by the application's numeric guard.
+# Limit the repair to explicit, unchanged SI-unit measurements, not arbitrary
+# numbers, identifiers, times, quotations or translated unit spellings.
+_COPIED_MEASUREMENT = re.compile(
+    r"(?<![\w.,:/+\-−])(?P<number>0[.,][0-9]{3})(?![0-9.,:/])"
+    r"[ \u00a0\u202f]+(?P<unit>g|kg|mg|ml|mL|L|mm|cm|km)(?![\w/·^]|[.,]\w)"
+)
+
+
+def _localize_copied_measurements(original: str, translated: str, source: str, target: str) -> str:
+    if (source, target) not in {("en", "el"), ("el", "en")}:
+        return translated
+    if any(mark in original or mark in translated for mark in '\"\'“”«»‘’'):
+        return translated  # Literal quoted spellings may intentionally stay unchanged.
+    source_separator = "." if source == "en" else ","
+    target_separator = "," if target == "el" else "."
+    measurements = {(m.group("number"), m.group("unit"))
+                    for m in _COPIED_MEASUREMENT.finditer(original)
+                    if source_separator in m.group("number")}
+
+    if not measurements:
+        return translated
+    # Count even embedded and overlapping copies, in linear scans.
+    source_counts = Counter(re.findall(r"(?=(0[.,][0-9]{3}))", original))
+    target_counts = Counter(re.findall(r"(?=(0[.,][0-9]{3}))", translated))
+
+    def localize(match: re.Match[str]) -> str:
+        token, unit = match.group("number", "unit")
+        if ((token, unit) not in measurements or source_counts[token] != 1
+                or target_counts[token] != 1):
+            return match.group()
+        return token.replace(source_separator, target_separator) + match.group()[len(token):]
+
+    return _COPIED_MEASUREMENT.sub(localize, translated)
+
+
 def translate_segments(segments: list[dict[str, Any]], source: str, target: str) -> list[dict[str, Any]]:
     if not isinstance(segments, list):
         raise TranslationError("A transcript must contain a list of text segments.")
@@ -457,7 +495,8 @@ def translate_segments(segments: list[dict[str, Any]], source: str, target: str)
                 if len(batch) == MAX_BATCH_ITEMS:
                     finish()
     finish()
-    return [{**segment, "text": "".join(translated) if translated else segment["text"]}
+    return [{**segment, "text": _localize_copied_measurements(
+                segment["text"], "".join(translated), source, target) if translated else segment["text"]}
             for segment, translated in zip(segments, parts)]
 
 
