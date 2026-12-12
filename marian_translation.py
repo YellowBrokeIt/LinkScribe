@@ -453,6 +453,41 @@ def _localize_copied_measurements(original: str, translated: str, source: str, t
     return _COPIED_MEASUREMENT.sub(localize, translated)
 
 
+# Repair only the observed imperative audio-channel mistranslation, where
+# both fragments independently identify the same single channel and action
+# position. Never infer a missing object or rewrite an unrelated Greek verb.
+_AUDIO_MUTE_OBJECTS = {
+    "audience": r"του\s+κοινού",
+    "audio": r"ήχου",
+    "microphone": r"του\s+μικροφώνου",
+}
+_AUDIO_MUTE_SOURCE = re.compile(
+    r"^mute\s+the\s+(audience|audio|microphone)\s+channel(?=\s+and\b|[.!?]?$)", re.I
+)
+
+
+def _repair_audio_mute(original: str, translated: str, source: str, target: str) -> str:
+    if (source, target) != ("en", "el"):
+        return translated
+    match = _AUDIO_MUTE_SOURCE.match(original)
+    if (not match or len(re.findall(r"\bchannel\b", original, re.I)) != 1
+            or len(re.findall(r"\bmute\b", original, re.I)) != 1
+            or re.search(r"\b(?:unmute|shak\w*|mov\w*)\b", original, re.I)
+            or any(c in original or c in translated for c in '\n\r"\'«»“”‘’')):
+        return translated
+    object_pattern = _AUDIO_MUTE_OBJECTS[match.group(1).lower()]
+    wrong = re.match(r"^(Κούνησε|κούνησε)\s+το\s+κανάλι\s+" + object_pattern
+                     + r"(?=\s+και\b|[.!?]?$)", translated)
+    if (not wrong or len(re.findall(r"\bκανάλι\b", translated)) != 1
+            or len(re.findall(r"\bκούνησε\b", translated, re.I)) != 1
+            or bool(re.match(r"\s+and\b", original[match.end():], re.I))
+            != bool(re.match(r"\s+και\b", translated[wrong.end():]))):
+        return translated
+    # Keep every other character, including the channel and following clause.
+    replacement = "Σίγασε" if wrong.group(1)[0].isupper() else "σίγασε"
+    return replacement + translated[wrong.end(1):]
+
+
 def translate_segments(segments: list[dict[str, Any]], source: str, target: str) -> list[dict[str, Any]]:
     if not isinstance(segments, list):
         raise TranslationError("A transcript must contain a list of text segments.")
@@ -474,7 +509,8 @@ def translate_segments(segments: list[dict[str, Any]], source: str, target: str)
         if not batch:
             return
         translated = _translate_batch(engine, source_sp, target_sp, [text for _, _, _, text, _ in batch])
-        for (index, position, before, _, after), text in zip(batch, translated):
+        for (index, position, before, original, after), text in zip(batch, translated):
+            text = _repair_audio_mute(original, text, source, target)
             parts[index][position] = before + text + after
         batch.clear()
 
