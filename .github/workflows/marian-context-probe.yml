@@ -1,0 +1,46 @@
+name: Pinned Marian paragraph-context development trial
+
+on:
+  push:
+    branches: [review/linkscribe-marian-paragraph-context-20261212]
+    paths:
+      - tests/test_marian_context_probe.py
+      - .github/workflows/marian-context-probe.yml
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      LINKSCRIBE_TRANSLATION_THREADS: '4'
+      OMP_NUM_THREADS: '4'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install pinned runtime and verify deterministic controls
+        run: |
+          python -m pip install ctranslate2==4.9.1 sentencepiece==0.2.1 pytest
+          python -m pytest -q tests/test_marian_context_probe.py tests/test_marian_translation.py
+      - name: Prepare checksum-pinned public models
+        run: |
+          set -euo pipefail
+          export LINKSCRIBE_TRANSLATION_CACHE="$RUNNER_TEMP/linkscr-marian-cache"
+          mkdir -p "$RUNNER_TEMP/linkscr-marian-context"
+          /usr/bin/time -v python -m marian_translation --pair both 2>&1 | tee "$RUNNER_TEMP/linkscr-marian-context/setup.log"
+      - name: Measure contextual translation without reference input
+        run: |
+          set -euo pipefail
+          export LINKSCRIBE_TRANSLATION_CACHE="$RUNNER_TEMP/linkscr-marian-cache"
+          PYTHONPATH=. python tests/test_marian_context_probe.py --output "$RUNNER_TEMP/linkscr-marian-context/evaluation.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linkscribe-marian-paragraph-context-${{ github.sha }}
+          path: ${{ runner.temp }}/linkscr-marian-context/
+          if-no-files-found: warn
+          retention-days: 30
