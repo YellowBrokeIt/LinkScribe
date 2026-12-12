@@ -17,7 +17,6 @@ jobs:
     timeout-minutes: 12
     env:
       LINKSCRIBE_TRANSLATION_THREADS: '4'
-      LINKSCRIBE_TRANSLATION_CACHE: ${{ runner.temp }}/linkscr-marian-context-cache
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -30,6 +29,7 @@ jobs:
       - name: Prepare the verified Greek-English model and compare paired decoding
         run: |
           set -euo pipefail
+          export LINKSCRIBE_TRANSLATION_CACHE="$RUNNER_TEMP/linkscr-marian-context-cache"
           mkdir -p "$RUNNER_TEMP/linkscr-marian-context"
           /usr/bin/time -v python -m marian_translation --pair el-en 2>&1 | tee "$RUNNER_TEMP/linkscr-marian-context/setup.log"
           PYTHONPATH=.:tests /usr/bin/time -v python tests/probe_marian_context_pair.py --output "$RUNNER_TEMP/linkscr-marian-context/report.json" 2>&1 | tee "$RUNNER_TEMP/linkscr-marian-context/probe.log"
