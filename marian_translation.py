@@ -488,6 +488,30 @@ def _repair_audio_mute(original: str, translated: str, source: str, target: str)
     return replacement + translated[wrong.end(1):]
 
 
+# Marian can translate the personal name Άρης as the planet Mars. Only
+# repair the observed human-subject readings with matching explicit verbs.
+_ARIS_SUBJECT = re.compile(r"\b[Οο]\s+Άρης\s+(μέτρησε|ζήτησε)\b")
+_ARIS_TARGET_VERBS = {"μέτρησε": "measured", "ζήτησε": "(?:requested|asked)"}
+
+
+def _repair_aris_subject(original: str, translated: str, source: str, target: str) -> str:
+    if (source, target) != ("el", "en"):
+        return translated
+    if any(c in original or c in translated for c in '\n\r"«»“”‘’'):
+        return translated
+    match = _ARIS_SUBJECT.search(original)
+    if (not match or len(re.findall(r"\b[ΆάΑα]ρη(?:ς|σ)?\b", original)) != 1
+            or len(re.findall(r"\bMars\b", translated, re.I)) != 1
+            or re.search(r"\b(?:Aris|Ares)\b", translated, re.I)
+            or re.search(r"\b(?:πλανήτ\w*|θεό[ςσ]?|θεού|θεών|μυθολογ\w*|διαστημ\w*|τροχι\w*|αστρονομ\w*)\b", original, re.I)
+            or re.search(r"\b(?:planet\w*|god\w*|myth\w*|spacecraft|orbit\w*|astronom\w*)\b", translated, re.I)):
+        return translated
+    wrong = re.search(r"(?<![\w-])Mars(?=\s+" + _ARIS_TARGET_VERBS[match.group(1)] + r"\b)", translated)
+    if wrong is None:
+        return translated
+    return translated[:wrong.start()] + "Aris" + translated[wrong.end():]
+
+
 def translate_segments(segments: list[dict[str, Any]], source: str, target: str) -> list[dict[str, Any]]:
     if not isinstance(segments, list):
         raise TranslationError("A transcript must contain a list of text segments.")
@@ -511,6 +535,7 @@ def translate_segments(segments: list[dict[str, Any]], source: str, target: str)
         translated = _translate_batch(engine, source_sp, target_sp, [text for _, _, _, text, _ in batch])
         for (index, position, before, original, after), text in zip(batch, translated):
             text = _repair_audio_mute(original, text, source, target)
+            text = _repair_aris_subject(original, text, source, target)
             parts[index][position] = before + text + after
         batch.clear()
 

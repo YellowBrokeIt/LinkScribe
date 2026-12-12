@@ -1,0 +1,15 @@
+# Optional Marian personal-name subject repair — 13 December 2026
+
+Exact parent: a8b383ee1d2e536f8e4b15c28e58b3f5e1069f95. Source archive artifact 16639282318: outer SHA-256 bc01d898b361933cdef5226e86a2e7f27248f94e3297a53825f801f45746aefc, inner SHA-256 fc73c5a2f602439df4a3c1090744bbe0624fa09654fb8f663f88280eae2f1e96; manifest matches parent. Exact parent Marian blob a5be5bbf04535e7bd06ac7ebdfe1d94c69265ce5 verified. Actual retained Marian evaluation 16600560099 (SHA-256 16659fc2e51f1080b025c2c4d14c6a87dcfd440516c7ff630a893262d9a95f71) contains two translations of the personal name Άρης as Mars in the garden audio-tour case. Both committed corpus hashes and all 18 complete fixture objects matched.
+
+A narrowly scoped correction at the optional Marian fragment assembly boundary requires a unique article-marked Άρης with an explicit measured/requested predicate and one corresponding capitalized Mars with that English predicate, excluding conflicting name spellings, ambiguous occurrences, quoted fragments and explicit astronomical/mythological context. It replaces only Mars with Aris. No source text, timestamps, speakers, inference parameters, default backend, or final validator changed. This is not a general name or entity disambiguation system.
+
+- 19 focused tests pass; the actual-reply application regression fails on parent and passes on candidate. Native inference is substituted in that regression.
+- 1,600 selected translation/Marian/summary tests + 12 subtests passed locally (9.75 s).
+- All 18 retained native plans reconstructed the original source and output, then passed the unchanged final validator after previous audio/decimal repairs and this correction. Exactly two fragments change, only Mars to Aris, both in the same exposed case. Not a fresh or independent holdout evaluation.
+- Tested candidate code blob 5ed0ca5c0b47304f17964fbcb7bb98480e359fee; regression blob a81399f24fd9e77e182528773a5c3293ae4e2a87.
+- Parent exact-head hosted tests, browser, archive and Independent QA all completed successfully (49027932006, 49027932036, 49027932012, 49027932020; PR tests 49027939952).
+
+## New Greek long summary result at exact parent
+
+Recovered artifact 16641341305, SHA-256 c6f20210e78f7bca095c99355a0600a126e7895d0ad6768a47f55f90e35261dd, source_before/source_after commit a8b383ee1d2e536f8e4b15c28e58b3f5e1069f95. Actual Qwen3:4b long Greek photo archive case completed in 1137.186 seconds with 22 inference and 11 control requests. All 25 listed structural checks passed, including SQLite reload/fresh interpreter and exports. The generated Greek is grammatically awkward, omits the 24 duplicate copies and does not explicitly retain the unpaid/unaccepted status of the print quote or the replaced 26 October date. The labeled original closing/volunteer excerpts preserve some critical late facts, but this is not semantic approval. Long summary remains slow; no whole-machine resource qualification or native inference for the new Marian candidate. No gate changed or closed. Version 0.3.0; stable and development heads must remain unchanged pending independent review.
