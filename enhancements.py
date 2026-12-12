@@ -2439,6 +2439,41 @@ def _unambiguous_greek_name_pairs(text: str) -> list[tuple[str, str]]:
     return pairs
 
 
+def _greek_masculine_case_pairs(text: str) -> set[tuple[str, str]]:
+    """Recognize a nominative -ος and its article-marked accusative -ο.
+
+    This is only evidence that two spellings can be case forms of one name.
+    Require every occurrence of the shorter Greek spelling to be explicitly
+    accusative, and avoid transliteration collisions or unmarked mentions.
+    Never use a Latin output word to infer the Greek name's grammatical case.
+    """
+    text = unicodedata.normalize("NFC", text)
+    occurrences = Counter(re.findall(r"\w+", text.casefold()))
+    nominatives = set()
+    accusatives = Counter()
+    spellings = {}
+    for match in _GREEK_ARTICLE_NAME_PATTERN.finditer(text):
+        article = text[match.start():match.start(1)].strip().casefold()
+        greek = match.group(1).casefold()
+        forms = _greek_article_name_forms(match.group())
+        if len(forms) != 1:
+            continue
+        spellings.setdefault(forms[0], set()).add(greek)
+        if article == "ο" and greek.endswith("οσ"):
+            nominatives.add((greek, forms[0]))
+        elif article in {"τον", "στον"}:
+            accusatives[greek] += 1
+    pairs = set()
+    for greek, latin in nominatives:
+        shorter = greek[:-1]
+        if (latin.endswith("os") and accusatives[shorter] > 0
+                and accusatives[shorter] == occurrences[shorter]
+                and spellings.get(latin) == {greek}
+                and spellings.get(latin[:-1]) == {shorter}):
+            pairs.add((latin, latin[:-1]))
+    return pairs
+
+
 def _check_translation_greek_name_roles(
     segments: list[dict[str, Any]], results: list[dict[str, Any]],
     source: str | None, target: str,
@@ -2485,9 +2520,16 @@ def _check_translation_greek_name_roles(
             transcript_words.update(target_words)
             segment_name_data.append((forms, target_words))
 
+    case_pairs = _greek_masculine_case_pairs("\n".join(item["text"] for item in segments))
     forms = list(dict.fromkeys(transcript_forms))
     for index, left in enumerate(forms):
         for right in forms[index + 1:]:
+            # Do not mistake explicitly inflected source spellings for two
+            # people when the output retains the complete nominative form.
+            if any({left, right} == {full, oblique}
+                   and full in transcript_words and oblique not in transcript_words
+                   for full, oblique in case_pairs):
+                continue
             common = os.path.commonprefix((left, right))
             if len(common) < 3:
                 continue
