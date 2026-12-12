@@ -1374,8 +1374,60 @@ def english_source_excerpt_projection_preserved(case, chunks, effective, summary
         return False
 
 
+def expected_lost_greek_volunteer_excerpt(case, chunks, effective, synthesis, prior_summary):
+    """Independently bind the omitted contrast to a real admitted map response."""
+    maps = [event for event in effective if event["phase"] == "map"]
+    if len(maps) != len(chunks):
+        return ""
+    normalized = lambda value: " ".join(unicodedata.normalize("NFC", value).casefold().split())
+    number = r"(?:[1-9][0-9]{0,5}|δύο|δυο|τρεις|τρία|τέσσερις|τέσσερα|πέντε|έξι|επτά|εφτά|οκτώ|οχτώ|εννέα|εννιά|δέκα)"
+    first = re.compile(rf"{number} εθελοντ(?:ές|ριες) (?:είχαν επιβεβαιώσει|επιβεβαίωσαν) ότι [^.!?;…]+", re.I)
+    second = re.compile(rf"άλλ(?:οι|ες) {number} (?:είχαν εκφράσει|εξέφρασαν) ενδιαφέρον αλλά δεν [^.!?;…]+", re.I)
+    candidates = []
+    for event, group in zip(maps, chunks):
+        choices = event["request"]["format"]["properties"]["notes"].get("enum", [])
+        if not choices:
+            continue
+        raw = json.loads(event["response_json"]["message"]["content"]).get("notes")
+        if not isinstance(raw, str) or raw not in choices:
+            continue
+        bindings = []
+        for part in group:
+            prefix = expected_source_request([{**part, "text": ""}])
+            if raw.startswith(prefix):
+                speech = raw[len(prefix):]
+                if speech and part["text"].count(speech) == 1:
+                    bindings.append((part, speech))
+        if len(bindings) != 1:
+            continue
+        selected, speech = bindings[0]
+        clauses = normalized(speech).split(". ")
+        if (len(clauses) != 2 or not clauses[1].endswith(".")
+                or not first.fullmatch(clauses[0]) or not second.fullmatch(clauses[1][:-1])
+                or re.search(r'[«»“”„‟"‘’]', selected["text"])):
+            continue
+        for position, source_group in enumerate(chunks):
+            for part in source_group:
+                index = part["source_index"]
+                if (part["text"] != selected["text"] or part["text"] != case["segments"][index]["text"]
+                        or part.get("speaker", "") != selected.get("speaker", "")
+                        or sum(other["source_index"] == index for g in chunks for other in g) != 1):
+                    continue
+                rendered = expected_source_request([{**part, "text": speech}])
+                candidates.append((position, rendered, speech))
+    if len(candidates) != 1:
+        return ""
+    position, excerpt, speech = candidates[0]
+    if position == len(chunks) - 1 or len(excerpt) > 220:
+        return ""
+    if normalized(speech) in normalized(synthesis) or normalized(speech) in normalized(prior_summary):
+        return ""
+    addition = "\n\nΠρογενέστερο απόσπασμα πηγής (αυτούσιο, όχι περίληψη):\n" + excerpt
+    return addition if len(prior_summary + addition) <= 12000 else ""
+
+
 def greek_closing_source_projection_preserved(case, chunks, effective, summary):
-    """Check the separately labelled original closing context independently."""
+    """Check separately labelled original closing and lost earlier context independently."""
     if case.get("source_language") != "el" or len(chunks) < 2 or not effective:
         return True
     try:
@@ -1400,6 +1452,7 @@ def greek_closing_source_projection_preserved(case, chunks, effective, summary):
         expected = raw
         if not supplied and complete and missing and len(excerpt.encode("utf-8")) <= 1600:
             expected += "\n\nΤελικό απόσπασμα πηγής (αυτούσιο, όχι περίληψη):\n" + excerpt
+        expected += expected_lost_greek_volunteer_excerpt(case, chunks, effective, text, expected)
         return len(expected) <= 12000 and summary.get("summary") == expected
     except (AttributeError, IndexError, KeyError, TypeError, ValueError):
         return False

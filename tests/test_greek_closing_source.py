@@ -15,6 +15,9 @@ SUCCESS = json.loads((FIXTURES / 'summary_long_greek_success_98af7c3.json').read
 CASE = next(case for case in json.loads((FIXTURES / 'summary_quality_cases.json').read_text(encoding='utf-8'))['cases']
             if case['id'] == SUCCESS['case_id'])
 LABEL = '\n\nΤελικό απόσπασμα πηγής (αυτούσιο, όχι περίληψη):\n'
+EARLIER_LABEL = '\n\nΠρογενέστερο απόσπασμα πηγής (αυτούσιο, όχι περίληψη):\n'
+VOLUNTEER = ('[630.5s] [speaker="Speaker 1"] Δύο εθελοντές είχαν επιβεβαιώσει ότι μπορούσαν να βοηθήσουν στην υποδοχή. '
+             'Άλλοι τρεις είχαν εκφράσει ενδιαφέρον αλλά δεν είχαν απαντήσει για συγκεκριμένη ώρα.')
 
 
 def digest(value):
@@ -49,12 +52,14 @@ def test_actual_success_preserves_final_scope_and_assigned_actions(monkeypatch, 
 
     monkeypatch.setattr(e, 'local_ollama_json', transport)
     saved = e.summarize_segments(source, 'el')
-    original = SUCCESS['original_saved_summary']
+    original = deepcopy(SUCCESS['original_saved_summary'])
+    assert original['chapters'][0]['title'].endswith('συλλόγ')
+    original['chapters'][0]['title'] += 'ου'
     closing = qa.expected_source_request(chunks[-1])
     assert len(events) == len(captured) == 33 and events[-1]['phase'] == 'unload'
     assert '[Original closing transcript excerpt]' not in events[-2]['request']['messages'][-1]['content']
     assert source == CASE['segments']
-    assert saved == {**original, 'summary': original['summary'] + LABEL + closing}
+    assert saved == {**original, 'summary': original['summary'] + LABEL + closing + EARLIER_LABEL + VOLUNTEER}
     assert 'δεν επέτρεπε αυτόματα να διανεμηθεί' in closing
     assert 'Ο Ευθύμης θα έλεγχε' in closing and 'παρέμεναν επόμενες ενέργειες.' in closing
     assert qa.source_requests_preserve_source(case, chunks, events)

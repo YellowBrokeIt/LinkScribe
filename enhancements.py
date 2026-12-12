@@ -4219,6 +4219,9 @@ def summarize_segments(segments: list[dict[str, Any]],
         # Bounded compact synthesis can have no room for the original ending.
         # Keep that complete source context visible, not as generated prose.
         result["summary"] = _retain_greek_closing_source(result["summary"], chunks)
+    if compact_mode:
+        result["summary"] = _retain_lost_greek_volunteer_context(
+            result["summary"], chunks, selected_contexts, synthesis_input)
     return result
 
 
@@ -4375,6 +4378,56 @@ def _retain_greek_closing_source(summary: str, chunks: list[list[dict[str, Any]]
     if len(combined) > 12000:
         raise EnhancementError("Ollama summary and closing source excerpt exceed the summary limit.")
     return combined
+
+
+def _greek_volunteer_count_contrast(excerpt: str) -> bool:
+    """Recognize a narrow, explicit two-sentence confirmation/interest contrast.
+
+    This is a source-selection signal, not a classifier of individual volunteers.
+    It does not infer a total, a schedule or the eventual outcome.
+    """
+    number = r"(?:[1-9][0-9]{0,5}|δύο|δυο|τρεις|τρία|τέσσερις|τέσσερα|πέντε|έξι|επτά|εφτά|οκτώ|οχτώ|εννέα|εννιά|δέκα)"
+    text = _greek_status_text(excerpt)
+    return bool(re.fullmatch(
+        rf"{number} εθελοντ(?:ές|ριες) (?:είχαν επιβεβαιώσει|επιβεβαίωσαν) ότι [^.!?;…]+\. "
+        rf"άλλ(?:οι|ες) {number} (?:είχαν εκφράσει|εξέφρασαν) ενδιαφέρον αλλά δεν [^.!?;…]+\.", text, re.IGNORECASE))
+
+
+def _retain_lost_greek_volunteer_context(
+    summary: str, chunks: list[list[dict[str, Any]]],
+    selections: list[tuple[str, str, str]], synthesis_input: str,
+) -> str:
+    """Expose a uniquely bound map selection that vanished during reduction.
+
+    Only an admitted exact, unquoted two-sentence status contrast from a whole
+    earlier turn is eligible. Keep the original timestamp and speaker. Never
+    silently repair generated prose or interpret this historical statement as
+    a final decision. The request budget, reduction schedule and final output
+    schema are unchanged. The labelled evidence is not a generated summary.
+    """
+    counts = Counter(part["source_index"] for group in chunks for part in group)
+    candidates = []
+    for note, excerpt, original in selections:
+        if (not _greek_volunteer_count_contrast(excerpt) or original.count(excerpt) != 1
+                or re.search(r'[«»“”„‟"‘’]', original)):
+            continue
+        for index, group in enumerate(chunks):
+            for part in group:
+                if counts[part["source_index"]] != 1 or part["text"] != original:
+                    continue
+                raw = _summary_prefix(part) + excerpt
+                if _compact_selected_note_text(raw) == note:
+                    candidates.append((index, raw, excerpt))
+    if len(candidates) != 1:
+        return summary
+    index, raw, excerpt = candidates[0]
+    if index == len(chunks) - 1 or len(raw) > MAX_COMPACT_SUMMARY_NOTE_CHARS:
+        return summary
+    if (_greek_status_text(excerpt) in _greek_status_text(synthesis_input)
+            or _greek_status_text(excerpt) in _greek_status_text(summary)):
+        return summary
+    combined = summary + "\n\nΠρογενέστερο απόσπασμα πηγής (αυτούσιο, όχι περίληψη):\n" + raw
+    return combined if len(combined) <= 12000 else summary
 
 
 def _supplement_compact_qualification(notes: list[str],
