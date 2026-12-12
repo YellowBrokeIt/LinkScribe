@@ -319,6 +319,7 @@ def observed_english_fact_note(event):
     keys = []
     for fact in facts:
         if (not isinstance(fact, str) or not 1 <= len(fact) <= 138
+                or (len(fact) == 138 and ";" in fact)
                 or not any(c.isalnum() for c in fact)
                 or not fact.rstrip().rstrip('»”\"’)]').rstrip().endswith(('.', '!', '?'))):
             raise ValueError("Incomplete structured fact.")

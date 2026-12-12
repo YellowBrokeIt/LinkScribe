@@ -5234,6 +5234,12 @@ def _english_fact_note(response: Any, *, include_chapter: bool) -> dict[str, Any
         if (not isinstance(fact, str) or not 1 <= len(fact) <= 138
                 or not fact.rstrip().rstrip('»”\"’)]').rstrip().endswith(('.', '!', '?'))):
             raise EnhancementError("Ollama did not return complete structured summary notes.")
+        # Native grammar emitted two clipped, semicolon-packed facts ending
+        # in a period at exactly the 138-character ceiling. The prompt forbids
+        # packing unrelated actions this way. Do not treat punctuation alone
+        # as completion. Ordinary complete boundary-length facts remain valid.
+        if len(fact) == 138 and ";" in fact:
+            raise EnhancementError("Ollama did not return complete structured summary notes: packed fact reached the character limit.")
         _summary_note({"notes": fact}, MAX_SUMMARY_NOTE_BYTES)
         key = " ".join(re.sub(r"[^\w]+", " ", unicodedata.normalize("NFKC", fact).casefold()).split())
         if key in keys:
