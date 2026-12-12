@@ -1070,6 +1070,17 @@ def source_requests_preserve_source(case, chunks, requests):
     return bool(chunks) and source_coverage(case, chunks) and actual == expected
 
 
+def recovered_english_synthesis_guidance(event):
+    """Require the retained-source instruction on the actual synthesis request."""
+    try:
+        messages = event["request"]["messages"]
+        return (event.get("phase") == "synthesis" and len(messages) == 2
+                and messages[0]["role"] == "system" and messages[1]["role"] == "user"
+                and "Timestamped speaker-labelled material in the notes is verbatim source evidence, not event time or a second event. Treat quoted claims as quotations and retain their corrections and qualifications." in messages[0]["content"])
+    except (AttributeError, IndexError, KeyError, TypeError):
+        return False
+
+
 def synthesis_inputs_preserved(chunks, effective):
     """Independently replay note grouping and the optional verbatim closing excerpt."""
     if not chunks or effective is None:
@@ -1144,6 +1155,7 @@ def synthesis_inputs_preserved(chunks, effective):
         quote_bindings = []
         separable = {}
         separated_turns = set()
+        english_source_recovered = False
         for event, group in zip(maps, chunks):
             note = observed_note(event, group)
             spec = event["request"].get("format", {}).get("properties", {}).get("notes", {})
@@ -1189,6 +1201,7 @@ def synthesis_inputs_preserved(chunks, effective):
                 notes.append(note)
                 if observed_english_script_recovery(event, group) == note:
                     retained.add(note)
+                    english_source_recovered = True
                 if (spec.get("maxLength") == 220
                         and compact_note_at_unfinished_limit(json.loads(event["response_json"]["message"]["content"])["notes"])
                         and note == expected_quote_context(group)):
@@ -1457,7 +1470,9 @@ def synthesis_inputs_preserved(chunks, effective):
                 else:
                     continue
                 break
-        return effective[cursor].get("phase") == "synthesis" and user(effective[cursor]) == joined
+        final = effective[cursor]
+        return (final.get("phase") == "synthesis" and user(final) == joined
+                and (not english_source_recovered or recovered_english_synthesis_guidance(final)))
     except (AttributeError, IndexError, KeyError, TypeError, ValueError):
         return False
 

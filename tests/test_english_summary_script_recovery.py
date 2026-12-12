@@ -64,7 +64,7 @@ def test_exact_native_failure_replaces_entire_note_not_bad_text(monkeypatch):
     with pytest.raises(ValueError, match='Incomplete structured fact'):
         qa.observed_english_fact_note(events[1])
     assert all(len(event['request']['messages'][-1]['content'].encode()) <= 3200 for event in events if event['kind'] == 'inference')
-    for defect in ('title', 'source', 'schema', 'second', 'synthesis'):
+    for defect in ('title', 'source', 'schema', 'second', 'synthesis', 'guidance', 'role'):
         bad = deepcopy(events)
         if defect == 'title':
             fields = json.loads(bad[1]['response_json']['message']['content'])
@@ -79,7 +79,14 @@ def test_exact_native_failure_replaces_entire_note_not_bad_text(monkeypatch):
             later['response_json'] = deepcopy(bad[1]['response_json'])
         else:
             final = next(ev for ev in bad if ev['phase'] == 'synthesis')
-            final['request']['messages'][-1]['content'] = final['request']['messages'][-1]['content'].replace(original, 'truncated')
+            if defect == 'guidance':
+                system = final['request']['messages'][0]
+                system['content'] = system['content'].replace(
+                    'Timestamped speaker-labelled material in the notes is verbatim source evidence, not event time or a second event. Treat quoted claims as quotations and retain their corrections and qualifications.', '')
+            elif defect == 'role':
+                final['request']['messages'][0]['role'] = 'user'
+            else:
+                final['request']['messages'][-1]['content'] = final['request']['messages'][-1]['content'].replace(original, 'truncated')
         effective = qa.effective_summary_requests(CASE, bad, chunks)
         assert not (qa.source_requests_preserve_source(CASE, chunks, bad) and qa.synthesis_inputs_preserved(chunks, effective)), defect
 
