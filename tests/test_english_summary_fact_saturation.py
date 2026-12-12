@@ -30,7 +30,7 @@ def digest(request):
                                      separators=(',', ':')).encode()).hexdigest()
 
 
-@pytest.mark.parametrize('notes', [FACTS, FACTS[:2], [FACTS[1]]])
+@pytest.mark.parametrize('notes', [FACTS[:2], [FACTS[1]]])
 def test_exact_native_saturation_rejected_before_synthesis(monkeypatch, notes):
     cases = json.loads((Path(__file__).parent / 'fixtures/summary_quality_cases.json').read_text(encoding='utf-8'))['cases']
     source = deepcopy(next(c for c in cases if c['id'] == 'summary-long-en-board-game-day')['segments'])

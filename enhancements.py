@@ -3652,6 +3652,31 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
     return _translation_result(segments, results, source, target)
 
 
+class _SummaryScriptError(EnhancementError):
+    """Generated fields contain a new foreign-script run; never consume those notes."""
+
+    def __init__(self, response):
+        super().__init__("Ollama introduced text in an unexpected writing system in summary output.")
+        self.response = response
+
+
+def _english_script_recovery(response, text):
+    """Keep the entire bounded map input; only admit an independently valid title."""
+    if (not isinstance(response, dict) or set(response) != {"notes", "chapter_title"}
+            or not isinstance(response["notes"], list) or not 1 <= len(response["notes"]) <= 3
+            or not all(isinstance(fact, str) and 1 <= len(fact) <= 138 for fact in response["notes"])
+            or not text.strip() or len(text.encode("utf-8")) > MAX_ENGLISH_RECOVERED_SOURCE_BYTES):
+        return None
+    title = response["chapter_title"]
+    if not isinstance(title, str) or not title.strip() or len(title) > 120:
+        return None
+    _check_summary_scripts(text, {"chapter_title": title})
+    _summary_title({"chapter_title": title}, "en")
+    # Return only the title. No substring, translation or sanitization of the
+    # rejected notes is allowed to enter reduction or synthesis.
+    return {"chapter_title": title}
+
+
 def _check_summary_scripts(source_text: str, response: Any) -> None:
     """Reject new foreign-script runs before they can contaminate later notes.
 
@@ -3668,7 +3693,7 @@ def _check_summary_scripts(source_text: str, response: Any) -> None:
         _check_translation_scripts([{"text": source_text}],
                                    [{"text": value} for value in fields if isinstance(value, str)])
     except EnhancementError as exc:
-        raise EnhancementError("Ollama introduced text in an unexpected writing system in summary output.") from exc
+        raise _SummaryScriptError(response) from exc
 
 
 @_ollama_phase("summary")
@@ -3965,15 +3990,30 @@ def summarize_segments(segments: list[dict[str, Any]],
     separated_turns: set[str] = set()
     chapters: list[dict[str, Any]] = []
     chapter_starts: set[float] = set()
+    english_script_recovered = False
     for group in chunks:
         choices = _compact_map_choices(group, segments) if source == "el" else ()
-        response, retained_context = intermediate(
-            map_task + note_grounding + compact_notes + map_order + json_rule,
-            _summary_excerpt(group),
-            include_chapter=True,
-            choices=choices,
-            retain_quote_context=source == "el" and _complete_quote_context(group, segments),
-        )
+        excerpt = _summary_excerpt(group)
+        try:
+            response, retained_context = intermediate(
+                map_task + note_grounding + compact_notes + map_order + json_rule,
+                excerpt,
+                include_chapter=True,
+                choices=choices,
+                retain_quote_context=source == "el" and _complete_quote_context(group, segments),
+            )
+        except _SummaryScriptError as exc:
+            # The structured English retry has repeatedly generated new scripts
+            # while packing facts into a character cap. Allow one exact-source
+            # map substitution; never retry the same invalid generation or
+            # discard the remainder of the transcript.
+            if source != "en" or not fact_mode or english_script_recovered:
+                raise
+            response = _english_script_recovery(exc.response, excerpt)
+            if response is None:
+                raise
+            retained_context = excerpt
+            english_script_recovered = True
         if retained_context is not None:
             retained_contexts.add(retained_context)
             note = retained_context
@@ -4192,6 +4232,10 @@ def summarize_segments(segments: list[dict[str, Any]],
         "strictly based on all supplied " + source_rule
         + grounding + "Return only JSON matching the supplied schema."
     )
+    if english_script_recovered:
+        synthesis_system += (" Timestamped speaker-labelled material in the notes is verbatim "
+                             "source evidence, not event time or a second event. Treat quoted claims "
+                             "as quotations and retain their corrections and qualifications. ")
     if extra_source:
         synthesis_system += (" [Src] marks an earlier verbatim transcript excerpt, not a new event. "
                              "Preserve the distinction between definite offers and expressions of interest. ")
@@ -4239,6 +4283,7 @@ MAX_COMPACT_SUMMARY_NOTE_CHARS = 220
 MAX_COMPACT_SUMMARY_TITLE_CHARS = 60
 # Four bytes per Unicode code point is a conservative UTF-8 upper bound.
 MAX_SUMMARY_NOTE_BYTES = MAX_SUMMARY_NOTE_CHARS * 4
+MAX_ENGLISH_RECOVERED_SOURCE_BYTES = 2200  # Original evidence only; generated-note cap unchanged.
 MAX_SUMMARY_REDUCED_NOTE_BYTES = MAX_SUMMARY_NOTE_BYTES
 MAX_SUMMARY_INTERMEDIATE_PREDICT = 384
 MAX_SUMMARY_KEY_POINTS = 8

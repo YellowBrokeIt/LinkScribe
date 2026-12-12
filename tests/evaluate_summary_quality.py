@@ -822,6 +822,42 @@ def summary_response_scripts_preserved(event):
         return False
 
 
+def observed_english_script_recovery(event, group):
+    """Recognize only a bounded structured-map script failure with a clean title."""
+    try:
+        request = event["request"]
+        reply = event["response_json"]
+        if (event["phase"] != "map" or request.get("format") != expected_english_fact_schema("map")
+                or request.get("options", {}).get("num_predict") != 384
+                or not event.get("response_evidence_available") or reply.get("done") is not True
+                or reply.get("done_reason") == "length"
+                or request["messages"] != [{"role": "system", "content": expected_english_fact_prompt("map")},
+                                             {"role": "user", "content": expected_source_request(group)}]):
+            return None
+        original = expected_source_request(group)
+        if not original.strip() or len(original.encode("utf-8")) > 2200:
+            return None
+        fields = json.loads(reply["message"]["content"])
+        if set(fields) != {"notes", "chapter_title"}:
+            return None
+        notes, title = fields["notes"], fields["chapter_title"]
+        if (not isinstance(notes, list) or not 1 <= len(notes) <= 3
+                or not all(isinstance(fact, str) and 1 <= len(fact) <= 138 for fact in notes)
+                or not isinstance(title, str) or not 1 <= len(title) <= 120
+                or not any(c.isalnum() for c in title)):
+            return None
+        title.encode("utf-8")
+        if summary_response_scripts_preserved(event):
+            return None
+        title_event = deepcopy(event)
+        title_event["response_json"]["message"]["content"] = json.dumps({"chapter_title": title})
+        if not summary_response_scripts_preserved(title_event):
+            return None
+        return original
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+        return None
+
+
 def effective_summary_requests(case, requests, chunks=None):
     """Allow one documented intermediate recovery: Greek length/prose cap or English prose cap.
 
@@ -837,6 +873,7 @@ def effective_summary_requests(case, requests, chunks=None):
     effective = []
     compact = False
     fact_mode = False
+    english_script_recovered = False
     map_index = 0
 
     def choices_for(phase):
@@ -900,6 +937,13 @@ def effective_summary_requests(case, requests, chunks=None):
         length_failure = isinstance(response, dict) and response.get("done_reason") == "length"
         request = event.get("request", {})
         if case.get("source_language") in {"en", "el"} and not summary_response_scripts_preserved(event):
+            if (case.get("source_language") == "en" and fact_mode and not english_script_recovered
+                    and chunks is not None and map_index < len(chunks)
+                    and observed_english_script_recovery(event, chunks[map_index]) is not None):
+                english_script_recovered = True
+                effective.append(event)
+                map_index += 1
+                continue
             return None
         # Only an actual completed ordinary response at the unfinished cap may
         # be collapsed for phase accounting. Keep the failed response in raw QA.
@@ -1048,6 +1092,10 @@ def synthesis_inputs_preserved(chunks, effective):
                                                       expected_greek_reduction_schema(separated_turn=True)):
                 return observed_greek_reduction_note(event, recompress=recompress,
                                                      separated_turn=separated_turn)
+            if group is not None:
+                recovered = observed_english_script_recovery(event, group)
+                if recovered is not None:
+                    return recovered
             return observed_english_fact_note(event)
         note = json.loads(response["message"]["content"])["notes"]
         if not isinstance(note, str) or not note.strip() or len(note) > 420:
@@ -1139,6 +1187,8 @@ def synthesis_inputs_preserved(chunks, effective):
                     selected.append(entry[2:])
             else:
                 notes.append(note)
+                if observed_english_script_recovery(event, group) == note:
+                    retained.add(note)
                 if (spec.get("maxLength") == 220
                         and compact_note_at_unfinished_limit(json.loads(event["response_json"]["message"]["content"])["notes"])
                         and note == expected_quote_context(group)):
