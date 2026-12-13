@@ -17,8 +17,23 @@ MASKED = SOURCE.replace('LA-27', '[[LSREF_A]]')
 CORRECTED = REFERENCE.replace('LA-27', '[[LSREF_A]]')
 
 
+# The raw capture now fails earlier on the recorded-media guard. Use the
+# existing reference for that first reply only when testing later retry logic.
+# Keep every remaining captured reply, and keep a separate raw replay below.
+REPLIES = [[CASE["reference_translations"][0].split("\n\n")[0]]] + CAPTURE["replies"][1:]
+
+
+def test_unmodified_capture_rejected_at_first_recording_error(monkeypatch):
+    source = deepcopy(CASE["segments"])
+    calls = install(monkeypatch, CAPTURE["replies"])
+    with pytest.raises(ai.EnhancementError, match="media recording into a printed copy"):
+        ai.translate_segments(source, "el", "en")
+    assert len(calls) == 1
+    assert source == CASE["segments"]
+
+
 def assert_retry(calls):
-    assert len(calls) == len(CAPTURE['replies'])
+    assert len(calls) == len(REPLIES)
     assert calls[-1]['messages'][1] == {'role': 'user', 'content': MASKED}
     assert 'όχι JSON' in calls[-1]['messages'][0]['content']
     assert 'Copy each [[LSREF_...]] marker verbatim' in calls[-1]['messages'][0]['content']
@@ -26,9 +41,9 @@ def assert_retry(calls):
     assert len(ai._translation_json([MASKED]).encode()) <= ai.MAX_JSON_TRANSLATION_INPUT_BYTES
 
 
-def test_actual_copy_still_fails_without_extra_retry(monkeypatch):
+def test_captured_copy_still_fails_without_extra_retry(monkeypatch):
     source = deepcopy(CASE['segments'])
-    calls = install(monkeypatch, CAPTURE['replies'])
+    calls = install(monkeypatch, REPLIES)
     with pytest.raises(ai.EnhancementError, match='substantially unchanged'):
         ai.translate_segments(source, 'el', 'en')
     assert_retry(calls)
@@ -42,7 +57,7 @@ def test_actual_copy_still_fails_without_extra_retry(monkeypatch):
 ])
 def test_raw_retry_retains_admission(monkeypatch, reply, error):
     source = deepcopy(CASE['segments'])
-    calls = install(monkeypatch, CAPTURE['replies'][:-1] + [[reply]])
+    calls = install(monkeypatch, REPLIES[:-1] + [[reply]])
     with pytest.raises(ai.EnhancementError, match=error):
         ai.translate_segments(source, 'el', 'en')
     assert_retry(calls)
@@ -51,9 +66,9 @@ def test_raw_retry_retains_admission(monkeypatch, reply, error):
 
 def test_synthetic_final_reply_preserves_entire_source_and_reference(monkeypatch):
     source = deepcopy(CASE['segments'])
-    calls = install(monkeypatch, CAPTURE['replies'][:-1] + [[CORRECTED]])
-    # Other model paragraphs are actual and may independently fail quality
-    # checks. This test verifies only successful assembly and source integrity.
+    calls = install(monkeypatch, REPLIES[:-1] + [[CORRECTED]])
+    # The first and final replies are reference-based; intermediate replies
+    # remain captured and unapproved. This verifies assembly, not model quality.
     result = ai.translate_segments(source, 'el', 'en')
     assert_retry(calls)
     assert source == CASE['segments']
