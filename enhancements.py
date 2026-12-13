@@ -5498,10 +5498,14 @@ def _greek_reduction_fact_note(response: Any, *, recompress: bool = False) -> di
 
 def _english_fact_note_schema(*, include_chapter: bool) -> dict[str, Any]:
     schema = _summary_note_schema(include_chapter=include_chapter)
+    # The native grammar previously allowed a semicolon-packed sentence to
+    # consume the entire 138-character slot and manufacture a clipped ending.
+    # Express the existing admission rule in the generation schema as well:
+    # shorter facts may contain semicolons; a full slot may not.
     schema["properties"]["notes"] = {
         "type": "array", "minItems": 1, "maxItems": 3,
         "items": {"type": "string", "minLength": 1, "maxLength": 138,
-                  "pattern": "^.{1,137}[.!?]$"},
+                  "pattern": "^(.{1,136}|[^;\\n]{137})[.!?]$"},
     }
     return schema
 

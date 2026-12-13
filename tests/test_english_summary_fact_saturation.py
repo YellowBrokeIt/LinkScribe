@@ -2,6 +2,7 @@
 from copy import deepcopy
 import hashlib
 import json
+import re
 from pathlib import Path
 
 import enhancements as e
@@ -47,7 +48,13 @@ def test_exact_native_saturation_rejected_before_synthesis(monkeypatch, notes):
             events.append('unload')
             return {'done': True, 'done_reason': 'unload'}
         i = len(events)
-        assert i < 2 and digest(request) == HASHES[i]
+        assert i < 2
+        prior = deepcopy(request)
+        if i == 1:
+            items = prior['format']['properties']['notes']['items']
+            assert items['pattern'] == r'^(.{1,136}|[^;\n]{137})[.!?]$'
+            items['pattern'] = r'^.{1,137}[.!?]$'
+        assert digest(prior) == HASHES[i]
         response = result(notes=REGULAR if i == 0 else notes, chapter_title=TITLE)
         events.append({'phase': 'map', 'request': deepcopy(request),
                        'response_json': response, 'response_evidence_available': True})
@@ -83,3 +90,27 @@ def test_complete_boundary_and_independent_evaluator(chapter, length, packed):
     else:
         assert e._english_fact_note(fields, include_chapter=chapter)['notes'] == fact
         assert qa.observed_english_fact_note(event) == fact
+
+
+@pytest.mark.parametrize('chapter', [True, False])
+def test_native_schema_blocks_observed_saturation_without_reducing_fact_capacity(chapter):
+    # Same actual reply reproduced at 07e9332 (artifact 16699973920).
+    # The old schema admitted both cap-saturated malformed facts. The new
+    # native request excludes them, without accepting or repairing the reply.
+    schema = e._english_fact_note_schema(include_chapter=chapter)
+    assert schema == qa.expected_english_fact_schema('map' if chapter else 'reduce')
+    items = schema['properties']['notes']['items']
+    pattern = items['pattern']
+    assert items['maxLength'] == 138
+    assert all(re.fullmatch(r'^.{1,137}[.!?]$', fact) for fact in FACTS)
+    assert [bool(re.fullmatch(pattern, fact)) for fact in FACTS] == [True, False, False]
+    for length in range(2, 139):
+        for punctuation in '.!?':
+            plain = 'x' * (length - 1) + punctuation
+            assert re.fullmatch(pattern, plain)
+            if length >= 3:
+                packed = 'x;' + 'x' * (length - 3) + punctuation
+                assert bool(re.fullmatch(pattern, packed)) == (length < 138)
+    assert not re.fullmatch(pattern, 'x' * 138 + '.')
+    assert not re.fullmatch(pattern, 'Unfinished and')
+    assert not re.fullmatch(pattern, 'Line one\nLine two.')
