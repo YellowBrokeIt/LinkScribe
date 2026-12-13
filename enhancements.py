@@ -4252,9 +4252,23 @@ def summarize_segments(segments: list[dict[str, Any]],
     synthesis_schema = _summary_result_schema()
     if compact_mode:
         synthesis_schema = _greek_compact_synthesis_schema()
+    indexed_final = compact_mode and os.getenv("LINKSCRIBE_EXPERIMENT_GREEK_INDEXED_SYNTHESIS") == "1"
+    if indexed_final:
+        # Avoid writing the same facts separately in summary and key points.
+        # Keep the complete input, existing deadline and final local validator.
+        synthesis_schema = _greek_indexed_final_schema()
+        synthesis_system = synthesis_system.replace(
+            "γράψε στο summary τι συνέβη και τι αποφασίστηκε "
+            "(στόχος 35–45 λέξεις) και στο key_points έως 8 βασικά σημεία (8–14 λέξεις το καθένα). ",
+            "γράψε στο sentences κάθε ουσιώδες γεγονός μόνο μία φορά, σε πλήρη πρόταση (8–14 λέξεις). "
+            "Στο summary_ids βάλε τους δείκτες από το 1 για συνεκτική σύνοψη 35–45 λέξεων, έως 420 χαρακτήρες. "
+            "Στο key_points βάλε έως 8 διαφορετικούς δείκτες των βασικών σημείων. "
+            "Κάθε πρόταση να χρησιμοποιείται τουλάχιστον μία φορά. Μην γεμίζεις το όριο. ", 1)
     response = summary_call(
         synthesis_system, synthesis_input, response_schema=synthesis_schema,
     )
+    if indexed_final:
+        response = _project_greek_indexed_final(response)
     if compact_mode:
         _validate_greek_compact_synthesis(response)
     result = _summary_result(response, chapters[:100])
@@ -4925,6 +4939,41 @@ def _project_greek_direct_indexed(response: Any) -> dict[str, Any]:
         if title is not None and (not isinstance(title, str) or len(title) > 120):
             raise EnhancementError(error)
         projected["chapter_title"] = title
+    return projected
+
+
+def _greek_indexed_final_schema() -> dict[str, Any]:
+    """Experimental: generate each final fact once and refer to it by index."""
+    properties = {
+        "sentences": {"type": "array", "minItems": 1, "maxItems": 12,
+                      "items": {"type": "string", "minLength": 2, "maxLength": 160}},
+        "summary_ids": {"type": "array", "minItems": 1, "maxItems": 8,
+                        "items": {"type": "integer", "minimum": 1, "maximum": 12}},
+        "key_points": {"type": "array", "minItems": 1, "maxItems": 8,
+                       "items": {"type": "integer", "minimum": 1, "maximum": 12}},
+    }
+    return {"type": "object", "properties": properties,
+            "required": list(properties), "additionalProperties": False}
+
+
+def _project_greek_indexed_final(response: Any) -> dict[str, Any]:
+    error = "Ollama did not return valid indexed Greek synthesis."
+    if not isinstance(response, dict) or set(response) != {"sentences", "summary_ids", "key_points"}:
+        raise EnhancementError(error)
+    sentences = response["sentences"]
+    # Reuse the indexed direct validator for distinct, complete sentences and
+    # valid point references, then preserve the existing compact final bounds.
+    projected = _project_greek_direct_indexed({"sentences": sentences, "key_points": response["key_points"]})
+    ids = response["summary_ids"]
+    if (not isinstance(ids, list) or not 1 <= len(ids) <= MAX_SUMMARY_KEY_POINTS
+            or any(type(i) is not int or not 1 <= i <= len(sentences) for i in ids)
+            or len(set(ids)) != len(ids)
+            or set(ids) | set(response["key_points"]) != set(range(1, len(sentences) + 1))):
+        raise EnhancementError(error)
+    for sentence in sentences:
+        _validate_greek_compact_synthesis({"summary": sentence, "key_points": [sentence]})
+    projected["summary"] = " ".join(sentences[i - 1].strip() for i in ids)
+    _validate_greek_compact_synthesis(projected)
     return projected
 
 
