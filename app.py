@@ -1194,7 +1194,15 @@ def _enhance_and_save(job_id: str, segments: list[dict[str,Any]], language: str,
             translations[target] = [dict(s) for s in segments]
         else:
             _set(job_id, stage=f"Translating locally into {target}...")
-            try: translations[target] = translate_segments(segments, target, source_language=language)
+            try:
+                translated = translate_segments(segments, target, source_language=language)
+                # A successful adapter return is not sufficient: the persisted
+                # result must still match the exact source timeline and the
+                # existing restore contract. Reject only the optional result.
+                library_backup._validate_timed_enhancements(segments, {target: translated}, None)
+                translations[target] = translated
+            except library_backup.BackupError as exc:
+                warnings.append("Translation: Result cannot be saved safely; original transcript retained. " + str(exc))
             except EnhancementError as exc: warnings.append("Translation: " + str(exc))
             except Exception as exc:
                 print(f"[LinkScribe] Translation failed ({type(exc).__name__}) for job {job_id}")
@@ -1202,7 +1210,12 @@ def _enhance_and_save(job_id: str, segments: list[dict[str,Any]], language: str,
     summary = None
     if summary_enabled:
         _set(job_id, stage="Creating chapters and AI summary locally...")
-        try: summary = summarize_segments(segments, source_language=language)
+        try:
+            generated = summarize_segments(segments, source_language=language)
+            library_backup._validate_timed_enhancements(segments, {}, generated)
+            summary = generated
+        except library_backup.BackupError as exc:
+            warnings.append("Summary: Result cannot be saved safely; original transcript retained. " + str(exc))
         except EnhancementError as exc: warnings.append("Summary: " + str(exc))
         except Exception as exc:
             print(f"[LinkScribe] Summary failed ({type(exc).__name__}) for job {job_id}")
