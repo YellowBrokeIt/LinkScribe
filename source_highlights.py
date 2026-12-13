@@ -284,13 +284,13 @@ def select_highlights(segments: list[dict[str, Any]],
         # Keep only the context range. Materializing a union for every
         # candidate duplicates many term sets on long transcripts.
         bucket = min(2, index * 3 // len(passages))
-        candidates.append((left, right, score, terms, bucket, context_first, context_last))
+        candidates.append((left, right, score, terms, bucket, context_first, context_last, index))
         if first <= closing <= last:
-            closing_core = (first, last, score, terms, bucket, index, index)
+            closing_core = (first, last, score, terms, bucket, index, index, index)
         # Grouped passages already contain mandatory dependent context. Keep
         # a compact alternative without optional neighboring passages.
         if _bytes(sizes, left, right) > budget:
-            core_candidates.append((first, last, score, terms, bucket, index, index))
+            core_candidates.append((first, last, score, terms, bucket, index, index, index))
     if candidates and not any(_bytes(sizes, left, right) <= budget for left, right, *_ in candidates):
         candidates = core_candidates
         if not any(_bytes(sizes, left, right) <= budget for left, right, *_ in candidates):
@@ -309,15 +309,17 @@ def select_highlights(segments: list[dict[str, Any]],
         selected: list[tuple[int, int]] = []
         selected_terms: set[str] = set()
         selected_buckets: set[int] = set()
+        anchors: set[int] = set()
         if seed is not None:
-            first, last, _score, _terms, bucket, context_first, context_last = seed
+            first, last, _score, _terms, bucket, context_first, context_last, anchor = seed
+            anchors.add(anchor)
             selected = [(first, last)]
             for position in range(context_first, context_last + 1):
                 selected_terms.update(feature_rows[position][0])
             selected_buckets.add(bucket)
         for _ in range(min(MAX_EXCERPTS, len(candidates)) - int(seed is not None)):
             best = None
-            for order, (first, last, score, terms, bucket, context_first, context_last) in enumerate(candidates):
+            for order, (first, last, score, terms, bucket, context_first, context_last, anchor) in enumerate(candidates):
                 merged = _merged(selected + [(first, last)])
                 if merged == selected or len(merged) > MAX_EXCERPTS:
                     continue
@@ -328,16 +330,17 @@ def select_highlights(segments: list[dict[str, Any]],
                 merit = score * (0.25 + 0.75 * novelty) * (1.35 if bucket not in selected_buckets else 1.0)
                 choice = (merit, -order)
                 if best is None or choice > best[0]:
-                    best = (choice, merged, context_first, context_last, bucket)
+                    best = (choice, merged, context_first, context_last, bucket, anchor)
             if best is None:
                 break
-            _choice, selected, context_first, context_last, bucket = best
+            _choice, selected, context_first, context_last, bucket, anchor = best
+            anchors.add(anchor)
             for position in range(context_first, context_last + 1):
                 selected_terms.update(feature_rows[position][0])
             selected_buckets.add(bucket)
-        return selected
+        return selected, anchors
 
-    selected = choose()
+    selected, anchors = choose()
     # A highly scored middle section can exhaust the budget even when an
     # explicit final decision is present. If the ordinary selection misses
     # that closing passage entirely, reserve bounded nearby context and rerank
@@ -363,7 +366,45 @@ def select_highlights(segments: list[dict[str, Any]],
                 # Prefer the highest-scored complete context containing
                 # the ending, then more preceding context on equal scores.
                 seed = max(eligible, key=lambda c: (c[2], -c[0], c[1]))
-                selected = choose(seed)
+                selected, anchors = choose(seed)
+    # A full optional neighborhood can crowd out a more strongly signaled
+    # independent passage. Recover at most one such core by removing only
+    # optional context, not any previously selected ranking anchor or the
+    # selected closing interval. Dependency groups remain indivisible.
+    if anchors and selected:
+        best_anchor_priority = max(feature_rows[index][1] for index in anchors)
+        missing = [index for index, (first, last) in enumerate(passages)
+                   if feature_rows[index][1] >= 8.0
+                   and feature_rows[index][1] > best_anchor_priority
+                   and _bytes(sizes, first, last) <= budget
+                   and last - first + 1 <= MAX_SELECTED_SEGMENTS
+                   and any(meaningful[first:last + 1])
+                   and not any(left <= first and last <= right for left, right in selected)]
+        if missing:
+            index = max(missing, key=lambda i: (feature_rows[i][1], -i))
+            keep = _merged([passages[i] for i in anchors | {index}] +
+                           [(left, right) for left, right in selected if left <= closing <= right])
+
+            def fits(ranges):
+                return (len(ranges) <= MAX_EXCERPTS
+                        and sum(_bytes(sizes, left, right) for left, right in ranges) <= budget
+                        and sum(right - left + 1 for left, right in ranges) <= MAX_SELECTED_SEGMENTS)
+
+            if fits(keep):
+                # Restore previously selected whole dependency groups when
+                # possible, strongest cues first, without changing the cap.
+                optional = [i for i, (first, last) in enumerate(passages)
+                            if any(left <= first and last <= right for left, right in selected)
+                            and not any(left <= first and last <= right for left, right in keep)]
+                for i in sorted(optional, key=lambda i: (-feature_rows[i][1], i)):
+                    expanded = _merged(keep + [passages[i]])
+                    if fits(expanded):
+                        keep = expanded
+                lost_priority = sum(feature_rows[i][1] for i in optional
+                                    if not any(left <= passages[i][0] and passages[i][1] <= right
+                                               for left, right in keep))
+                if feature_rows[index][1] > lost_priority:
+                    selected = keep
     result["excerpts"] = [_excerpt(segments, first, last) for first, last in selected]
     result["selected_segment_count"] = sum(last - first + 1 for first, last in selected)
     whole_bytes = _bytes(sizes, 0, len(segments) - 1)
