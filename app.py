@@ -1141,6 +1141,14 @@ def _write_exports(job_id: str, segments: list[dict[str, Any]], lang: str, metho
         _complete_job(job_id, record)
 
 
+def _validate_generated_json(value: Any) -> None:
+    """Use the strict backup JSON contract before publishing optional data."""
+    try:
+        library_backup._load_json(library_backup._encode(value))
+    except (TypeError, ValueError, UnicodeError, RecursionError, OverflowError) as exc:
+        raise library_backup.BackupError("Generated enhancement is not valid restorable JSON.") from exc
+
+
 def _enhance_and_save(job_id: str, segments: list[dict[str,Any]], language: str,
                       method: str, audio: Path | None, speakers: bool, target: str, summary_enabled: bool,
                       recognition: RecognitionResult | None = None, highlights_enabled: bool = False) -> None:
@@ -1180,7 +1188,11 @@ def _enhance_and_save(job_id: str, segments: list[dict[str,Any]], language: str,
     if highlights_enabled:
         _set(job_id, stage="Selecting source highlights locally...")
         try:
-            highlights = select_highlights(segments, source_language=language)
+            selected = select_highlights(segments, source_language=language)
+            # Saving validates these excerpts again. Admit the optional result
+            # here so a rejected selection cannot destroy a completed source.
+            validate_highlights(selected, segments)
+            highlights = selected
         except ValueError as exc:
             warnings.append("Source highlights: " + str(exc))
         except Exception as exc:
@@ -1200,6 +1212,10 @@ def _enhance_and_save(job_id: str, segments: list[dict[str,Any]], language: str,
                 # result must still match the exact source timeline and the
                 # existing restore contract. Reject only the optional result.
                 library_backup._validate_timed_enhancements(segments, {target: translated}, None)
+                # Validate one segment at a time rather than making another
+                # full serialized/decoded copy of a potentially long transcript.
+                for item in translated:
+                    _validate_generated_json(item)
                 translations[target] = translated
             except library_backup.BackupError as exc:
                 warnings.append("Translation: Result cannot be saved safely; original transcript retained. " + str(exc))
@@ -1212,7 +1228,10 @@ def _enhance_and_save(job_id: str, segments: list[dict[str,Any]], language: str,
         _set(job_id, stage="Creating chapters and AI summary locally...")
         try:
             generated = summarize_segments(segments, source_language=language)
+            if not generated:
+                raise library_backup.BackupError("No summary was returned.")
             library_backup._validate_timed_enhancements(segments, {}, generated)
+            _validate_generated_json(generated)
             summary = generated
         except library_backup.BackupError as exc:
             warnings.append("Summary: Result cannot be saved safely; original transcript retained. " + str(exc))
