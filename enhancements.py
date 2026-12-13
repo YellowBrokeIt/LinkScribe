@@ -1655,6 +1655,7 @@ def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, 
     _check_translation_approval_action(segments, results, source, target)
     _check_translation_publication_voice(segments, results, source, target)
     _check_translation_original_recording(segments, results, source, target)
+    _check_translation_recording_print(segments, results, source, target)
     _check_translation_greek_name_roles(segments, results, source, target)
     _check_translation_english_greek_names(segments, results, source, target)
     _check_translation_weekdays([item["text"] for item in segments],
@@ -1713,6 +1714,61 @@ def _explicit_original_recording(text: str, language: str) -> bool:
     normalized = _normalized_duration_text(text)
     return bool(recording.search(normalized) and transcript.search(normalized)
                 and not original_transcript.search(normalized))
+
+
+# A recorded audio/video artifact is not a printed copy. Require explicit
+# media context and a conflicting print noun; do not infer a conflict merely
+# because a natural paraphrase omits the expected Greek noun.
+_MEDIA_RECORDING_NOUN = re.compile(r"\brecordings?\b")
+_MEDIA_RECORDING_CONTEXT = re.compile(
+    r"\b(?:audio|video|voice|speech|spoken|speakers?|microphones?|interviews?|podcasts?|sound)\b")
+_PRINTED_SOURCE = re.compile(
+    r"\b(?:print\w*|paper|hard\s*cop(?:y|ies)|documents?|transcripts?|copies|copy)\b")
+_OTHER_RECORDINGS = re.compile(r"\b(?:other|remaining|rest\s+of\s+the)\s+recordings?\b")
+_GREEK_PRINT_NOUN = r"(?:εκτυπωσ(?:η|ησ|εισ|εων)|εκτυπωματα?|εντυπ(?:ο|α|ου|ων))"
+_GREEK_OTHER_PRINT = re.compile(
+    r"\b(?:αλλ(?:ο|α|η|εσ|οι)|υπολοιπ(?:ο|α|η|εσ|οι))\s+" + _GREEK_PRINT_NOUN + r"\b")
+_GREEK_MEDIA_NOUN = re.compile(
+    r"\b(?:ηχογραφ\w*|βιντεοσκοπ\w*|καταγραφ\w*|εγγραφ\w*|ηχητικ\w*|βιντεο|αρχει\w*|"
+    r"συνομιλι\w*|συνεντευξ\w*)\b")
+
+
+def _explicit_media_recordings(text: str) -> bool:
+    normalized = _normalized_duration_text(text)
+    return bool(_MEDIA_RECORDING_NOUN.search(normalized) and _MEDIA_RECORDING_CONTEXT.search(normalized))
+
+
+def _check_translation_recording_print(segments, results, source, target):
+    """Reject explicit recorded-media/print substitution, without changing text.
+
+    Compare at request-entry boundaries and, for backends that return whole
+    long segments, matching paragraph boundaries. Mixed print/document sources
+    are intentionally excluded: the conflicting noun may then be legitimate.
+    """
+    if (source, target) != ("en", "el"):
+        return
+
+    def conflict(before, after):
+        if not _explicit_media_recordings(before) or _PRINTED_SOURCE.search(before):
+            return False
+        # A nearby valid interview noun must not mask 'other printouts' where
+        # the source explicitly refers to the other recordings.
+        if _OTHER_RECORDINGS.search(before) and _GREEK_OTHER_PRINT.search(after):
+            return True
+        return bool(re.search(r"\b" + _GREEK_PRINT_NOUN + r"\b", after)
+                    and not _GREEK_MEDIA_NOUN.search(after))
+
+    for original, translated in zip(segments, results):
+        before = _normalized_duration_text(original["text"])
+        after = _normalized_duration_text(translated["text"])
+        before_parts = [p for p in re.split(r"(?:\r?\n[ \t]*){2,}", before) if p.strip()]
+        after_parts = [p for p in re.split(r"(?:\r?\n[ \t]*){2,}", after) if p.strip()]
+        if (conflict(before, after) or (len(before_parts) == len(after_parts) > 1
+                and any(conflict(a, b) for a, b in zip(before_parts, after_parts)))):
+            raise EnhancementError(
+                "The translation changed a media recording into a printed copy. "
+                "It was not saved as a completed translation; the original transcript remains available."
+            )
 
 
 # Finite transcription verbs, not the noun/participle describing a transcript.
@@ -2221,6 +2277,12 @@ def _translation_context_guidance(segments: list[dict[str, Any]], source: str | 
     ]
     guidance: list[str] = []
     if (source, target) == ("en", "el"):
+        if any(_explicit_media_recordings(segment["text"]) for segment in segments):
+            guidance.append(
+                "Recorded-media distinction: recordings of speech or video are ηχογραφήσεις / "
+                "καταγραφές / βιντεοσκοπήσεις, not εκτυπώσεις (printed copies). Keep recorded "
+                "media distinct from written or printed materials and retain their status. "
+            )
         if any(_explicit_monetary_donation(segment["text"]) for segment in segments):
             guidance.append(
                 "Monetary donation means δωρεά or οικονομική συνεισφορά, not πρόσθετο. "
@@ -3657,6 +3719,8 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
         _check_translation_silence_consent(cores, translated, source, target)
         _check_translation_equipment([{"text": part} for part in cores],
                                      [{"text": part} for part in translated], source, target)
+        _check_translation_recording_print([{"text": part} for part in cores],
+                                           [{"text": part} for part in translated], source, target)
         for (index, leading, core, trailing, paragraph), text in zip(batch, translated):
             if paragraph:
                 _check_translation_numbers([{"text": core}], [{"text": text}], source, target)
