@@ -1,0 +1,9 @@
+# Restore independent color-retry regression execution — 14 December 2026 (Athens)
+
+Exact parent 71abdab961530dbab30a54a86a945d9908d4cf4e. Recovered candidate artifact 16697009669, verified manifest commit and source ZIP SHA256 237dc5f63e9b80cebf1d6462360b7d57f8d06b84bb8b39698e76b2827ba8d7e9. Production enhancements.py blob b364adbb13d26288362b2305a1edd40d55c8bea0 unchanged.
+
+Actual [Independent QA](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/49165681618) Python 3.11 job 151244533354 reported 8 failed, 4554 passed, 26 skipped, 68 subtests passed. Both API jobs and all three [platform](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/49165681625) jobs failed; native model and actual upload jobs skipped; summary coverage artifact absent. Browser, fresh Linux and candidate archive installation passed. Local exact-parent focused color-retry suite reproduced 8 failures and 1 pass.
+
+Cause: speaker-identity admission now correctly rejects the sixth captured reply, before later final-paragraph marker/color retry. For the later controls only, substitute the existing reference paragraph 5 (zero-based), in addition to the prior paragraph 0 substitution. Preserve raw capture and its first recording-error test; add a separate replay with only paragraph 0 repaired that asserts speaker rejection at call 6. All six existing marker/numeric/color negative controls and final successful paragraph reassembly retained. No production or gate changes.
+
+Candidate: 23/23 combined color-retry and speaker-identity tests, 1137/1137 selected translation and dense tests (8.37 seconds); tested file Git blob 86789c0e4d9a3d87d6e2d3e3e8b0f94b6e83f5e1. Full local suite timed out with partial failures, so no complete-suite claim. Direct git DNS failed; source archive recovered via GitHub. Reference replies are synthetic; no fresh native inference or semantic approval. No manual hosted retry. Version remains 0.3.0.

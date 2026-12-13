@@ -17,10 +17,12 @@ MASKED = SOURCE.replace("LA-27", "[[LSREF_A]]")
 CORRECTED = REFERENCE.replace("LA-27", "[[LSREF_A]]")
 
 
-# The raw capture now fails earlier on the recorded-media guard. Use the
-# existing reference for that first reply only when testing later retry logic.
-# Keep every remaining captured reply, and keep a separate raw replay below.
-REPLIES = [[CASE["reference_translations"][0].split("\n\n")[0]]] + CAPTURE["replies"][1:]
+# Earlier captured replies contain independent recording and speaker-identity
+# errors. Use the corresponding reference paragraphs only for later color-retry
+# controls. Preserve the raw fixture and separate earliest-failure replays.
+REFERENCE_PARAGRAPHS = CASE["reference_translations"][0].split("\n\n")
+RECORDING_REPAIRED = [[REFERENCE_PARAGRAPHS[0]]] + CAPTURE["replies"][1:]
+REPLIES = RECORDING_REPAIRED[:5] + [[REFERENCE_PARAGRAPHS[5]]] + RECORDING_REPAIRED[6:]
 
 
 def test_unmodified_capture_rejected_at_first_recording_error(monkeypatch):
@@ -29,6 +31,15 @@ def test_unmodified_capture_rejected_at_first_recording_error(monkeypatch):
     with pytest.raises(ai.EnhancementError, match="media recording into a printed copy"):
         ai.translate_segments(source, "el", "en")
     assert len(calls) == 1
+    assert source == CASE["segments"]
+
+
+def test_capture_with_only_recording_repaired_rejects_speaker_error(monkeypatch):
+    source = deepcopy(CASE["segments"])
+    calls = install(monkeypatch, RECORDING_REPAIRED)
+    with pytest.raises(ai.EnhancementError, match="changed a speaker's name"):
+        ai.translate_segments(source, "el", "en")
+    assert len(calls) == 6
     assert source == CASE["segments"]
 
 
