@@ -27,7 +27,7 @@ class Audio:
 @pytest.mark.parametrize('case', [
     'valid', 'equal-overlapping-starts', 'backwards', 'outside', 'changed-text',
     'warnings-string', 'warnings-object', 'warnings-nonstring', 'warnings-unicode',
-    'warnings-length', 'warnings-count', 'provenance-list', 'provenance-secret',
+    'warnings-length', 'warnings-count', 'warnings-reserve', 'provenance-list', 'provenance-secret',
     'provenance-nan', 'provenance-size', 'missing-warnings', 'missing-provenance',
 ])
 def test_optional_timing_report_admission(monkeypatch, case):
@@ -48,6 +48,7 @@ def test_optional_timing_report_admission(monkeypatch, case):
     elif case == 'warnings-unicode': report.warnings = ['\ud800']
     elif case == 'warnings-length': report.warnings = ['x' * 4097]
     elif case == 'warnings-count': report.warnings = ['x'] * 101
+    elif case == 'warnings-reserve': report.warnings = ['x'] * 94
     elif case == 'provenance-list': report.provenance = []
     elif case == 'provenance-secret': report.provenance['token'] = 'synthetic-not-a-secret'
     elif case == 'provenance-nan': report.provenance['x'] = float('nan')

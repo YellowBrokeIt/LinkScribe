@@ -742,6 +742,23 @@ def _decode_bounded_audio(path: str, sampling_rate: int = 16000):
     return audio
 
 
+def _validate_warning_budget(metadata: dict[str, Any], warnings: list[str], reserve: int) -> None:
+    # Reserve room for the remaining optional stages, up to two subtitle
+    # notices, and the post-save temporary-media cleanup notice. Placeholders
+    # are validation-only; never persist or expose them to the user.
+    library._processing_metadata_json({**metadata, "warnings": warnings + ["x" * 256] * reserve})
+
+
+def _append_optional_warning(metadata: dict[str, Any], warnings: list[str],
+                             detail: str, fallback: str, reserve: int) -> None:
+    try:
+        _validate_warning_budget(metadata, warnings + [detail], reserve)
+    except ValueError:
+        _validate_warning_budget(metadata, warnings + [fallback], reserve)
+        detail = fallback
+    warnings.append(detail)
+
+
 def _recognize(path: Path, language: str, model: str, *, speaker_timing: bool = False) -> RecognitionResult:
     try:
         audio = _decode_bounded_audio(str(path), sampling_rate=16000)
@@ -865,10 +882,10 @@ def _recognize(path: Path, language: str, model: str, *, speaker_timing: bool = 
             # report before it can replace the original timing/provenance.
             if not isinstance(timing.warnings, list) or not isinstance(timing.provenance, dict):
                 raise asr_timing.TimingUnavailable("Invalid optional timing metadata")
-            library._processing_metadata_json({
-                "asr": {**result.asr_provenance, "speaker_timing": timing.provenance},
-                "warnings": timing.warnings,
-            })
+            _validate_warning_budget(
+                {"asr": {**result.asr_provenance, "speaker_timing": timing.provenance}},
+                timing.warnings, 7,
+            )
             if any(not isinstance(warning, str) for warning in timing.warnings):
                 raise asr_timing.TimingUnavailable("Invalid optional timing warnings")
         except Exception as exc:
@@ -1209,14 +1226,14 @@ def _enhance_and_save(job_id: str, segments: list[dict[str,Any]], language: str,
                         not isinstance(provenance, dict)):
                     raise ValueError("Invalid speaker report metadata")
                 combined_warnings = warnings + speaker_warnings
-                library._processing_metadata_json({**metadata, "speakers": provenance,
-                                                   "warnings": combined_warnings})
+                _validate_warning_budget({**metadata, "speakers": provenance}, combined_warnings, 6)
                 segments = labeled
                 warnings = combined_warnings
                 metadata["speakers"] = provenance
             except EnhancementError as exc:
                 segments = baseline
-                warnings.append(str(exc))
+                _append_optional_warning(metadata, warnings, str(exc),
+                                         "Speaker labeling failed; original transcript retained. Details unavailable.", 6)
             except Exception as exc:
                 # Optional model bugs must never discard already recognized speech.
                 print(f"[LinkScribe] Speaker labeling failed ({type(exc).__name__}) for job {job_id}")
@@ -1235,7 +1252,8 @@ def _enhance_and_save(job_id: str, segments: list[dict[str,Any]], language: str,
             validate_highlights(selected, segments)
             highlights = selected
         except ValueError as exc:
-            warnings.append("Source highlights: " + str(exc))
+            _append_optional_warning(metadata, warnings, "Source highlights: " + str(exc),
+                                     "Source highlights unavailable; original transcript retained. Details unavailable.", 5)
         except Exception as exc:
             print(f"[LinkScribe] Source highlights failed ({type(exc).__name__}) for job {job_id}")
             warnings.append("Source highlights failed unexpectedly; original transcript retained.")
@@ -1259,8 +1277,12 @@ def _enhance_and_save(job_id: str, segments: list[dict[str,Any]], language: str,
                     _validate_generated_json(item)
                 translations[target] = translated
             except library_backup.BackupError as exc:
-                warnings.append("Translation: Result cannot be saved safely; original transcript retained. " + str(exc))
-            except EnhancementError as exc: warnings.append("Translation: " + str(exc))
+                _append_optional_warning(metadata, warnings,
+                                         "Translation: Result cannot be saved safely; original transcript retained. " + str(exc),
+                                         "Translation: Result cannot be saved safely; original transcript retained.", 4)
+            except EnhancementError as exc:
+                _append_optional_warning(metadata, warnings, "Translation: " + str(exc),
+                                         "Translation unavailable; original transcript retained. Details unavailable.", 4)
             except Exception as exc:
                 print(f"[LinkScribe] Translation failed ({type(exc).__name__}) for job {job_id}")
                 warnings.append("Translation failed unexpectedly; original transcript retained.")
@@ -1275,8 +1297,12 @@ def _enhance_and_save(job_id: str, segments: list[dict[str,Any]], language: str,
             _validate_generated_json(generated)
             summary = generated
         except library_backup.BackupError as exc:
-            warnings.append("Summary: Result cannot be saved safely; original transcript retained. " + str(exc))
-        except EnhancementError as exc: warnings.append("Summary: " + str(exc))
+            _append_optional_warning(metadata, warnings,
+                                     "Summary: Result cannot be saved safely; original transcript retained. " + str(exc),
+                                     "Summary: Result cannot be saved safely; original transcript retained.", 3)
+        except EnhancementError as exc:
+            _append_optional_warning(metadata, warnings, "Summary: " + str(exc),
+                                     "Summary unavailable; original transcript retained. Details unavailable.", 3)
         except Exception as exc:
             print(f"[LinkScribe] Summary failed ({type(exc).__name__}) for job {job_id}")
             warnings.append("Summary failed unexpectedly; original transcript retained.")
