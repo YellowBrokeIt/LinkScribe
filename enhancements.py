@@ -2019,11 +2019,11 @@ def _check_translation_publication_voice(segments, results, source, target):
 # the expected noun alone is not sufficient to reject a translation.
 _INTERVIEW_NOUNS = {
     "en": re.compile(r"\binterviews?\b"),
-    "el": re.compile(r"\bσυνεντευξ(?:η|ησ|εισ|εων)\b"),
+    "el": re.compile(r"\bσυνεντευξ(?:η|ησ|εισ|εων|εωσ)\b"),
 }
 _INTERVIEW_CONFLICTS = {
     "en": re.compile(r"\b(?:visits?|letters?)\b"),
-    "el": re.compile(r"\b(?:επισκεψ(?:η|ησ|εισ|εων)|επιστολ(?:η|ησ|εσ|ων))\b"),
+    "el": re.compile(r"\b(?:επισκεψ(?:η|ησ|εισ|εων|εωσ)|επιστολ(?:η|ησ|εσ|ων))\b"),
 }
 _INTERVIEW_ALTERNATIVES = {
     "en": re.compile(r"\b(?:conversations?|discussions?|dialogues?|recordings?)\b"),
@@ -2039,7 +2039,9 @@ _INTERVIEW_PUBLICATION_PREFIX = {
     "el": r"\b(?:δημοσιευ(?:ση|σησ|σει|σουν|σεισ|ονται|τηκαν)|δημοσιοποι(?:ηση|ησησ|ησει|ησουν|ησεισ|ουν))\s+(?:(?:τησ|των|τισ|τεσ|τα|του|το|την|τη|αλλ\w*|επιπλεον|περισσοτερ\w*|οποιαδηποτε|συγκεκριμεν\w*|ηχογραφημεν\w*)\s+){0,4}",
 }
 _INTERVIEW_PUBLISHED = {
-    language: re.compile(prefix + _INTERVIEW_NOUNS[language].pattern)
+    language: re.compile(prefix + _INTERVIEW_NOUNS[language].pattern
+                         + (r"|\binterviews?\s+(?:being|to\s+be)\s+(?:published|released)\b"
+                            if language == "en" else ""))
     for language, prefix in _INTERVIEW_PUBLICATION_PREFIX.items()
 }
 _INTERVIEW_WRONG_PUBLISHED = {
