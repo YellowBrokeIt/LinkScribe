@@ -593,7 +593,17 @@ def _download_source_audio(job_id: str, source: Source) -> tuple[Path, str]:
                     continue  # Prefer a known exact size to a coarse estimate.
                 if value > limit:
                     raise ReadableError(message)
-            title = str(info.get("title") or f"{source.provider} video")[:180]
+            # A provider title is optional display metadata, not transcript
+            # content. Never stringify structured data or let an invalid
+            # Unicode title poison exports and durable batch acknowledgement.
+            raw_title = info.get("title")
+            title = raw_title[:180] if isinstance(raw_title, str) else ""
+            try:
+                title.encode("utf-8", errors="strict")
+            except UnicodeError:
+                title = ""
+            if not title.strip():
+                title = f"{source.provider} video"
             # Download the metadata we validated; download(url) extracts it again.
             ydl.process_ie_result(info, download=True)
     except ReadableError:
