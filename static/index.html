@@ -402,7 +402,7 @@
        if(resultJob!==job)return;
        renderHighlights($("highlights-result"),record.highlights,record.segments,index=>openEditor(job.library_id,index));
        if(record.summary){const summary=record.summary;
-         $("summary-result").textContent="SUMMARY DRAFT\n"+summary.summary+"\n\nKEY POINTS\n"+summary.key_points.map(p=>"• "+p).join("\n")+"\n\nCHAPTERS\n"+summary.chapters.map(c=>Math.floor(c.start/60)+":"+String(Math.floor(c.start%60)).padStart(2,"0")+"  "+c.title).join("\n");
+         $("summary-result").textContent="SUMMARY DRAFT\n"+summary.summary+"\n\nKEY POINTS\n"+summary.key_points.map(p=>"• "+p).join("\n")+"\n\nCHAPTERS\n"+(summary.chapters.length===100?"Chapter list is limited to 100 markers; consult the full transcript for all detail.\n":"")+summary.chapters.map(c=>Math.floor(c.start/60)+":"+String(Math.floor(c.start%60)).padStart(2,"0")+"  "+c.title).join("\n");
          $("summary-result").hidden=false;
        }
      }catch(_){}

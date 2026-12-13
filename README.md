@@ -335,7 +335,10 @@ improvements and failed outputs. Source text is processed completely in bounded
 requests, and short sources use a direct summary. The current candidate requests
 one to eight key points with a matching model schema and local validation, after
 a real long-summary response exceeded the old unstated point limit. Input
-excerpts and intermediate notes are bounded by serialized UTF-8 size. Actual
+excerpts and intermediate notes are bounded by serialized UTF-8 size. Chapter
+navigation retains up to 100 genuine source-map starts; when more are available,
+markers are distributed across the full sequence, including its first and last.
+The full transcript and summary synthesis inputs remain unchanged. Actual
 evaluation still finds numerical errors and changes from planned to completed
 actions. A faster experiment with stricter generated-note lengths was rejected
 after factual regressions and unfinished sentences; it is not the production

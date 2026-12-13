@@ -992,6 +992,8 @@ def _exports(record: dict[str, Any], *, requested: str | None = None,
             md = "# Summary\n\n" + summary["summary"] + "\n\n## Key points\n\n"
             md += "\n".join("- " + point for point in summary["key_points"])
             md += "\n\n## Chapters\n\n"
+            if len(summary["chapters"]) == 100:
+                md += "Chapter list is limited to 100 markers; consult the full transcript for all detail.\n\n"
             md += "\n".join(f"- {_timecode(c['start'],'vtt')}: {c['title']}" for c in summary["chapters"]) + "\n"
             contents["summary.md"] = md.encode("utf-8")
         if wants("summary.json"):

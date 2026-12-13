@@ -4257,7 +4257,7 @@ def summarize_segments(segments: list[dict[str, Any]],
     )
     if compact_mode:
         _validate_greek_compact_synthesis(response)
-    result = _summary_result(response, chapters[:100])
+    result = _summary_result(response, _bounded_summary_chapters(chapters))
     if fact_mode:
         # The inference budget may leave no room for the original contrast or
         # its explicit qualification. Retain bounded, separately labelled
@@ -5768,6 +5768,18 @@ def _join_attested_summary_points(summary: str, points: list[str]) -> list[str]:
         else:
             joined.append(point)
     return joined
+
+
+def _bounded_summary_chapters(chapters: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep the existing 100-marker limit without dropping the closing source.
+
+    All source maps still contribute to synthesis. For navigation, select real
+    map starts evenly in source order, preserving both endpoints and titles.
+    """
+    if len(chapters) <= 100:
+        return chapters
+    last = len(chapters) - 1
+    return [chapters[index * last // 99] for index in range(100)]
 
 
 def _summary_result(response: Any, chapters: list[dict[str, Any]]) -> dict[str, Any]:

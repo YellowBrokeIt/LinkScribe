@@ -1565,11 +1565,27 @@ def greek_closing_source_projection_preserved(case, chunks, effective, summary):
         return False
 
 
+def expected_chapter_starts(source_chunks):
+    """Independently project the full ordered source-map timeline to 100 markers."""
+    starts = list(dict.fromkeys(group[0]["start"] for group in source_chunks))
+    if len(starts) <= 100:
+        return starts
+    step, remainder = divmod(len(starts) - 1, 99)
+    selected = [starts[0]]
+    position = carry = 0
+    for _ in range(99):
+        carry += remainder
+        extra, carry = divmod(carry, 99)
+        position += step + extra
+        selected.append(starts[position])
+    return selected
+
+
 def inspect_case(case, record, requests, payloads, source_chunks):
     summary = record.get("summary") or {}
     starts = {item["start"] for item in case["segments"]}
     chapters = summary.get("chapters", [])
-    chapter_starts = list(dict.fromkeys(group[0]["start"] for group in source_chunks))[:100]
+    chapter_starts = expected_chapter_starts(source_chunks)
     effective = effective_summary_requests(case, requests, source_chunks)
     phases = [item["phase"] for item in (effective or []) if item["kind"] == "inference"]
     phase_sequence = effective is not None and (phases == ["direct"] if len(source_chunks) == 1 else
@@ -1599,6 +1615,8 @@ def inspect_case(case, record, requests, payloads, source_chunks):
         lines = ["# Summary", "", summary["summary"], "", "## Key points", ""]
         lines.extend("- " + point for point in summary["key_points"])
         lines.extend(["", "## Chapters", ""])
+        if len(chapters) == 100:
+            lines.extend(["Chapter list is limited to 100 markers; consult the full transcript for all detail.", ""])
         for chapter in chapters:
             milliseconds = round(chapter["start"] * 1000)
             timestamp = f"{milliseconds // 3600000:02d}:{milliseconds // 60000 % 60:02d}:{milliseconds // 1000 % 60:02d}.{milliseconds % 1000:03d}"
