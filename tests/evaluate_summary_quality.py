@@ -252,6 +252,39 @@ def expected_permission_count_contrast(excerpt):
             and bool(re.search(r"(?<!\w)(?:δε|δεν)\s+\w+(?:\s+\w+){0,3}\s+απάντηση(?!\w)", normalized)))
 
 
+def expected_duplicate_count_span(original):
+    """Independently identify one exact, ordered source count contrast."""
+    if any(mark in original for mark in '«»“”„‟"‘’'):
+        return None
+    sentences = list(re.finditer(r"\S.*?[.!?;…](?=\s|$)", original, re.DOTALL))
+    found = []
+    for i, match in enumerate(sentences):
+        speech = match.group()
+        if not speech.endswith('.') or speech.endswith('..') or original.count(speech) != 1:
+            continue
+        lower = unicodedata.normalize('NFC', speech).casefold()
+        duplicates = list(re.finditer(r'(?<![\w.,:])[0-9]{1,6}\s+(?:επιπλέον\s+)?(?:αντίγραφα|διπλότυπα)(?!\w)', lower))
+        links = list(re.finditer(r'(?<!\w)(?:οπότε|άρα|επομένωσ)(?!\w)', lower))
+        distinct = list(re.finditer(r'(?<!\w)(?:οι|τα)\s+διαφορετικ(?:έσ|ά|οί)\s+\w+\s+(?:ήταν|είναι)\s+[0-9]{1,6}(?!\w|[.,:][0-9])', lower))
+        if not any(d.end() <= link.start() and link.end() <= count.start()
+                   and not any(c in '.!?;…' for c in lower[d.end():count.end()])
+                   for d in duplicates for link in links for count in distinct):
+            continue
+        if i and not sentences[i - 1].group().endswith('.'):
+            continue
+        found.append((match.start(), match.end(), sentences[i-1].start() if i else match.start()))
+    return found[0] if len(found) == 1 else None
+
+
+def expected_duplicate_count_note(excerpt, original):
+    bounds = expected_duplicate_count_span(original)
+    if (bounds is None or not excerpt or original.count(excerpt) != 1
+            or not excerpt.endswith('.') or excerpt.endswith('..')):
+        return False
+    left = original.index(excerpt)
+    return left <= bounds[0] and left + len(excerpt) >= bounds[1]
+
+
 def compact_note_at_unfinished_limit(note):
     return (len(note) == 220 and not note.rstrip().rstrip('»”\"’)]').endswith(('.', '!', '?', ';', '…')))
 
@@ -1026,7 +1059,7 @@ def source_requests_preserve_source(case, chunks, requests):
     return bool(chunks) and source_coverage(case, chunks) and actual == expected
 
 
-def synthesis_inputs_preserved(chunks, effective):
+def synthesis_inputs_preserved(chunks, effective, *, duplicate_count_trial=False):
     """Independently replay note grouping and the optional verbatim closing excerpt."""
     if not chunks or effective is None:
         return False
@@ -1134,6 +1167,28 @@ def synthesis_inputs_preserved(chunks, effective):
                         expected = [extra]
                     else:
                         expected.append(extra)
+                if duplicate_count_trial:
+                    # A second exact choice may preserve an omitted duplicate count.
+                    # Independently locate its whole source span and predecessor in
+                    # the already validated enum; reject ambiguous bindings.
+                    additions = []
+                    for index, part in enumerate(group):
+                        bounds = expected_duplicate_count_span(part["text"])
+                        if bounds is None:
+                            continue
+                        start, end, previous = bounds
+                        value = expected_source_request([{**part, "text": part["text"][previous:end]}])
+                        entry = positions.get(value)
+                        if entry is not None and entry[0] == index:
+                            additions.append((entry, start, end))
+                    if len(additions) == 1:
+                        extra, start, end = additions[0]
+                        same_turn = [entry for entry in expected if entry[0] == extra[0]]
+                        if not any(entry[1] <= start and end <= entry[1] + len(entry[3]) for entry in same_turn):
+                            interval = range(extra[1], extra[1] + len(extra[3]))
+                            overlaps = [entry for entry in same_turn if max(interval.start, entry[1]) < min(interval.stop, entry[1] + len(entry[3]))]
+                            if all(entry[1] in interval and entry[1] + len(entry[3]) <= interval.stop for entry in overlaps):
+                                expected = [entry for entry in expected if entry not in overlaps] + [extra]
                 for entry in sorted(expected, key=lambda item: item[:2]):
                     notes.append(entry[2])
                     selected.append(entry[2:])
@@ -1178,7 +1233,8 @@ def synthesis_inputs_preserved(chunks, effective):
                     or not excerpt.endswith(".") or excerpt.endswith("..")
                     or any(char in original for char in '«»“”„‟"‘')):
                 continue
-            if expected_permission_count_contrast(excerpt):
+            if (expected_permission_count_contrast(excerpt)
+                    or (duplicate_count_trial and expected_duplicate_count_note(excerpt, original))):
                 retained.add(note)
             amounts = set()
             for match in re.finditer(r"(?<![\w€$£])([€$£])[ \u00a0\u202f]{0,3}([0-9]+)(?:[.,]([0-9]{1,2}))?(?!\w|[.,][0-9])", excerpt):

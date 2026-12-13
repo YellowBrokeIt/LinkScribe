@@ -47,6 +47,9 @@ MAX_TRANSLATION_OUTPUT_BYTES = 16384
 # universal memory bound: the daemon/model allocator and other clients vary.
 MAX_OLLAMA_RESIDENT_RESPONSES = 2
 _OLLAMA_PHASE: ContextVar[dict[str, Any] | None] = ContextVar("linkscribe_ollama_phase", default=None)
+# Review-only experiment: default behavior remains byte-identical until the
+# changed reduction schedule and generated meaning have been evaluated.
+_SUMMARY_DUPLICATE_COUNT_TRIAL: ContextVar[bool] = ContextVar("summary_duplicate_count_trial", default=False)
 
 
 def is_ollama_control_request(payload: Any) -> bool:
@@ -4070,7 +4073,9 @@ def summarize_segments(segments: list[dict[str, Any]],
             if counts[note] == bindings[note] == 1
             and (_qualified_financial_source_note(excerpt, original)
                  or _corrected_schedule_source_note(excerpt, original)
-                 or _permission_count_source_note(excerpt, original))
+                 or _permission_count_source_note(excerpt, original)
+                 or (_SUMMARY_DUPLICATE_COUNT_TRIAL.get()
+                     and _duplicate_count_source_note(excerpt, original)))
         )
 
     reduction_rounds = 0
@@ -5162,6 +5167,46 @@ def _permission_count_source_note(excerpt: str, original: str) -> bool:
             and bool(re.search(r"(?<!\w)(?:δεν|δε)\s+\w+(?:\s+\w+){0,3}\s+απάντηση(?!\w)", text)))
 
 
+def _duplicate_count_source_span(original: str) -> tuple[int, int, int] | None:
+    """Find one explicit duplicate/distinct count contrast in a whole source turn.
+
+    Return the count sentence and its preceding declarative sentence boundary.
+    No arithmetic, pronoun resolution or source rewriting is performed.
+    """
+    if re.search(r'[«»“”„‟"‘’]', original):
+        return None
+    spans = list(re.finditer(r"\S.*?[.!?;…](?=\s|$)", original, re.DOTALL))
+    found = []
+    for i, span in enumerate(spans):
+        sentence = span.group()
+        text = unicodedata.normalize("NFC", sentence).casefold()
+        if (not sentence.endswith(".") or sentence.endswith("..")
+                or original.count(sentence) != 1
+                or not re.search(
+                    r"(?<![\w.,:])[0-9]{1,6}\s+(?:επιπλέον\s+)?(?:αντίγραφα|διπλότυπα)(?!\w)"
+                    r"[^.!?;…]*?(?<!\w)(?:οπότε|άρα|επομένωσ)(?!\w)"
+                    r"[^.!?;…]*?(?<!\w)(?:οι|τα)\s+διαφορετικ(?:έσ|ά|οί)\s+\w+\s+"
+                    r"(?:ήταν|είναι)\s+[0-9]{1,6}(?!\w|[.,:][0-9])", text)):
+            continue
+        # The previous sentence can identify the otherwise implicit actor.
+        # Do not recover a fragment without that context when it exists.
+        if i and not spans[i - 1].group().endswith("."):
+            continue
+        previous = spans[i - 1].start() if i else span.start()
+        found.append((span.start(), span.end(), previous))
+    return found[0] if len(found) == 1 else None
+
+
+def _duplicate_count_source_note(excerpt: str, original: str) -> bool:
+    span = _duplicate_count_source_span(original)
+    if (span is None or not excerpt or original.count(excerpt) != 1
+            or not excerpt.endswith(".") or excerpt.endswith("..")):
+        return False
+    start, end, _ = span
+    offset = original.index(excerpt)
+    return offset <= start and offset + len(excerpt) >= end
+
+
 def _compact_selected_note_text(note: str) -> str:
     """Separate the recording offset from an already validated exact choice."""
     match = re.match(r"\[-?[0-9]+\.[0-9]s\] ", note)
@@ -5208,6 +5253,31 @@ def _compact_bound_source_selections(
             result = [contrast]  # Expand a partial selection without duplicating it.
         else:
             result.append(contrast)
+    if _SUMMARY_DUPLICATE_COUNT_TRIAL.get():
+        # Supplement at most one uniquely bound duplicate/distinct count statement.
+        # Prefer the exact preceding sentence plus count sentence, when that pair
+        # is already in the admitted enum. Keep all other selected source context.
+        duplicates = []
+        for index, part in enumerate(group):
+            original = part["text"]
+            span = _duplicate_count_source_span(original)
+            if span is None:
+                continue
+            start, end, previous = span
+            raw = _summary_prefix(part) + original[previous:end]
+            if raw in choices and (binding := bind(raw)) is not None and binding[0] == index:
+                duplicates.append((binding, start, end))
+        if len(duplicates) == 1:
+            contrast, start, end = duplicates[0]
+            existing = [entry for entry in result if entry[0] == contrast[0]]
+            if not any(entry[1] <= start and entry[1] + len(entry[3]) >= end for entry in existing):
+                overlapping = [entry for entry in existing if entry[1] < contrast[1] + len(contrast[3])
+                               and contrast[1] < entry[1] + len(entry[3])]
+                # Never lose a qualification by replacing a partially overlapping
+                # choice. Only strictly contained selections can be expanded.
+                if all(contrast[1] <= entry[1] and entry[1] + len(entry[3]) <= contrast[1] + len(contrast[3])
+                       for entry in overlapping):
+                    result = [entry for entry in result if entry not in overlapping] + [contrast]
     return [entry[2:] for entry in sorted(result, key=lambda entry: entry[:2])]
 
 
