@@ -33,6 +33,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
 from functools import lru_cache
+from itertools import zip_longest
 from numbers import Real
 from pathlib import Path
 from typing import Any, BinaryIO
@@ -1170,9 +1171,34 @@ def _enhance_and_save(job_id: str, segments: list[dict[str,Any]], language: str,
                 # loading the separate speaker model; keep reusable VAD/speaker caches.
                 _release_audio_models(recognizer_only=True)
                 speaker_report = assign_speakers(audio, deepcopy(candidate), include_report=True)
-                segments = speaker_report["segments"]
-                warnings.extend(speaker_report["warnings"])
-                metadata["speakers"] = speaker_report["provenance"]
+                # Commit the optional report only after the whole result can
+                # be saved and restored. A malformed speaker result must not
+                # replace the accepted transcript or poison its provenance.
+                library_backup._validate_timed_enhancements(speaker_report["segments"], {}, None)
+                labeled = [{key: value for key, value in item.items() if key != "_words"}
+                           for item in speaker_report["segments"]]
+                for item in labeled:
+                    _validate_generated_json(item)
+                # Splitting at native word times can strip whitespace at the
+                # new boundaries. Every non-whitespace character must still
+                # occur in source order. Compare lazily without joining the
+                # complete transcript or allocating a second copy of its text.
+                def spoken_chars(items):
+                    return (char for item in items for char in item["text"] if not char.isspace())
+                if any(a != b for a, b in zip_longest(spoken_chars(baseline), spoken_chars(labeled))):
+                    raise EnhancementError("Speaker labeling changed source text; original transcript retained.")
+                speaker_warnings = speaker_report["warnings"]
+                provenance = speaker_report["provenance"]
+                if (not isinstance(speaker_warnings, list) or
+                        any(not isinstance(w, str) for w in speaker_warnings) or
+                        not isinstance(provenance, dict)):
+                    raise ValueError("Invalid speaker report metadata")
+                combined_warnings = warnings + speaker_warnings
+                library._processing_metadata_json({**metadata, "speakers": provenance,
+                                                   "warnings": combined_warnings})
+                segments = labeled
+                warnings = combined_warnings
+                metadata["speakers"] = provenance
             except EnhancementError as exc:
                 segments = baseline
                 warnings.append(str(exc))
