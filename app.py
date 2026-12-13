@@ -444,6 +444,13 @@ def _captions(video_id: str, language: str) -> tuple[list[dict[str, Any]], str]:
         return track.language_code.lower().replace("_", "-").split("-", 1)[0]
 
     tracks = list(YouTubeTranscriptApi().list(video_id))
+    # Language metadata is saved verbatim in the library. Reject malformed
+    # listings before fetching a track, rather than saving a transcript that
+    # cannot be backed up or silently selecting a different language.
+    for track in tracks:
+        code = track.language_code
+        if not library_backup._text(code, 32) or not code.strip():
+            raise ReadableError("The caption track contains an invalid language code.")
     if language == "auto":
         # Prefer creator captions over machine-generated captions. Otherwise
         # favor English/Greek (including regional variants).
