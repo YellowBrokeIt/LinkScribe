@@ -1059,7 +1059,7 @@ def source_requests_preserve_source(case, chunks, requests):
     return bool(chunks) and source_coverage(case, chunks) and actual == expected
 
 
-def synthesis_inputs_preserved(chunks, effective, *, duplicate_count_trial=False):
+def synthesis_inputs_preserved(chunks, effective, *, duplicate_count_trial=False, separated_turn_first_trial=False):
     """Independently replay note grouping and the optional verbatim closing excerpt."""
     if not chunks or effective is None:
         return False
@@ -1339,6 +1339,13 @@ def synthesis_inputs_preserved(chunks, effective, *, duplicate_count_trial=False
                 prior_compact = any(item["request"].get("format", {}).get("properties", {}).get("notes", {}).get("maxLength") == 220
                                     or item["request"].get("format") == expected_greek_reduction_schema()
                                     for item in effective[:cursor])
+                if (separated_turn_first_trial and prior_compact and len(group) > 1
+                        and group[0] in separated_turns and notes.count(group[0]) == 1
+                        and group[0] not in previous_reductions
+                        and ((group[0],), False) not in stalled
+                        and expected_separated_turn_choices(group[0])):
+                    untouched = group[1:] + untouched
+                    group = group[:1]
                 recompress = prior_compact and len(group) == 1 and group[0] in previous_reductions
                 attempt = (tuple(group), recompress)
                 if prior_compact and attempt in stalled:

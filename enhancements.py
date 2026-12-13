@@ -50,6 +50,7 @@ _OLLAMA_PHASE: ContextVar[dict[str, Any] | None] = ContextVar("linkscribe_ollama
 # Review-only experiment: default behavior remains byte-identical until the
 # changed reduction schedule and generated meaning have been evaluated.
 _SUMMARY_DUPLICATE_COUNT_TRIAL: ContextVar[bool] = ContextVar("summary_duplicate_count_trial", default=False)
+_SUMMARY_SEPARATED_TURN_FIRST_TRIAL: ContextVar[bool] = ContextVar("summary_separated_turn_first_trial", default=False)
 
 
 def is_ollama_control_request(payload: Any) -> bool:
@@ -4137,6 +4138,13 @@ def summarize_segments(segments: list[dict[str, Any]],
                         continue
                     count = available
                 group, untouched = group[:count], group[count:]
+            # A recovered, uniquely bound source turn has a finite exact-choice
+            # reducer only when it is sent alone. Do not mix it with generated
+            # notes and force a free-text rewrite if safe choices already exist.
+            if _SUMMARY_SEPARATED_TURN_FIRST_TRIAL.get() and compact_mode:
+                group, untouched = _compact_isolate_separated_turn(
+                    group, untouched, notes, separated_turns, previous_reductions,
+                    stalled_compact_groups)
             reduction_input = "\n\n".join(group)
             recompress = compact_mode and len(group) == 1 and group[0] in previous_reductions
             attempt = (tuple(group), recompress)
@@ -5045,6 +5053,18 @@ def _separated_turn_choices(text: str) -> tuple[str, ...]:
     if len(choices) > 24 or len(json.dumps(choices, ensure_ascii=False).encode("utf-8")) > MAX_SUMMARY_INPUT_BYTES:
         return ()
     return tuple(choices)
+
+
+def _compact_isolate_separated_turn(group: list[str], untouched: list[str],
+                                    notes: list[str], separated: set[str],
+                                    previous: set[str], stalled: set[tuple[tuple[str, ...], bool]]):
+    """Use a finite exact-source reducer before mixing a recovered turn with notes."""
+    if (len(group) <= 1 or group[0] not in separated or notes.count(group[0]) != 1
+            or group[0] in previous or (tuple(group[:1]), False) in stalled):
+        return group, untouched
+    if not _separated_turn_choices(group[0]):
+        return group, untouched
+    return group[:1], group[1:] + untouched
 
 
 def _separated_turn_schema(choices: tuple[str, ...]) -> dict[str, Any]:
