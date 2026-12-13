@@ -852,10 +852,25 @@ def _recognize(path: Path, language: str, model: str, *, speaker_timing: bool = 
             if (not isinstance(timing.segments, list) or
                     [s["text"] for s in timing.segments] != [s["text"] for s in output]):
                 raise asr_timing.TimingUnavailable("Optional timing changed source text or order")
+            previous_start = -1
             for candidate in timing.segments:
                 start, end = _bounded_asr_interval(candidate["start"], candidate["end"], duration)
                 if (start, end) != (candidate["start"], candidate["end"]):
                     raise asr_timing.TimingUnavailable("Optional timing left physical source bounds")
+                if start < previous_start:
+                    raise asr_timing.TimingUnavailable("Optional timing changed chronological order")
+                previous_start = start
+            # These adapter fields become durable processing metadata even if
+            # speaker labeling subsequently fails. Admit the entire optional
+            # report before it can replace the original timing/provenance.
+            if not isinstance(timing.warnings, list) or not isinstance(timing.provenance, dict):
+                raise asr_timing.TimingUnavailable("Invalid optional timing metadata")
+            library._processing_metadata_json({
+                "asr": {**result.asr_provenance, "speaker_timing": timing.provenance},
+                "warnings": timing.warnings,
+            })
+            if any(not isinstance(warning, str) for warning in timing.warnings):
+                raise asr_timing.TimingUnavailable("Invalid optional timing warnings")
         except Exception as exc:
             # Optional timing, including a late native failure, never replaces
             # accepted speech. Do not retain exception/traceback/audio references.
