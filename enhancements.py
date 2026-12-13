@@ -1673,6 +1673,7 @@ def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, 
                                        [item["text"] for item in results], source, target):
         raise _missing_translation_paragraph_error()
     _check_translation_interview_objects(segments, results, source, target)
+    _check_translation_speaker_identity(segments, results, source, target)
     if _editorial_translation_clip([item["text"] for item in segments],
                                    [item["text"] for item in results], source, target):
         raise _editorial_translation_clip_error()
@@ -2098,6 +2099,33 @@ def _check_translation_interview_objects(segments, results, source, target):
             )
 
 
+# A speaker's name is a transcript attribution, not a musician's name.
+# Only reject an explicit incompatible identity, not an unfamiliar paraphrase.
+_SPEAKER_NAME = re.compile(
+    r"\b(?:speaker(?:['’]s|s['’])\s+names?|names?\s+of\s+(?:(?:the|a|an)\s+)?speakers?)\b")
+_MUSIC_CONTEXT = re.compile(
+    r"\b(?:music\w*|sing(?:er|ers|ing|s)?|sang|sung|artist\w*|perform\w*|"
+    r"guitar\w*|pian\w*|violin\w*|drum\w*|composer\w*|band\w*|orchestra\w*)\b")
+_GREEK_MUSICIAN_NAME = re.compile(
+    r"\bονομα(?:τα)?\s+(?:(?:του|τησ|των|ενοσ|μιασ)\s+)?μουσικ(?:ου|ων)\b")
+_GREEK_SPEAKER_ROLE = re.compile(r"\b(?:ομιλητ\w*|μιλητ\w*|συνομιλητ\w*|φων\w*)\b")
+
+
+def _check_translation_speaker_identity(segments, results, source, target):
+    if (source, target) != ("en", "el"):
+        return
+    for before, after in zip(segments, results):
+        original = _normalized_duration_text(before["text"])
+        translated = _normalized_duration_text(after["text"])
+        if (_SPEAKER_NAME.search(original) and not _MUSIC_CONTEXT.search(original)
+                and _GREEK_MUSICIAN_NAME.search(translated)
+                and not _GREEK_SPEAKER_ROLE.search(translated)):
+            raise EnhancementError(
+                "The translation changed a speaker's name into a musician's name. "
+                "It was not saved as a completed translation; the original transcript remains available."
+            )
+
+
 # Explicit audio-device and battery substitutions seen in actual English-to-
 # Greek inference. Match the relation, not every mention of a microphone or
 # battery. The source may legitimately discuss both objects.
@@ -2279,6 +2307,12 @@ def _translation_context_guidance(segments: list[dict[str, Any]], source: str | 
     ]
     guidance: list[str] = []
     if (source, target) == ("en", "el"):
+        if any(_SPEAKER_NAME.search(text) and not _MUSIC_CONTEXT.search(text) for text in normalized):
+            guidance.append(
+                "Speaker-name distinction: the name of a person speaking is όνομα ομιλητή "
+                "or όνομα του προσώπου που μιλάει, not όνομα μουσικού. Preserve attribution "
+                "and who or what can be edited. "
+            )
         if any(_explicit_media_recordings(segment["text"]) for segment in segments):
             guidance.append(
                 "Recorded-media distinction: recordings of speech or video are ηχογραφήσεις / "
@@ -3706,6 +3740,8 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
         _check_translation_color_objects(cores, translated, source, target)
         _check_translation_interview_objects([{"text": part} for part in cores],
                                              [{"text": part} for part in translated], source, target)
+        _check_translation_speaker_identity([{"text": part} for part in cores],
+                                            [{"text": part} for part in translated], source, target)
         if any(_explicit_color_objects(translated[i], target).get(obj, set()) != {color}
                for i, obj, color in color_recovery):
             raise EnhancementError(
