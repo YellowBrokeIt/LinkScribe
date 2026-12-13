@@ -4252,9 +4252,20 @@ def summarize_segments(segments: list[dict[str, Any]],
     synthesis_schema = _summary_result_schema()
     if compact_mode:
         synthesis_schema = _greek_compact_synthesis_schema()
+    grouped_final = compact_mode and os.getenv("LINKSCRIBE_EXPERIMENT_GREEK_GROUPED_SYNTHESIS") == "1"
+    if grouped_final:
+        synthesis_schema = _greek_grouped_final_schema()
+        synthesis_system = synthesis_system.replace(
+            "γράψε στο summary τι συνέβη και τι αποφασίστηκε "
+            "(στόχος 35–45 λέξεις) και στο key_points έως 8 βασικά σημεία (8–14 λέξεις το καθένα). ",
+            "γράψε στο sentences 2–4 προτάσεις για συνεκτική σύνοψη 35–45 λέξεων, έως 420 χαρακτήρες συνολικά. "
+            "Στο key_points γράψε 1–4 επιπλέον ουσιώδεις προτάσεις που δεν επαναλαμβάνουν τη σύνοψη. "
+            "Κάθε πρόταση να έχει 8–14 λέξεις. ", 1)
     response = summary_call(
         synthesis_system, synthesis_input, response_schema=synthesis_schema,
     )
+    if grouped_final:
+        response = _project_greek_grouped_final(response)
     if compact_mode:
         _validate_greek_compact_synthesis(response)
     result = _summary_result(response, chapters[:100])
@@ -4925,6 +4936,39 @@ def _project_greek_direct_indexed(response: Any) -> dict[str, Any]:
         if title is not None and (not isinstance(title, str) or len(title) > 120):
             raise EnhancementError(error)
         projected["chapter_title"] = title
+    return projected
+
+
+def _greek_grouped_final_schema() -> dict[str, Any]:
+    """Experimental: two ordered groups of facts, with no cross-array references."""
+    item = _greek_compact_synthesis_schema()["properties"]["key_points"]["items"]
+    properties = {
+        "sentences": {"type": "array", "minItems": 2, "maxItems": 4, "items": item},
+        "key_points": {"type": "array", "minItems": 1, "maxItems": 4, "items": item},
+    }
+    return {"type": "object", "properties": properties,
+            "required": list(properties), "additionalProperties": False}
+
+
+def _project_greek_grouped_final(response: Any) -> dict[str, Any]:
+    """Project overview and additional facts without generating references or duplicate prose."""
+    error = "Ollama did not return valid grouped Greek synthesis."
+    if not isinstance(response, dict) or set(response) != {"sentences", "key_points"}:
+        raise EnhancementError(error)
+    overview, additional = response["sentences"], response["key_points"]
+    if (not isinstance(overview, list) or not 2 <= len(overview) <= 4
+            or not isinstance(additional, list) or not 1 <= len(additional) <= 4):
+        raise EnhancementError(error)
+    facts = overview + additional
+    # Reuse the complete, distinct sentence checks. Positions here are derived
+    # exclusively from validated array lengths, never from model-supplied IDs.
+    checked = _project_greek_direct_indexed({"sentences": facts,
+                                            "key_points": list(range(1, len(facts) + 1))})
+    for sentence in facts:
+        _validate_greek_compact_synthesis({"summary": sentence, "key_points": [sentence]})
+    projected = {"summary": " ".join(checked["key_points"][:len(overview)]),
+                 "key_points": checked["key_points"]}
+    _validate_greek_compact_synthesis(projected)
     return projected
 
 
