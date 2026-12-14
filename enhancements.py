@@ -3497,7 +3497,10 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
             # sentences. Native normal-stop replies have repeatedly ended one
             # of these entries mid-word with an ellipsis. Constrain the native
             # grammar to complete full-stop endings, without another request.
-            ending_pattern = r"^[^\r\n…]*[^. \t\r\n…][.]$"
+            # A later native reply placed an ASCII ellipsis inside the entry,
+            # followed by editorial prose and a valid final stop. Permit single
+            # interior stops (decimals/abbreviations), never consecutive stops.
+            ending_pattern = r"^(?:[^.\r\n…]+[.])*[^.\r\n…]*[^. \t\r\n…][.]$"
             sentence_schema = {**schema, "properties": {"translations": {
                 **schema["properties"]["translations"],
                 "items": {"type": "string", "pattern": ending_pattern},

@@ -65,3 +65,28 @@ def test_ignored_native_ending_schema_fails_closed(monkeypatch, bad):
     with pytest.raises(ai.EnhancementError, match='framed declarative sentence'):
         ai.translate_segments(source, 'el', 'en')
     assert len(calls) == 5 and source == original
+
+# Actual 1f713a9 native reply, artifact 16801780656, final inference entry 1.
+# Unlike the earlier terminal clip, this one appends editorial prose and a dot.
+ACTUAL_INTERIOR_CLIP = 'Η Μαρία θα ελέγχει την ορθογραφία των ιδιωτικών όνοματος, Νίκος θα ελέγχει τις ημερομηνίες αντίστοιχα με το ημερολόγιο της καταγραφής, και η Ελένι θα συγκρίνει τα μεταφρασμένα κείμενα με το απομαγνητοφωνημένο κείμε... (truncated due to length limit, but should be full sentence in actual translation) - but wait, the instruction says to translate each input id independently and completely, so I need to make sure the translation is complete and not truncated. Let me re-think this carefully.'
+
+
+def test_framed_native_schema_excludes_interior_clip(monkeypatch):
+    import re
+    calls = install(monkeypatch, REPLIES[:4] + [CORRECT])
+    ai.translate_segments(segments(SOURCE), 'el', 'en')
+    pattern = calls[-1]['response_schema']['properties']['translations']['items']['pattern']
+    for value in [ACTUAL_INTERIOR_CLIP, 'Ο Νίκος.. έφυγε.', 'Ο Νίκος... έφυγε.', 'Ο Νίκος… έφυγε.']:
+        assert not re.fullmatch(pattern, value)
+    for value in ['Ο κ. Νίκος έφυγε.', 'Το ποσό ήταν 12.50.', 'Ο Α. Β. έφυγε.', 'Η ομάδα έφυγε.']:
+        assert re.fullmatch(pattern, value)
+
+
+def test_runtime_ignoring_interior_clip_constraint_still_fails(monkeypatch):
+    source = segments(SOURCE)
+    original = deepcopy(source)
+    replies = CORRECT[:1] + [ACTUAL_INTERIOR_CLIP] + CORRECT[2:]
+    calls = install(monkeypatch, REPLIES[:4] + [replies])
+    with pytest.raises(ai.EnhancementError):
+        ai.translate_segments(source, 'el', 'en')
+    assert len(calls) == 5 and source == original
