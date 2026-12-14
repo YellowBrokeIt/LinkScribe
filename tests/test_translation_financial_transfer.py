@@ -7,6 +7,13 @@ from test_translation_clipped_satoshi_unit import SOURCE, ACTUAL, REFERENCE, seg
 # Exact response from native unit retry in artifact 16766740035.
 OBSERVED = 'Η απόδειξη δείχνει €12,50 για 2 προϊόντα. Η αποχώρηση είναι 5.000 sats, όχι 500 sats.'
 HINT = 'Financial transfer means'
+# Actual 1ea6492 reply after a semantic-only defect, artifact 16817846448.
+NATIVE_FIRST = ['Η απόδειξη δείχνει €12,50 για 2 αντικείμενα. Η αποχώρηση είναι 5.000 sats, όχι 500 sats.',
+                'Η σημείωση αναφέρει Βιτκόιν. Δεν λέει ότι οι ευρώ και οι sats είναι η ίδια μονάδα.']
+NATIVE_RETRY = 'Η απόδειξη δείχνει €12,50 για 2 προϊόντα. Η μεταφορά είναι 5.000 sats, όχι 500 s. '
+# Synthetic success, not an actual model response.
+PROTECTED = 'Η απόδειξη δείχνει [[LSAMT_A]] για 2 είδη. Η ξεχωριστή μεταφορά είναι [[LSAMT_B]], όχι [[LSAMT_C]].'
+
 
 
 def test_actual_unit_recovery_does_not_certify_wrong_transaction(monkeypatch):
@@ -23,10 +30,10 @@ def test_actual_unit_recovery_does_not_certify_wrong_transaction(monkeypatch):
 def test_semantic_only_defect_retries_complete_entry_once(monkeypatch):
     original = segments(SOURCE)
     before = deepcopy(original)
-    calls, controls = install(monkeypatch, [[OBSERVED, ACTUAL[1]], [REFERENCE]])
+    calls, controls = install(monkeypatch, [[OBSERVED, ACTUAL[1]], [PROTECTED]])
     assert ai.translate_segments(original, 'el', 'en') == segments([REFERENCE, ACTUAL[1]])
     assert original == before and len(calls) == 2 and controls
-    assert calls[1]['messages'][1] == {'role': 'user', 'content': SOURCE[0]}
+    assert calls[1]['messages'][1] == {'role': 'user', 'content': 'The receipt shows [[LSAMT_A]] for 2 items. The separate transfer is [[LSAMT_B]], not [[LSAMT_C]].'}
     assert HINT in calls[1]['messages'][0]['content']
     assert calls[1]['format']['properties']['translations']['maxItems'] == 1
     assert calls[0]['options'] == calls[1]['options']
@@ -35,7 +42,7 @@ def test_semantic_only_defect_retries_complete_entry_once(monkeypatch):
 def test_persistent_mistranslation_cannot_consume_second_retry(monkeypatch):
     original = segments(SOURCE)
     before = deepcopy(original)
-    calls, _ = install(monkeypatch, [[OBSERVED, ACTUAL[1]], [OBSERVED]])
+    calls, _ = install(monkeypatch, [[OBSERVED, ACTUAL[1]], [PROTECTED.replace('μεταφορά', 'αποχώρηση')]])
     with pytest.raises(ai.EnhancementError, match='financial transfer into a departure'):
         ai.translate_segments(original, 'el', 'en')
     assert original == before and len(calls) == 2
@@ -89,3 +96,27 @@ def test_correct_first_reply_no_extra_call(monkeypatch):
     calls, _ = install(monkeypatch, [[REFERENCE, ACTUAL[1]]])
     assert ai.translate_segments(segments(SOURCE), 'el', 'en') == segments([REFERENCE, ACTUAL[1]])
     assert len(calls) == 1
+
+
+def test_native_semantic_retry_unit_loss_now_uses_bounded_marker_schema(monkeypatch):
+    original = segments(SOURCE)
+    before = deepcopy(original)
+    calls, controls = install(monkeypatch, [NATIVE_FIRST, [NATIVE_RETRY]])
+    with pytest.raises(ai.EnhancementError, match='possibly truncated marker context'):
+        ai.translate_segments(original, 'el', 'en')
+    assert original == before and len(calls) == 2 and controls
+    spec = calls[1]['format']['properties']['translations']['items']
+    assert '{0,' in spec['pattern']
+
+
+def test_native_first_reply_with_synthetic_protected_recovery(monkeypatch):
+    calls, _ = install(monkeypatch, [NATIVE_FIRST, [PROTECTED]])
+    assert ai.translate_segments(segments(SOURCE), 'el', 'en') == segments([REFERENCE, NATIVE_FIRST[1]])
+    assert len(calls) == 2
+
+
+def test_single_currency_transfer_preserves_raw_retry(monkeypatch):
+    source = segments(['The transfer was $50.'])
+    calls, _ = install(monkeypatch, [['Η αποχώρηση ήταν $50.'], ['Η μεταφορά ήταν $50.']])
+    assert ai.translate_segments(source, 'el', 'en') == segments(['Η μεταφορά ήταν $50.'])
+    assert calls[1]['messages'][1]['content'] == source[0]['text']

@@ -36,12 +36,14 @@ def test_synthetic_success_preserves_all_original_data(monkeypatch):
 
 
 def test_unprotected_transfer_retry_uses_positive_gloss(monkeypatch):
-    wrong = 'Η απόδειξη δείχνει €12,50 για 2 προϊόντα. Η αποχώρηση είναι 5.000 sats, όχι 500 sats.'
-    calls, _ = install(monkeypatch, [[wrong, ACTUAL[0][1]], [REFERENCE]])
-    assert ai.translate_segments(segments(SOURCE), 'el', 'en') == segments([REFERENCE, ACTUAL[0][1]])
+    source = 'The transfer was 500 sats.'
+    wrong = 'Η αποχώρηση ήταν 500 sats.'
+    correct = 'Η μεταφορά ήταν 500 sats.'
+    calls, _ = install(monkeypatch, [[wrong], [correct]])
+    assert ai.translate_segments(segments([source]), 'el', 'en') == segments([correct])
     assert 'αποχώρηση' not in calls[1]['messages'][0]['content']
     assert 'LSAMT' not in calls[1]['messages'][0]['content']
-    assert calls[1]['messages'][1]['content'] == SOURCE[0]
+    assert calls[1]['messages'][1]['content'] == source
 
 
 def test_nonfinancial_context_unchanged():

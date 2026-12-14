@@ -4135,8 +4135,24 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                         cores, translated, {affected}, source, target))):
                 raise _financial_transfer_error()
             retry_used = True
+            # A native semantic-only recovery corrected the transaction verb
+            # but clipped one of two previously intact satoshi units. Reuse
+            # the finite marker route for short, safely bindable contrasts.
+            # Keep unrelated single-amount or unsupported sources on the raw route.
+            signature = _financial_value_signature(core, source, explicit_only=True)
+            distinct_sats = {value for unit, _, value in signature if unit == "satoshi"}
+            protect = False
+            if len(core) <= 200 and len(distinct_sats) == 2 and not any(char in core for char in "[]"):
+                bound = _protect_financial_amounts([core], [True], source, target)
+                if bound is not None:
+                    entries = bound[1][0]
+                    covered = Counter()
+                    for _, amount in entries:
+                        covered.update(_financial_value_signature(amount, target, explicit_only=False))
+                    protect = 1 <= len(entries) <= 4 and covered == signature
             translated[affected] = _retry_clipped_satoshi_unit(
-                core, source, target, request_context([core], financial_recovery=True), unit_clip=False)
+                core, source, target, request_context([core], financial_recovery=True),
+                unit_clip=False, protect_amounts=protect)
         acknowledgement_indices = [i for i, (before, after) in enumerate(zip(cores, translated))
                                    if _acknowledgement_substituted(before, after, source, target)]
         if acknowledgement_indices:
