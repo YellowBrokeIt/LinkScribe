@@ -877,10 +877,18 @@ def _retry_clipped_satoshi_unit(core: str, source, target, context: str, *, unit
         (user_text,), ledger = protected
         task += (" Translate each source sentence exactly once; do not append a second version or a correction. "
                  + _financial_marker_guidance(ledger, target))
+    item_schema = {"type": "string"}
+    if ledger is not None and not any(char in core for char in "[]"):
+        # Only the actual ledger may introduce brackets. Leave legitimate
+        # source brackets to the prior validator-only route. All restore and
+        # translation checks remain independently enforced.
+        gap = r"[^\[\]]*"
+        item_schema["pattern"] = "^" + gap + gap.join(
+            re.escape(marker) for marker, _ in ledger[0]) + gap + "$"
     response = _ollama({"task": "translation", "messages": [
         {"role": "system", "content": task}, {"role": "user", "content": user_text},
     ], "response_schema": {"type": "object", "properties": {"translations": {
-        "type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 1,
+        "type": "array", "items": item_schema, "minItems": 1, "maxItems": 1,
     }}, "required": ["translations"], "additionalProperties": False}})
     replies = response.get("translations") if isinstance(response, dict) else None
     if (not isinstance(replies, list) or len(replies) != 1
