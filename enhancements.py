@@ -2364,6 +2364,22 @@ def _translation_context_guidance(segments: list[dict[str, Any]], source: str | 
     ]
     guidance: list[str] = []
     if (source, target) == ("en", "el"):
+        if any(_INTERVIEW_NOUNS["en"].search(text) and re.search(
+                r"\b(?:the|a|an|this|that|our|their|team|archive|planning|committee|group|review|community)\s+meetings?\b|\breview sessions?\b",
+                text) for text in normalized):
+            guidance.append(
+                "Meeting/interview distinction: a group meeting is συνάντηση or συνεδρίαση; "
+                "a review session is συνεδρία ελέγχου; an interview is συνέντευξη. "
+                "Keep these separate events, especially their opening, closing and schedules. "
+            )
+        if any(re.search(
+                r"\breceipts?\s+(?:(?:shows?|showing|lists?|listing)\s+(?:[€$£]|\d)|"
+                r"for\s+(?:(?:the|a|an)\s+)?(?:purchases?|payments?|expenses?)\b)",
+                text) for text in normalized):
+            guidance.append(
+                "Financial receipt means απόδειξη (document proving a purchase or payment), "
+                "not παραλαβή or επιστολή. Keep its recorded amount and the purpose of the payment. "
+            )
         if any(_SPEAKER_NAME.search(text) and not _MUSIC_CONTEXT.search(text) for text in normalized):
             guidance.append(
                 "Speaker-name distinction: the name of a person speaking is όνομα ομιλητή "
