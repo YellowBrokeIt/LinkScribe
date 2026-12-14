@@ -3386,15 +3386,22 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
             translated = request(messages)
         else:
             parts, separators = sentence_frame
+            # The source frame contains only complete, unquoted declarative
+            # sentences. Native normal-stop replies have repeatedly ended one
+            # of these entries mid-word with an ellipsis. Constrain the native
+            # grammar to complete full-stop endings, without another request.
+            ending_pattern = r"^[^\r\n…]*[^. \t\r\n…][.]$"
             sentence_schema = {**schema, "properties": {"translations": {
                 **schema["properties"]["translations"],
+                "items": {"type": "string", "pattern": ending_pattern},
                 "minItems": len(parts), "maxItems": len(parts),
             }}}
             sentence_messages = [
                 {"role": "system", "content": messages[0]["content"] +
                  " All entries are consecutive sentences of one paragraph. Use surrounding "
                  "sentences for context, but translate each sentence completely in its own entry. "
-                 "Do not move text between entries."},
+                 "Do not move text between entries. Finish each complete declarative sentence "
+                 "with a single full stop, never an ellipsis or a clipped word."},
                 {"role": "user", "content": f"Translate each text into {target_name}. Keep all content, never summarize. JSON input: {_translation_json(parts)}"},
             ]
             response = _ollama({"task": "translation", "messages": sentence_messages,
@@ -3410,6 +3417,11 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                 if re.search(r"(?<=[^\W\d_])(?:\.{3,}|…)\s*$", after):
                     raise EnhancementError(
                         "The translation returned an apparently clipped sentence. "
+                        "It was not saved as a completed translation; the original transcript remains available."
+                    )
+                if not re.fullmatch(ending_pattern, after.strip()):
+                    raise EnhancementError(
+                        "The translation did not finish a framed declarative sentence with a full stop. "
                         "It was not saved as a completed translation; the original transcript remains available."
                     )
                 _translation_result([{"text": before}], [{"text": after}], source, target)
