@@ -204,7 +204,7 @@ TRUNCATED_ANNOTATED_COPY = ('The next discussion concerned a receipt showing €
     'A separate donation was 3000 sats, not ... (truncated)')
 
 
-@pytest.mark.parametrize('outcome', ['success', 'repeat', 'wrong_number'])
+@pytest.mark.parametrize('outcome', ['success', 'repeat', 'wrong_number', 'later_wrong_interview', 'later_collapsed'])
 def test_annotated_copied_paragraph_uses_existing_raw_retry(monkeypatch, outcome):
     source = deepcopy(CASE['segments'])
     before = deepcopy(source)
@@ -225,6 +225,23 @@ def test_annotated_copied_paragraph_uses_existing_raw_retry(monkeypatch, outcome
                 return {'translations': [expected[2].replace('3000', '4000')]}
             return {'translations': [expected[2]]}
         items = json.loads(wire.split('JSON input: ', 1)[1])
+        if len(calls) == 5:
+            # The raw retry was consumed by the third paragraph. The next
+            # publication paragraph now uses four entries in its existing
+            # request; assert the full source, order and unchanged budget.
+            assert outcome in {'success', 'later_wrong_interview', 'later_collapsed'}
+            assert [item['id'] for item in items] == list(range(4))
+            assert [item['text'] for item in items] == [part + '.' for part in originals[3][:-1].split('. ')]
+            assert payload['response_schema']['properties']['translations']['minItems'] == 4
+            assert payload['response_schema']['properties']['translations']['maxItems'] == 4
+            assert len(wire.split('JSON input: ', 1)[1].encode('utf-8')) <= ai.MAX_JSON_TRANSLATION_INPUT_BYTES
+            translated = [part + '.' for part in expected[3][:-1].split('. ')]
+            if outcome == 'later_wrong_interview':
+                translated[-1] = translated[-1].replace('συνέντευξη', 'επιστολή')
+            if outcome == 'later_collapsed':
+                translated[1] = 'Ονόματα.'
+                translated[3] = 'Άδεια.'
+            return {'translations': translated}
         assert len(items) == 1
         text = items[0]['text']
         if len(calls) == 3:
@@ -238,6 +255,11 @@ def test_annotated_copied_paragraph_uses_existing_raw_retry(monkeypatch, outcome
     if outcome == 'success':
         assert ai.translate_segments(source, 'el', 'en') == [{**source[0], 'text': CASE['reference_translations'][0]}]
         assert len(calls) == 9
+    elif outcome in {'later_wrong_interview', 'later_collapsed'}:
+        match = 'interview' if outcome == 'later_wrong_interview' else 'collapsed|substantial|incomplete'
+        with pytest.raises(ai.EnhancementError, match=match):
+            ai.translate_segments(source, 'el', 'en')
+        assert len(calls) == 5
     else:
         with pytest.raises(ai.EnhancementError, match='substantially unchanged|numeric value'):
             ai.translate_segments(source, 'el', 'en')
