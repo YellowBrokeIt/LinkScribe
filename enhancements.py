@@ -3055,12 +3055,11 @@ def _check_duration_sentence_process(before, after, process_hint):
         )
 
 
-def _duration_sentence_parts(core: str, source: str):
-    """Split only unambiguous complete declarative sentences for a duration retry.
+def _complete_declarative_parts(core: str, source: str):
+    """Split only unambiguous complete declarative sentences within request limits.
 
     Keep every source character and the original separators. Quotes, questions,
-    abbreviations, paragraph boundaries and unsupported shapes retain the old
-    retry. The ordinary serialized byte/item limits apply to the extra entries.
+    abbreviations, paragraph boundaries and unsupported shapes remain intact.
     """
     if source not in {"en", "el"} or re.search(r'[\r\n\x27"“”«»‘’!?;;…]', core):
         return None
@@ -3078,10 +3077,42 @@ def _duration_sentence_parts(core: str, source: str):
         if (token.casefold() in _TRANSLATION_ABBREVIATIONS
                 or (len(token.rstrip(".")) == 1 and token.rstrip(".").isupper())):
             return None
-    if (not any(_duration_pairs(_normalized_duration_text(part), source) for part in parts)
-            or len(_translation_json(parts).encode("utf-8")) > MAX_JSON_TRANSLATION_INPUT_BYTES):
+    if len(_translation_json(parts).encode("utf-8")) > MAX_JSON_TRANSLATION_INPUT_BYTES:
         return None
     return parts, separators
+
+
+def _duration_sentence_parts(core: str, source: str):
+    split = _complete_declarative_parts(core, source)
+    if split is None or not any(_duration_pairs(_normalized_duration_text(part), source)
+                                for part in split[0]):
+        return None
+    return split
+
+
+def _spent_interview_sentence_parts(core: str, source: str, target: str):
+    """Conservative alternate framing after the one shared retry is spent.
+
+    A native dense paragraph replaced the explicitly released interview with
+    a letter even with both terminology hints present. Keep the whole paragraph
+    in one request, but give each sentence its own response position. Restrict
+    this to plain, unambiguous publication prose; mixed objects, quotes,
+    references and other complex inputs keep the existing path.
+    """
+    if (source, target) != ("en", "el"):
+        return None
+    normalized = _normalized_duration_text(core)
+    if (not _INTERVIEW_PUBLISHED[source].search(normalized)
+            or _INTERVIEW_CONFLICTS[source].search(normalized)
+            or _INTERVIEW_PUBLICATION_AMBIGUOUS[source].search(normalized)
+            or _TRANSLATION_REFERENCE_CODE.search(core) or any(c.isnumeric() for c in core)
+            or "[[" in core or "]]" in core):
+        return None
+    split = _complete_declarative_parts(core, source)
+    if split is None or sum(bool(_INTERVIEW_PUBLISHED[source].search(_normalized_duration_text(p)))
+                            for p in split[0]) != 1:
+        return None
+    return split
 
 
 def _check_duration_recovery(translated, required, target):
@@ -3277,7 +3308,40 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                 )},
                 {"role": "user", "content": f"Translate each text into {target_name}. Keep all content, never summarize. JSON input: {_translation_json(protected)}"},
             ]
-        translated = request(messages)
+        sentence_frame = (_spent_interview_sentence_parts(cores[0], source, target)
+                          if retry_used and len(batch) == 1 and batch[0][-1]
+                          and len(cores[0].encode("utf-8")) >= DENSE_TRANSLATION_PARAGRAPH_BYTES
+                          and proactive is None else None)
+        if sentence_frame is None:
+            translated = request(messages)
+        else:
+            parts, separators = sentence_frame
+            sentence_schema = {**schema, "properties": {"translations": {
+                **schema["properties"]["translations"],
+                "minItems": len(parts), "maxItems": len(parts),
+            }}}
+            sentence_messages = [
+                {"role": "system", "content": messages[0]["content"] +
+                 " All entries are consecutive sentences of one paragraph. Use surrounding "
+                 "sentences for context, but translate each sentence completely in its own entry. "
+                 "Do not move text between entries."},
+                {"role": "user", "content": f"Translate each text into {target_name}. Keep all content, never summarize. JSON input: {_translation_json(parts)}"},
+            ]
+            response = _ollama({"task": "translation", "messages": sentence_messages,
+                                "response_schema": sentence_schema})
+            replies = response.get("translations") if isinstance(response, dict) else None
+            if (not isinstance(replies, list) or len(replies) != len(parts)
+                    or any(not isinstance(x, str) or not x.strip() for x in replies)):
+                raise EnhancementError("Ollama could not return the expected number of translations. Try a better language model.")
+            for before, after in zip(parts, replies):
+                _validate_translation_text(after)
+                _translation_result([{"text": before}], [{"text": after}], source, target)
+            _translation_result([{"text": p} for p in parts], [{"text": p} for p in replies], source, target)
+            joined = replies[0].strip()
+            for separator, reply in zip(separators, replies[1:]):
+                joined += separator + reply.strip()
+            _translation_result([{"text": cores[0]}], [{"text": joined}], source, target)
+            translated = [joined]
         if proactive is not None:
             if proactive_name is not None:
                 name_marker = proactive_name_ledger[0][0][0]
