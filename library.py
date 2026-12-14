@@ -103,8 +103,11 @@ def _read_processing_metadata(raw: Any) -> dict[str, Any]:
                 damaged = True
                 continue
             try:
-                warning.encode("utf-8")
-            except UnicodeError:
+                # Validate each entry against the same bounds as the batch
+                # warning reader before validating the complete metadata.
+                # One oversized warning must not discard healthy warnings.
+                _processing_metadata_json({"warnings": [warning]})
+            except ValueError:
                 damaged = True
             else:
                 valid.append(warning)
