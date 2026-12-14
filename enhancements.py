@@ -176,6 +176,16 @@ def local_ollama_json(path: str, payload: dict[str, Any] | None = None,
         with connection.getresponse() as result:
             if not 200 <= result.status < 300:
                 raise urllib.error.HTTPError(url + path, result.status, result.reason, result.headers, None)
+            # HTTPConnection tolerates ambiguous framing and invalid lengths
+            # by falling back to an EOF-delimited read. Require one supported
+            # framing mode before admitting the model or cleanup response.
+            lengths = result.headers.get_all("Content-Length", [])
+            transfers = result.headers.get_all("Transfer-Encoding", [])
+            if (len(lengths) > 1 or len(transfers) > 1 or (lengths and transfers)
+                    or (lengths and not re.fullmatch(r"[0-9]+", lengths[0]))
+                    or (transfers and transfers[0].lower() != "chunked")
+                    or (lengths and result.length is None)):
+                raise ValueError("Ollama returned ambiguous or invalid HTTP framing.")
             if result.length is not None and result.length > MAX_OLLAMA_RESPONSE_BYTES:
                 raise EnhancementError("Ollama returned an oversized response. Try a smaller task.")
             raw = result.read(MAX_OLLAMA_RESPONSE_BYTES + 1)
@@ -187,7 +197,12 @@ def local_ollama_json(path: str, payload: dict[str, Any] | None = None,
             # closes before its declared Content-Length. Never admit that.
             if result.length not in (None, 0):
                 raise ValueError("Ollama returned an incomplete HTTP response.")
-        return json.loads(raw)
+        # The outer daemon envelope controls completion and cleanup. Apply
+        # the same strict object admission used for generated JSON content.
+        try:
+            return _strict_model_json(raw)
+        except RecursionError as exc:
+            raise ValueError("Ollama returned excessively nested JSON.") from exc
     except (OSError, http.client.HTTPException) as exc:
         if time.monotonic() >= deadline:
             raise TimeoutError("Local Ollama request deadline expired.") from exc
@@ -202,7 +217,7 @@ def local_ollama_json(path: str, payload: dict[str, Any] | None = None,
             watchdog.join()
 
 
-def _strict_model_json(content: str) -> dict[str, Any]:
+def _strict_model_json(content: str | bytes) -> dict[str, Any]:
     """Reject ambiguous objects and non-standard numbers in model output."""
     def object_from_pairs(pairs):
         result = {}
