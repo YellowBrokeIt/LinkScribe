@@ -8,13 +8,17 @@ from collections import Counter
 from contextlib import contextmanager
 from contextvars import ContextVar
 from decimal import Decimal, InvalidOperation
+import http.client
 import json
 import os
 import re
 from pathlib import Path
+import socket
+import threading
+import time
 import unicodedata
 import urllib.error
-import urllib.request
+from urllib.parse import urlsplit
 from functools import lru_cache
 from typing import Any
 
@@ -92,12 +96,6 @@ def _ollama_phase(task: str):
             print("[LinkScribe] Local model cleanup did not complete; the model may remain loaded.")
 
 
-class _NoOllamaRedirects(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        # A local service must not redirect transcript requests to another host.
-        return None
-
-
 def _ollama_url() -> str:
     url = os.getenv("LINKSCRIBE_OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
     # A remote Ollama service is deliberately out of scope: no accidental text leakage.
@@ -146,18 +144,62 @@ def translation_backend() -> str:
 
 def local_ollama_json(path: str, payload: dict[str, Any] | None = None,
                       timeout: float = 1.5) -> Any:
-    """Read bounded JSON directly from loopback, without proxies or redirects."""
+    """Read bounded JSON directly from loopback, with a total I/O deadline."""
     if path not in {"/api/chat", "/api/tags", "/api/version"}:
         raise ValueError("Unsupported local Ollama endpoint.")
     url = _ollama_url()
+    endpoint = urlsplit(url)
     body = json.dumps(payload).encode("utf-8") if payload is not None else None
-    request = urllib.request.Request(url + path, body, {"Content-Type": "application/json"})
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoOllamaRedirects())
-    with opener.open(request, timeout=timeout) as result:
-        raw = result.read(MAX_OLLAMA_RESPONSE_BYTES + 1)
-    if len(raw) > MAX_OLLAMA_RESPONSE_BYTES:
-        raise EnhancementError("Ollama returned an oversized response. Try a smaller task.")
-    return json.loads(raw)
+    deadline = time.monotonic() + timeout
+    # No proxy, redirect, or pooled connection. Own the socket before sending
+    # anything so a peer cannot keep a worker busy by dripping response bytes.
+    connection = http.client.HTTPConnection(endpoint.hostname, endpoint.port, timeout=timeout)
+    watchdog = None
+    try:
+        connection.connect()
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Local Ollama request deadline expired.")
+        peer = connection.sock
+
+        def expire():
+            try:
+                peer.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass  # The response may already have closed this socket.
+
+        watchdog = threading.Timer(remaining, expire)
+        watchdog.daemon = True
+        watchdog.start()
+        connection.request("POST" if payload is not None else "GET", path, body=body,
+                           headers={"Content-Type": "application/json", "Connection": "close"})
+        with connection.getresponse() as result:
+            if not 200 <= result.status < 300:
+                raise urllib.error.HTTPError(url + path, result.status, result.reason, result.headers, None)
+            if result.length is not None and result.length > MAX_OLLAMA_RESPONSE_BYTES:
+                raise EnhancementError("Ollama returned an oversized response. Try a smaller task.")
+            raw = result.read(MAX_OLLAMA_RESPONSE_BYTES + 1)
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Local Ollama request deadline expired.")
+            if len(raw) > MAX_OLLAMA_RESPONSE_BYTES:
+                raise EnhancementError("Ollama returned an oversized response. Try a smaller task.")
+            # A bounded read can return a valid JSON prefix even if the peer
+            # closes before its declared Content-Length. Never admit that.
+            if result.length not in (None, 0):
+                raise ValueError("Ollama returned an incomplete HTTP response.")
+        return json.loads(raw)
+    except (OSError, http.client.HTTPException) as exc:
+        if time.monotonic() >= deadline:
+            raise TimeoutError("Local Ollama request deadline expired.") from exc
+        if isinstance(exc, OSError):
+            raise
+        raise ValueError("Ollama returned an invalid HTTP response.") from exc
+    finally:
+        if watchdog is not None:
+            watchdog.cancel()
+        connection.close()
+        if watchdog is not None:
+            watchdog.join()
 
 
 def _strict_model_json(content: str) -> dict[str, Any]:
