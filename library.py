@@ -524,6 +524,17 @@ def _search_key(value: str | None) -> str | None:
     return unicodedata.normalize("NFC", unicodedata.normalize("NFD", value).casefold())
 
 
+# Modern Greek keyboards often omit tonos, especially in capitalized queries.
+# Fold only modern Greek tonos; preserve diaeresis and non-Greek accents.
+_GREEK_TONOS = str.maketrans("άέήίόύώΐΰ", "αεηιουωϊϋ")
+_GREEK_SEARCH_LETTERS = frozenset("αβγδεζηθικλμνξοπρστυφχψωϊϋ")
+
+
+def _greek_unaccented_search_key(value: str | None) -> str | None:
+    key = _search_key(value)
+    return key.translate(_GREEK_TONOS) if key is not None else None
+
+
 def list_page(query: str = "", limit: int = 50, *, before: tuple[float, str] | None = None) -> dict[str, Any]:
     """Seek through a stable descending order, including equal creation times."""
     limit = min(max(int(limit), 1), 100)
@@ -546,8 +557,14 @@ def list_page(query: str = "", limit: int = 50, *, before: tuple[float, str] | N
                         for field in _CORE_TEXT_FIELDS)
         if query:
             # SQLite LIKE folds ASCII only; preserve literal Unicode search.
-            connection.create_function("linkscribe_search_key", 1, _search_key, deterministic=True)
             term = _search_key(query)
+            # Unaccented modern Greek queries also find accented spelling.
+            # An explicitly accented query remains exact (πότε vs ποτέ).
+            search_key = _search_key
+            if (term == term.translate(_GREEK_TONOS)
+                    and any(letter in _GREEK_SEARCH_LETTERS for letter in term)):
+                search_key = _greek_unaccented_search_key
+            connection.create_function("linkscribe_search_key", 1, search_key, deterministic=True)
             clauses.append(f"(instr(linkscribe_search_key({title}), ?) > 0 OR instr(linkscribe_search_key({plain}), ?) > 0)")
             parameters.extend((term, term))
         created = _timestamp_sql("created_at")
