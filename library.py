@@ -526,13 +526,22 @@ def _search_key(value: str | None) -> str | None:
 
 # Modern Greek keyboards often omit tonos, especially in capitalized queries.
 # Fold only modern Greek tonos; preserve diaeresis and non-Greek accents.
-_GREEK_TONOS = str.maketrans("άέήίόύώΐΰ", "αεηιουωϊϋ")
+_GREEK_TONOS_PAIRS = tuple(zip("άέήίόύώΐΰ", "αεηιουωϊϋ"))
+_GREEK_TONOS = dict((ord(accented), ord(plain)) for accented, plain in _GREEK_TONOS_PAIRS)
 _GREEK_SEARCH_LETTERS = frozenset("αβγδεζηθικλμνξοπρστυφχψωϊϋ")
 
 
 def _greek_unaccented_search_key(value: str | None) -> str | None:
     key = _search_key(value)
-    return key.translate(_GREEK_TONOS) if key is not None else None
+    if key is None or key.isascii():
+        return key
+    # Non-ASCII str.translate visits every code point through its mapping.
+    # These nine disjoint single-character replacements have the same
+    # semantics but use the interpreter's fast native string searches.
+    # No replacement can introduce another accented source character.
+    for accented, plain in _GREEK_TONOS_PAIRS:
+        key = key.replace(accented, plain)
+    return key
 
 
 def list_page(query: str = "", limit: int = 50, *, before: tuple[float, str] | None = None) -> dict[str, Any]:
