@@ -270,10 +270,14 @@ def regular_note_at_unfinished_limit(note):
                 tuple('.!?;…;。！？؟؛।॥')))
 
 
-def expected_english_fact_schema(phase):
+def expected_english_fact_schema(phase, source_text=None):
     properties = {"notes": {"type": "array", "minItems": 1, "maxItems": 3,
                             "items": {"type": "string", "minLength": 1, "maxLength": 138,
                                       "pattern": "^(.{1,136}|[^;\\n]{137})[.!?]$"}}}
+    if source_text is not None and not any(
+            0x3400 <= ord(ch) <= 0x4DBF or 0x4E00 <= ord(ch) <= 0x9FFF or 0xF900 <= ord(ch) <= 0xFAFF
+            for ch in unicodedata.normalize("NFKC", source_text)):
+        properties["notes"]["items"]["pattern"] = r"^([^㐀-䶿一-鿿豈-﫿\n]{1,136}|[^;㐀-䶿一-鿿豈-﫿\n]{137})[.!?]$"
     if phase == "map":
         properties["chapter_title"] = {"type": "string", "minLength": 1, "maxLength": 120}
     return {"type": "object", "properties": properties,
@@ -301,7 +305,7 @@ def observed_english_fact_note(event):
     phase = event.get("phase")
     request = event["request"]
     response = event["response_json"]
-    if (phase not in {"map", "reduce"} or request.get("format") != expected_english_fact_schema(phase)
+    if (phase not in {"map", "reduce"} or request.get("format") != expected_english_fact_schema(phase, request["messages"][-1]["content"])
             or request.get("options", {}).get("num_predict") != 384
             or not event.get("response_evidence_available") or response.get("done") is not True
             or response.get("done_reason") == "length"):
@@ -916,7 +920,7 @@ def effective_summary_requests(case, requests, chunks=None):
                 return None
             following = inference[index + 1]
             expected = deepcopy(request)
-            expected["format"] = expected_english_fact_schema(phase)
+            expected["format"] = expected_english_fact_schema(phase, request["messages"][-1]["content"])
             messages = expected.get("messages")
             if (not isinstance(messages, list) or len(messages) != 2
                     or not all(isinstance(message, dict) for message in messages)
@@ -1360,7 +1364,7 @@ def synthesis_inputs_preserved(chunks, effective):
             if len(candidate.encode("utf-8")) <= budget:
                 joined = candidate
                 whole_closing = True
-        if whole_closing and any(event["request"].get("format") == expected_english_fact_schema(event["phase"])
+        if whole_closing and any(event["request"].get("format") == expected_english_fact_schema(event["phase"], event["request"]["messages"][-1]["content"])
                                  for event in effective[:cursor] if event["phase"] in {"map", "reduce"}):
             # Independently reconstruct the complete earlier count contrast.
             # The exact existing notes and closing evidence remain mandatory.
@@ -1421,7 +1425,7 @@ def english_source_excerpt_projection_preserved(case, chunks, effective, summary
         if event.get("phase") != "synthesis":
             return True
         if not any(item["phase"] in {"map", "reduce"}
-                   and item["request"].get("format") == expected_english_fact_schema(item["phase"])
+                   and item["request"].get("format") == expected_english_fact_schema(item["phase"], item["request"]["messages"][-1]["content"])
                    for item in effective[:-1]):
             return True
         if not synthesis_inputs_preserved(chunks, effective):

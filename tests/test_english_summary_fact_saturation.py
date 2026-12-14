@@ -52,7 +52,7 @@ def test_exact_native_saturation_rejected_before_synthesis(monkeypatch, notes):
         prior = deepcopy(request)
         if i == 1:
             items = prior['format']['properties']['notes']['items']
-            assert items['pattern'] == r'^(.{1,136}|[^;\n]{137})[.!?]$'
+            assert items['pattern'] == qa.expected_english_fact_schema('map', request['messages'][-1]['content'])['properties']['notes']['items']['pattern']
             items['pattern'] = r'^.{1,137}[.!?]$'
         assert digest(prior) == HASHES[i]
         response = result(notes=REGULAR if i == 0 else notes, chapter_title=TITLE)
@@ -77,7 +77,7 @@ def test_complete_boundary_and_independent_evaluator(chapter, length, packed):
     fact = ('x; ' if packed else 'xxx') + 'x' * (length - 4) + '.'
     fields = {'notes': [fact], **({'chapter_title': TITLE} if chapter else {})}
     phase = 'map' if chapter else 'reduce'
-    event = {'phase': phase, 'request': {'format': qa.expected_english_fact_schema(phase),
+    event = {'phase': phase, 'request': {'format': qa.expected_english_fact_schema(phase, 'Source.'),
              'options': {'num_predict': 384}, 'messages': [
                  {'role': 'system', 'content': qa.expected_english_fact_prompt(phase)},
                  {'role': 'user', 'content': 'Source.'}]},

@@ -4431,7 +4431,7 @@ def summarize_segments(segments: list[dict[str, Any]],
                 schema["properties"]["notes"]["enum"] = list(choices)
                 request_system = _greek_extractive_map_prompt(choices)
             if fact_mode:
-                schema = _english_fact_note_schema(include_chapter=include_chapter)
+                schema = _english_fact_note_schema(include_chapter=include_chapter, source_text=text)
                 request_system = _english_fact_note_prompt(include_chapter=include_chapter)
             response = summary_call(request_system, text, response_schema=schema,
                                      num_predict=MAX_SUMMARY_INTERMEDIATE_PREDICT)
@@ -5877,7 +5877,7 @@ def _greek_reduction_fact_note(response: Any, *, recompress: bool = False) -> di
     return {"notes": " ".join(fact.strip() for fact in facts)}
 
 
-def _english_fact_note_schema(*, include_chapter: bool) -> dict[str, Any]:
+def _english_fact_note_schema(*, include_chapter: bool, source_text: str | None = None) -> dict[str, Any]:
     schema = _summary_note_schema(include_chapter=include_chapter)
     # The native grammar previously allowed a semicolon-packed sentence to
     # consume the entire 138-character slot and manufacture a clipped ending.
@@ -5888,6 +5888,17 @@ def _english_fact_note_schema(*, include_chapter: bool) -> dict[str, Any]:
         "items": {"type": "string", "minLength": 1, "maxLength": 138,
                   "pattern": "^(.{1,136}|[^;\\n]{137})[.!?]$"},
     }
+    # The existing script guard rejected recurring Han text in these English
+    # facts, even after the only recovery request had been spent. Prevent the
+    # observed BMP ideograph ranges at generation time when absent from the
+    # request. Preserve exact-source multilingual names/quotations by keeping
+    # the original grammar whenever those ranges occur in the normalized input.
+    # This is not a general script/meaning check; post-generation admission stays.
+    han_ranges = "㐀-䶿一-鿿豈-﫿"
+    if source_text is not None and not re.search(f"[{han_ranges}]", unicodedata.normalize("NFKC", source_text)):
+        schema["properties"]["notes"]["items"]["pattern"] = (
+            rf"^([^{han_ranges}\n]{{1,136}}|[^;{han_ranges}\n]{{137}})[.!?]$"
+        )
     return schema
 
 

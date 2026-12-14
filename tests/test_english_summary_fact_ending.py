@@ -50,7 +50,7 @@ def test_exact_parent_requests_except_schema_and_no_silent_punctuation_repair(mo
         assert e.is_ollama_control_request(request) == (kind == 'control')
         old = deepcopy(request)
         if kind == 'inference' and isinstance(reply['notes'], list):
-            assert old['format']['properties']['notes']['items'].pop('pattern') == PATTERN
+            assert old['format']['properties']['notes']['items'].pop('pattern') == qa.expected_english_fact_schema('map', request['messages'][-1]['content'])['properties']['notes']['items']['pattern']
         assert digest(old) == expected
         seen.append(kind)
         if kind == 'control':
