@@ -893,13 +893,27 @@ def _retry_clipped_satoshi_unit(core: str, source, target, context: str, *, unit
                  + _financial_marker_guidance(ledger, target)
                  + _financial_recovery_unit_guidance(ledger, target))
     item_schema = {"type": "string"}
+    gap_limits = None
     if ledger is not None and not any(char in core for char in "[]"):
         # Only the actual ledger may introduce brackets. Leave legitimate
         # source brackets to the prior validator-only route. All restore and
         # translation checks remain independently enforced.
+        markers = [marker for marker, _ in ledger[0]]
         gap = r"[^\[\]]*"
-        item_schema["pattern"] = "^" + gap + gap.join(
-            re.escape(marker) for marker, _ in ledger[0]) + gap + "$"
+        item_schema["pattern"] = "^" + gap + gap.join(map(re.escape, markers)) + gap + "$"
+        # Actual short protected recovery generated over 1,300 tokens before
+        # its deadline. Exact marker order alone leaves every prose gap
+        # unbounded. Limit this short route, allowing generous expansion of
+        # each source gap while keeping all original amounts and sentences.
+        if len(core) <= 200 and 1 <= len(markers) <= 4:
+            source_gaps = _FINANCIAL_MARKER.split(user_text)
+            gap_limits = [max(64, 4 * len(part) + 32) for part in source_gaps]
+            pattern_parts = [rf"([^\[\]]{{0,{limit}}})" for limit in gap_limits]
+            item_schema["pattern"] = "^" + "".join(
+                piece + re.escape(marker) for piece, marker in zip(pattern_parts, markers)
+            ) + pattern_parts[-1] + "$"
+            task += (" Translate the prose between markers concisely but completely. "
+                     "Do not repeat or explain a translated clause. ")
     response = _ollama({"task": "translation", "messages": [
         {"role": "system", "content": task}, {"role": "user", "content": user_text},
     ], "response_schema": {"type": "object", "properties": {"translations": {
@@ -911,6 +925,13 @@ def _retry_clipped_satoshi_unit(core: str, source, target, context: str, *, unit
         raise EnhancementError("The financial unit recovery returned an invalid translation. The original transcript remains available.")
     result = replies[0]
     _validate_translation_text(result)
+    if gap_limits is not None:
+        matched = re.fullmatch(item_schema["pattern"], result)
+        # Never publish an output forced to its generation boundary, even
+        # when the backend reports a normal stop or ignores the grammar.
+        if matched is None or any(len(part) >= limit for part, limit in zip(matched.groups(), gap_limits)):
+            raise EnhancementError("The financial recovery returned invalid or possibly truncated marker context. "
+                                   "The original transcript remains available.")
     if ledger is not None:
         result, = _restore_financial_amounts([result], ledger)
     _translation_result([{"text": core}], [{"text": result}], source, target)
