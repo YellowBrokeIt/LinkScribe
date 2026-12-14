@@ -129,6 +129,21 @@ def _read_processing_metadata(raw: Any) -> dict[str, Any]:
     return metadata
 
 
+def _check_optional_json_value(value: Any) -> None:
+    """Check export safety without serializing another copy of a transcript."""
+    if isinstance(value, str):
+        value.encode("utf-8")
+    elif isinstance(value, float) and not math.isfinite(value):
+        raise ValueError("Non-finite optional JSON number")
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            key.encode("utf-8")
+            _check_optional_json_value(item)
+    elif isinstance(value, list):
+        for item in value:
+            _check_optional_json_value(item)
+
+
 def _decode_optional_json(raw: Any) -> Any:
     """Reject stored JSON values that cannot be represented faithfully in UTF-8 exports."""
     def reject_constant(_value: str) -> Any:
@@ -140,23 +155,37 @@ def _decode_optional_json(raw: Any) -> Any:
             reject_constant(value)
         return number
 
-    def check_unicode(value: Any) -> None:
-        # Avoid serializing a second copy of the complete enhancement just to
-        # check Unicode. Escaped lone surrogates can survive json.loads().
-        if isinstance(value, str):
-            value.encode("utf-8")
-        elif isinstance(value, dict):
-            for key, item in value.items():
-                key.encode("utf-8")
-                check_unicode(item)
-        elif isinstance(value, list):
-            for item in value:
-                check_unicode(item)
-
     decoded = json.loads(raw, parse_constant=reject_constant,
                          parse_float=finite_float, object_pairs_hook=_unique_json_object)
-    check_unicode(decoded)
+    _check_optional_json_value(decoded)
     return decoded
+
+
+def _recover_saved_translation(raw: Any, segments: list[dict[str, Any]]) -> dict[str, Any]:
+    """Isolate a damaged target only in an unambiguous two-target record.
+
+    This is a read-only fallback. Raw backup validation remains strict. An
+    ambiguous or unsupported document (including duplicate keys) is not
+    recoverable. Nonfinite values and escaped surrogates may be parsed here
+    solely to isolate them; the surviving target must pass all prior checks.
+    """
+    from library_backup import _validate_timed_enhancements
+
+    try:
+        decoded = json.loads(raw, object_pairs_hook=_unique_json_object)
+        if not isinstance(decoded, dict) or set(decoded) != {"en", "el"}:
+            return {}
+    except (ValueError, TypeError, RecursionError):
+        return {}
+    valid = {}
+    for lang, items in decoded.items():
+        try:
+            _check_optional_json_value(items)
+            _validate_timed_enhancements(segments, {lang: items}, None)
+        except (ValueError, TypeError, RecursionError):
+            continue
+        valid[lang] = items
+    return valid if len(valid) == 1 else {}
 
 
 class UnreadableTranscript(ValueError):
@@ -230,10 +259,16 @@ def _row(row: sqlite3.Row) -> dict[str, Any]:
                 _validate_timed_enhancements(data["segments"], {}, decoded)
             data[key] = decoded
         except (ValueError, TypeError, RecursionError) as exc:
-            data[key] = fallback
-            qualifier = " as a valid enhancement" if isinstance(exc, BackupError) else ""
-            warning = (f"Saved {label} could not be decoded{qualifier}; the original transcript "
-                       "and stored data are retained.")
+            recovered = (_recover_saved_translation(raw, data["segments"])
+                         if key == "translations" else {})
+            data[key] = recovered if recovered else fallback
+            if recovered:
+                warning = ("One saved translation could not be decoded as a valid enhancement; "
+                           "the other translation, original transcript and stored data are retained.")
+            else:
+                qualifier = " as a valid enhancement" if isinstance(exc, BackupError) else ""
+                warning = (f"Saved {label} could not be decoded{qualifier}; the original transcript "
+                           "and stored data are retained.")
             warnings = data["processing_metadata"].setdefault("warnings", [])
             if warning not in warnings:
                 warnings.append(warning)
