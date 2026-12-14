@@ -3335,6 +3335,13 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                 raise EnhancementError("Ollama could not return the expected number of translations. Try a better language model.")
             for before, after in zip(parts, replies):
                 _validate_translation_text(after)
+                # This frame admits complete declarative source sentences only.
+                # Native JSON can still stop normally after a clipped word.
+                if re.search(r"(?<=[^\W\d_])(?:\.{3,}|…)\s*$", after):
+                    raise EnhancementError(
+                        "The translation returned an apparently clipped sentence. "
+                        "It was not saved as a completed translation; the original transcript remains available."
+                    )
                 _translation_result([{"text": before}], [{"text": after}], source, target)
             _translation_result([{"text": p} for p in parts], [{"text": p} for p in replies], source, target)
             joined = replies[0].strip()
