@@ -17,6 +17,7 @@ import library
 REMOVED_ERROR = "Transcript was removed from the library after processing."
 UNREADABLE_OPTIONS = "Saved batch settings could not be read; completed transcripts remain available."
 UNREADABLE_BATCH_STATUS = "Saved batch status could not be read; stored batch data was not changed."
+UNREADABLE_BATCH_TIMESTAMPS = "Saved batch timestamps could not be read; stored batch data was not changed."
 UNREADABLE_ITEM_METADATA = "Saved batch item source, title, error or status could not be read; stored item data was not changed."
 
 # Only native, recognized states can be read or admitted for worker claims.
@@ -28,7 +29,12 @@ UNREADABLE_LIBRARY_LINK = "Saved batch item library link could not be read; stor
 # A batch transcript is saved under its job ID. Never expose a damaged link
 # to another transcript, or decode a malformed SQLite TEXT/BLOB value.
 _LIBRARY_LINK_SQL = "CASE WHEN typeof(library_id)='text' AND (library_id='' OR library_id=job_id) THEN library_id END AS library_id"
-_BATCH_COLUMNS = f"id, CAST(options AS BLOB) AS options, typeof(options) AS options_type, {_STATUS_SQL}, created_at, updated_at"
+# Ordering metadata is not evidence of processing state. Project invalid times
+# without decoding damaged TEXT; place unknown creation times after valid ones.
+_CREATED_AT_SQL = library._timestamp_sql("created_at")
+_UPDATED_AT_SQL = library._timestamp_sql("updated_at")
+_BATCH_COLUMNS = (f"id, CAST(options AS BLOB) AS options, typeof(options) AS options_type, {_STATUS_SQL}, "
+                  f"{_CREATED_AT_SQL} AS created_at, {_UPDATED_AT_SQL} AS updated_at")
 
 
 @contextmanager
@@ -290,6 +296,8 @@ def _read_batch(conn: sqlite3.Connection, batch: sqlite3.Row) -> dict[str, Any]:
     # fail closed for this batch, while history and completed exports remain readable.
     result = dict(batch)
     result.pop("options_type")
+    if result["created_at"] is None or result["updated_at"] is None:
+        result["timestamp_warning"] = UNREADABLE_BATCH_TIMESTAMPS
     if result["status"] is None:
         result["status"] = "error"
         result["journal_warning"] = UNREADABLE_BATCH_STATUS
@@ -309,14 +317,14 @@ def unfinished() -> list[dict[str, Any]]:
     with _db() as conn:
         conn.execute("BEGIN")
         rows = conn.execute(f"""SELECT {_BATCH_COLUMNS} FROM batch_queue WHERE typeof(status)='text' AND status IN ('queued','working')
-                                 ORDER BY created_at""").fetchall()
+                                 ORDER BY ({_CREATED_AT_SQL}) IS NULL, {_CREATED_AT_SQL}, id""").fetchall()
         return [_read_batch(conn, row) for row in rows]
 
 
 def recent(limit: int = 50) -> list[dict[str, Any]]:
     with _db() as conn:
         conn.execute("BEGIN")
-        rows = conn.execute(f"""SELECT {_BATCH_COLUMNS} FROM batch_queue ORDER BY created_at DESC
+        rows = conn.execute(f"""SELECT {_BATCH_COLUMNS} FROM batch_queue ORDER BY {_CREATED_AT_SQL} DESC, id DESC
                                LIMIT ?""", (min(max(limit, 1), 100),)).fetchall()
         return [_read_batch(conn, row) for row in rows]
 
