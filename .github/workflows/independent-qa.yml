@@ -46,13 +46,20 @@ jobs:
           cache: pip
       - name: Install synthesis tool and media dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y espeak-ng ffmpeg
+          if ! command -v espeak-ng >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y espeak-ng
+          fi
           python -m pip install -r requirements.txt pytest httpx
       - name: Generate owned sample speech locally
         run: |
           espeak-ng -v en -s 125 -a 170 -w /tmp/linkscr-qa-voice.wav 'Hello. This is an independent speech recognition test. I am speaking these words for the LinkScribe app.'
-          ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1 /tmp/linkscr-qa-voice.wav
+          python - <<'PY'
+          import wave
+          with wave.open('/tmp/linkscr-qa-voice.wav', 'rb') as audio:
+              assert audio.getnframes() > 0 and audio.getframerate() > 0, 'Empty generated WAV'
+              print(f'duration={audio.getnframes() / audio.getframerate():.6f}')
+          PY
       - name: Exercise full actual audio pipeline (downloads open-source Whisper tiny model)
         env:
           LINKSCRIBE_DEVICE: cpu
