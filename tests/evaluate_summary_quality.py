@@ -724,6 +724,60 @@ def expected_greek_conditional_scope(source_turns, clean):
     return projected
 
 
+def expected_greek_financial_total_scope(source_turns, clean):
+    """Independently bind the exact collective offer and per-unit contrast."""
+    source, output = " ".join(source_turns), " ".join(clean)
+    if (any(ch in source + output for ch in '«»“”„‟"‘’')
+            or len(re.findall(r"[€$£]", source)) != 1
+            or len(re.findall(r"[€$£]", output)) != 1
+            or re.search(r"\b(?:για κάθε|ανά|καθένα|καθεμία|καθέναν)\b", output, re.I)):
+        return clean
+    def greek_words(value, low, high):
+        words = value.split(" ")
+        return low <= len(words) <= high and all(re.fullmatch(r"[α-ωάέήίόύώϊϋΐΰ]+", w) for w in words)
+    evidence = []
+    for turn in source_turns:
+        for sentence in re.split(r"(?<=[.!?;;])\s+", turn.strip()):
+            start, sep, body = sentence.partition(" ήταν ")
+            labels = {"Η προσφορά": "Η προσφορά", "Η προσφορά που συζητήθηκε": "Η προσφορά",
+                      "Το ποσό": "Το ποσό", "Το ποσό που συζητήθηκε": "Το ποσό"}
+            if not sep or start not in labels:
+                continue
+            total, sep, per_unit = body.partition(" μαζί, όχι για κάθε ")
+            amount, space, collective = total.partition(" ")
+            if (not sep or not space or not per_unit.endswith(".")
+                    or not re.fullmatch(r"[€$£][0-9]{1,9}(?:[.,][0-9]{1,2})?", amount)
+                    or not greek_words(per_unit[:-1], 1, 3)):
+                continue
+            for prefix in ("για όλα τα ", "για όλες τις ", "για όλους τους "):
+                if collective.startswith(prefix) and greek_words(collective[len(prefix):], 1, 4):
+                    evidence.append((labels[start], total, "όχι για κάθε " + per_unit[:-1]))
+    if len(evidence) != 1:
+        return clean
+    label, total, contrast = evidence[0]
+    bound = []
+    for index, sentence in enumerate(clean):
+        if not sentence.endswith(".") or sentence.endswith("..") or any(c in sentence for c in "?;;"):
+            continue
+        for head in (label + " " + total, label + " ήταν " + total):
+            if not sentence.startswith(head):
+                continue
+            remainder = sentence[len(head):]
+            together = remainder.startswith(" μαζί")
+            if together:
+                head += " μαζί"
+                remainder = remainder[len(" μαζί"):]
+            if remainder == "." or re.match(r"^ δεν έχει πληρωθεί(?:[ .,!]|$)", remainder):
+                bound.append((index, len(head), together))
+    if len(bound) != 1:
+        return clean
+    index, offset, together = bound[0]
+    restored = list(clean)
+    restored[index] = (restored[index][:offset] + ("" if together else " μαζί")
+                       + " (" + contrast + ")" + restored[index][offset:])
+    return restored
+
+
 def indexed_greek_projection_preserved(case, chunks, effective, summary):
     """Check saved text against the actual single generation, not a second model."""
     if not expects_indexed_greek_direct(case, chunks):
@@ -763,7 +817,9 @@ def indexed_greek_projection_preserved(case, chunks, effective, summary):
                 return False
             normalized.add(key)
             clean.append(text)
-        clean = expected_greek_conditional_scope([part["text"] for part in chunks[0]], clean)
+        source_turns = [part["text"] for part in chunks[0]]
+        clean = expected_greek_conditional_scope(source_turns, clean)
+        clean = expected_greek_financial_total_scope(source_turns, clean)
         if (len(" ".join(clean)) > source_length * 3 // 4 or any(len(text) >= 240 for text in clean)
                 or len({tuple(re.findall(r"\w+", unicodedata.normalize("NFKC", text).casefold())) for text in clean}) != len(clean)):
             return False

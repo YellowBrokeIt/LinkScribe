@@ -53,6 +53,10 @@ def test_exact_native_scope_replay(monkeypatch, tmp_path):
     expected = deepcopy(original)
     expected['summary'] = expected['summary'].replace(BAD, GOOD)
     expected['key_points'][3] = expected['key_points'][3].replace(BAD, GOOD)
+    total = '€39.60 για όλα τα καλώδια'
+    qualified = total + ' μαζί (όχι για κάθε ποδήλατο)'
+    expected['summary'] = expected['summary'].replace(total, qualified)
+    expected['key_points'][3] = expected['key_points'][3].replace(total, qualified)
     assert saved == expected and source == CASE['segments']
     assert len(events) == 2 and events[-1]['phase'] == 'unload'
     assert len(saved['summary']) <= len(' '.join(s['text'] for s in source)) * 3 // 4

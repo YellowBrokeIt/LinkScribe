@@ -4410,7 +4410,9 @@ def summarize_segments(segments: list[dict[str, Any]],
             sentence_count = len(response["sentences"]) if isinstance(response, dict) and isinstance(response.get("sentences"), list) else 0
             projected = _project_greek_direct_indexed(response)
             clean_sentences = [sentence.strip() for sentence in response["sentences"]]
-            restored = _restore_greek_conditional_scope([part["text"] for part in chunks[0]], clean_sentences)
+            source_turns = [part["text"] for part in chunks[0]]
+            restored = _restore_greek_conditional_scope(source_turns, clean_sentences)
+            restored = _restore_greek_financial_total_scope(source_turns, restored)
             response = (_project_greek_direct_indexed({**response, "sentences": restored})
                         if restored != clean_sentences else projected)
         else:
@@ -5460,6 +5462,56 @@ def _restore_greek_conditional_scope(source_turns: list[str], sentences: list[st
     end = match.end("after" if match.group("after") is not None else "before")
     restored = list(sentences)
     restored[index] = restored[index][:end] + " " + qualifier + restored[index][end:]
+    return restored
+
+
+def _restore_greek_financial_total_scope(source_turns: list[str], sentences: list[str]) -> list[str]:
+    """Restore an exact omitted total-versus-unit qualification on an offer.
+
+    This is a narrow source projection, not a financial or semantic classifier.
+    Require one explicit currency amount, one complete unquoted source sentence,
+    the identical offer/amount and collective object in the response, and no
+    other per-unit claim. Never infer a unit, recompute a value, or trim another
+    fact to fit. The caller revalidates the full projected result and its caps.
+    """
+    source, output = " ".join(source_turns), " ".join(sentences)
+    if (any(ch in source + output for ch in '«»“”„‟"‘’')
+            or sum(source.count(ch) for ch in "€$£") != 1
+            or sum(output.count(ch) for ch in "€$£") != 1
+            or re.search(r"\b(?:για κάθε|ανά|καθένα|καθεμία|καθέναν)\b", output, re.I)):
+        return sentences
+    # Do not bind a fragment across source turns. The exact collective object
+    # and per-unit phrase must both belong to the same positive declaration.
+    word = r"[α-ωάέήίόύώϊϋΐΰ]+"
+    pattern = re.compile(
+        rf"(?P<label>Η προσφορά|Το ποσό)(?: που συζητήθηκε)? ήταν "
+        rf"(?P<amount>[€$£][0-9]{{1,9}}(?:[.,][0-9]{{1,2}})?) "
+        rf"(?P<collective>για (?:όλα τα|όλες τις|όλους τους) {word}(?: {word}){{0,3}}) μαζί, "
+        rf"(?P<contrast>όχι για κάθε {word}(?: {word}){{0,2}})\."
+    )
+    bindings = [match for turn in source_turns
+                for clause in re.split(r"(?<=[.!?;;])\s+", turn.strip())
+                if (match := pattern.fullmatch(clause)) is not None]
+    if len(bindings) != 1:
+        return sentences
+    binding = bindings[0]
+    head = re.escape(binding["label"]) + r"(?: ήταν)? " + re.escape(binding["amount"] + " " + binding["collective"])
+    # The output must affirm the same collective offer, not a question,
+    # comparison, negated amount, unrelated predicate or another unit.
+    candidate = re.compile(
+        rf"^{head}(?P<together> μαζί)?(?= δεν έχει πληρωθεί(?:[ .,!]|$)|\.$)"
+    )
+    matches = [(index, match) for index, sentence in enumerate(sentences)
+               if (match := candidate.match(sentence)) is not None
+               and sentence.endswith(".") and not sentence.endswith("..")
+               and not re.search(r"[?;;]", sentence)]
+    if len(matches) != 1:
+        return sentences
+    index, match = matches[0]
+    restored = list(sentences)
+    addition = ("" if match["together"] else " μαζί") + " (" + binding["contrast"] + ")"
+    end = match.end()
+    restored[index] = restored[index][:end] + addition + restored[index][end:]
     return restored
 
 
