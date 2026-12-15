@@ -516,7 +516,7 @@ If a browser backup is refused, preserve the original database before making any
 ## Run tests
 
 ```bash
-./.venv/bin/python -m pip install pytest httpx
+./.venv/bin/python -m pip install pytest httpx 'psutil>=5.9,<8'
 ./.venv/bin/python -m pytest -q
 ```
 
