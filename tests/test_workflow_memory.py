@@ -318,3 +318,97 @@ def test_event_delta_not_reported_before_sampler_has_stopped():
     events = sampler.snapshot()['cgroup_memory']['events']
     assert not events['measurement_complete']
     assert events['counter_deltas'] is None
+
+
+@pytest.mark.skipif(sys.platform != 'linux', reason='Linux cgroup namespace paths')
+def test_cgroup_snapshot_keeps_observed_scope_after_runner_exit(tmp_path, monkeypatch):
+    import shutil
+    import smoke_full_local_workflow as monitor
+    proc = tmp_path / 'proc'
+    mount = tmp_path / 'mount'
+    leaf = mount / 'job'
+    leaf.mkdir(parents=True)
+    (leaf / 'memory.max').write_text('1000')
+    (leaf / 'memory.current').write_text('400')
+    (leaf / 'memory.events').write_text('low 0\nhigh 7\nmax 9\noom 2\noom_kill 1\n')
+    # The short-lived runner has the smaller PID; do not use it as mount anchor.
+    for pid in (42, 43):
+        p = proc / str(pid)
+        (p / 'ns').mkdir(parents=True)
+        (p / 'ns/mnt').symlink_to('mnt:[1]')
+        (p / 'ns/cgroup').symlink_to('cgroup:[2]')
+        (p / 'root').mkdir()
+        (p / 'root/cg').symlink_to(mount, target_is_directory=True)
+        (p / 'cgroup').write_text('0::/tenant/job\n')
+        (p / 'mountinfo').write_text('1 2 0:1 /tenant/job /cg/job rw - cgroup2 cgroup rw\n')
+    scopes = {pid: monitor.process_cgroup_scope(pid, proc) for pid in (42, 43)}
+    shutil.rmtree(proc / '42')
+    with pytest.raises(OSError):
+        monitor.shared_cgroup_memory([42, 43], proc)
+    sample = monitor.shared_cgroup_memory([42, 43], proc, observed_scopes=scopes, anchor_pid=43)
+    assert sample['leaf_current_bytes'] == 400
+    assert sample['visible_limit_bytes'] == 1000
+    assert sample['event_observation']['rows'][0]['counters']['high'] == 7
+    with pytest.raises(ValueError, match='Missing cgroup scope'):
+        monitor.shared_cgroup_memory([42, 43], proc, observed_scopes={43: scopes[43]}, anchor_pid=43)
+    with pytest.raises(ValueError, match='anchor was not measured'):
+        monitor.shared_cgroup_memory([42, 43], proc, observed_scopes=scopes, anchor_pid=44)
+    with pytest.raises(ValueError, match='do not share'):
+        monitor.shared_cgroup_memory([42, 43], proc,
+            observed_scopes={**scopes, 42: ('mnt:[1]', 'cgroup:[2]', '0::/other\n')}, anchor_pid=43)
+    # A migration of the live anchor during hierarchy acquisition invalidates the observation.
+    original = monitor.read_cgroup_event_counters
+    def migrate(directory):
+        result = original(directory)
+        (proc / '43/cgroup').write_text('0::/other\n')
+        return result
+    monkeypatch.setattr(monitor, 'read_cgroup_event_counters', migrate)
+    with pytest.raises(ValueError, match='anchor changed scope'):
+        monitor.shared_cgroup_memory([42, 43], proc, observed_scopes=scopes, anchor_pid=43)
+
+
+@pytest.mark.parametrize('bad_scope', [None, 'unavailable', 'reused'])
+def test_sampler_binds_every_rss_entry_to_observed_scope(monkeypatch, bad_scope):
+    import smoke_full_local_workflow as monitor
+    scope = ('mnt:[1]', 'cgroup:[2]', '0::/job\n')
+    events = []
+    def process(pid, children=()):
+        return SimpleNamespace(pid=pid, is_running=lambda: not (pid == 3 and bad_scope == 'reused'),
+            create_time=lambda: 1, children=lambda recursive: children,
+            memory_info=lambda: SimpleNamespace(rss=100),
+            memory_full_info=lambda: SimpleNamespace(pss=80), name=lambda: 'controlled')
+    def observe(pid):
+        events.append(('scope', pid))
+        if pid == 3 and bad_scope == 'unavailable':
+            raise FileNotFoundError('runner exited before observation')
+        return scope
+    def hierarchy(pids, *, observed_scopes, anchor_pid):
+        events.append(('hierarchy', anchor_pid))
+        assert set(pids) == {1, 2, 3} and observed_scopes == {pid: scope for pid in pids}
+        return _pressure_sample(0)
+    monkeypatch.setattr(monitor, 'process_cgroup_scope', observe)
+    monkeypatch.setattr(monitor, 'shared_cgroup_memory', hierarchy)
+    sampler = object.__new__(ProcessMemory)
+    sampler.self_process = process(1, (process(3),))
+    sampler.daemon = process(2)
+    sampler.daemon_created = 1
+    sampler.started = 0
+    sampler.lock = threading.Lock()
+    sampler.accept_samples = True
+    sampler.state = {'sample_count': 0, 'endpoint_verified': True, 'sampler_stopped': True,
+                     'errors': [], 'pss_available_for_every_sample': True, 'system_memory': {'errors': []}}
+    sampler.psutil = SimpleNamespace(virtual_memory=lambda: SimpleNamespace(total=1000, available=800),
+        swap_memory=lambda: SimpleNamespace(total=100, used=10))
+    sampler.sample()
+    report = sampler.snapshot()
+    assert report['measurement_complete'] and report['peak_rss_sample']['rss_bytes'] == 300
+    assert events[:3] == [('scope', 1), ('scope', 3), ('scope', 2)]
+    if bad_scope is None:
+        assert events[3:] == [('hierarchy', 1)]
+        assert report['cgroup_memory']['events']['measurement_complete']
+    else:
+        assert len(events) == 3
+        assert not report['cgroup_memory']['events']['measurement_complete']
+        assert report['cgroup_memory']['events']['counter_deltas'] is None
+        assert report['cgroup_memory']['errors'] == ['Process scope acquisition: ' +
+            ('FileNotFoundError' if bad_scope == 'unavailable' else 'ValueError')]

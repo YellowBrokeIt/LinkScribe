@@ -174,7 +174,14 @@ def finalize_cgroup_events(cgroup):
     events['whole_machine_fit_approved'] = False
 
 
-def shared_cgroup_memory(pids, proc_root=Path('/proc')):
+def process_cgroup_scope(pid, proc_root=Path('/proc')):
+    """Capture membership while the process's resident-memory sample is read."""
+    process = proc_root / str(pid)
+    return (os.readlink(process / 'ns/mnt'), os.readlink(process / 'ns/cgroup'),
+            (process / 'cgroup').read_text())
+
+
+def shared_cgroup_memory(pids, proc_root=Path('/proc'), *, observed_scopes=None, anchor_pid=None):
     """Read the common v2 leaf and visible ancestor limits, never host RAM.
 
     Different/migrated memberships or inaccessible namespaces are unavailable,
@@ -183,9 +190,21 @@ def shared_cgroup_memory(pids, proc_root=Path('/proc')):
     pids = sorted(set(pids))
     if not pids:
         raise ValueError('No measured processes.')
-    processes = [proc_root / str(pid) for pid in pids]
-    scopes = {(os.readlink(p / 'ns/mnt'), os.readlink(p / 'ns/cgroup'),
-               (p / 'cgroup').read_text()) for p in processes}
+    if observed_scopes is None:
+        observed_scopes = {pid: process_cgroup_scope(pid, proc_root) for pid in pids}
+    if set(observed_scopes) != set(pids):
+        raise ValueError('Missing cgroup scope for a measured process.')
+    if anchor_pid is None:
+        anchor_pid = pids[0]
+    if anchor_pid not in observed_scopes:
+        raise ValueError('Cgroup mount anchor was not measured.')
+    # Use a long-lived measured process to read the mount. A runner that
+    # exited after its RSS and membership were sampled need not still have a
+    # /proc directory. Never substitute the anchor for an unobserved scope.
+    anchor = proc_root / str(anchor_pid)
+    if process_cgroup_scope(anchor_pid, proc_root) != observed_scopes[anchor_pid]:
+        raise ValueError('Cgroup mount anchor changed scope during sampling.')
+    scopes = set(observed_scopes.values())
     if len(scopes) != 1:
         raise ValueError('Measured processes do not share one cgroup namespace and membership.')
     mount_ns, group_ns, membership = scopes.pop()
@@ -194,7 +213,7 @@ def shared_cgroup_memory(pids, proc_root=Path('/proc')):
         raise ValueError('No safe unified cgroup membership.')
     group = PurePosixPath(groups[0])
     candidates = []
-    for line in (processes[0] / 'mountinfo').read_text().splitlines():
+    for line in (anchor / 'mountinfo').read_text().splitlines():
         before, sep, after = line.partition(' - ')
         fields = before.split()
         if not sep or not after.split() or after.split()[0] != 'cgroup2' or len(fields) < 5:
@@ -213,7 +232,7 @@ def shared_cgroup_memory(pids, proc_root=Path('/proc')):
         raise ValueError('No visible cgroup-v2 mount for membership.')
     # Prefer the broadest visible mount, so ancestor limits are not omitted.
     _, mount, root, relative = min(candidates)
-    base = processes[0] / 'root' / mount.lstrip('/')
+    base = anchor / 'root' / mount.lstrip('/')
     leaf = base / str(relative)
     rows = []
     event_observation = {'rows': [], 'errors': []}
@@ -238,6 +257,8 @@ def shared_cgroup_memory(pids, proc_root=Path('/proc')):
             event_observation['rows'].append({'group': group_path, **read_cgroup_event_counters(directory)})
         except (OSError, ValueError) as exc:
             event_observation['errors'].append(f'{group_path}: {type(exc).__name__}')
+    if process_cgroup_scope(anchor_pid, proc_root) != observed_scopes[anchor_pid]:
+        raise ValueError('Cgroup mount anchor changed scope during sampling.')
     finite = [r for r in rows if r['limit_bytes'] is not None]
     return {'scope': [mount_ns, group_ns, str(group), str(root)], 'hierarchy': rows, 'event_observation': event_observation,
             'leaf_current_bytes': rows[0]['current_bytes'],
@@ -313,6 +334,8 @@ class ProcessMemory:
             if len(processes) > 128:
                 raise RuntimeError("Unexpectedly large process tree; memory accounting aborted.")
             entries = []
+            observed_scopes = {}
+            scope_errors = {}
             for process in processes.values():
                 try:
                     rss = process.memory_info().rss
@@ -320,8 +343,16 @@ class ProcessMemory:
                         pss = getattr(process.memory_full_info(), "pss", None)
                     except self.psutil.AccessDenied:
                         pss = None
-                    entries.append({"pid": process.pid, "name": process.name(),
-                                    "rss_bytes": rss, "pss_bytes": pss})
+                    entry = {"pid": process.pid, "name": process.name(),
+                             "rss_bytes": rss, "pss_bytes": pss}
+                    try:
+                        scope = process_cgroup_scope(process.pid)
+                        if not process.is_running():
+                            raise ValueError('Process identity lost while sampling scope.')
+                        observed_scopes[process.pid] = scope
+                    except (OSError, ValueError) as exc:
+                        scope_errors[process.pid] = type(exc).__name__
+                    entries.append(entry)
                 except self.psutil.NoSuchProcess:
                     continue  # An exited child no longer occupies resident memory.
             if self.self_process.pid not in {entry["pid"] for entry in entries} or self.daemon.pid not in {entry["pid"] for entry in entries}:
@@ -332,10 +363,15 @@ class ProcessMemory:
             except Exception as exc:
                 system_error = type(exc).__name__
             cgroup_error = None
-            try:
-                cgroup_sample = shared_cgroup_memory([entry['pid'] for entry in entries])
-            except (OSError, ValueError) as exc:
-                cgroup_error = type(exc).__name__
+            if scope_errors:
+                cgroup_error = 'Process scope acquisition: ' + ', '.join(sorted(set(scope_errors.values())))
+            else:
+                try:
+                    cgroup_sample = shared_cgroup_memory(
+                        [entry['pid'] for entry in entries], observed_scopes=observed_scopes,
+                        anchor_pid=self.self_process.pid)
+                except (OSError, ValueError) as exc:
+                    cgroup_error = f'Hierarchy acquisition: {type(exc).__name__}: {exc}'
             with self.lock:
                 if self.accept_samples:
                     elapsed = time.monotonic() - self.started
@@ -399,7 +435,8 @@ class ProcessMemory:
             and cgroup.get('sample_count', 0) == result['sample_count']
             and not cgroup.get('errors') and not cgroup.get('scope_or_limit_changed'))
         cgroup['interpretation'] = ('Sampled shared cgroup and visible ancestor memory, including unrelated activity and cache; '
-            'hidden ancestors and transient peaks may be missed. Null limit means no visible finite limit, not unlimited host memory.')
+            'process membership is observed alongside sequential resident-memory reads, not continuously. '
+            'Hidden ancestors and transient peaks may be missed. Null limit means no visible finite limit, not unlimited host memory.')
         cgroup['whole_machine_fit_approved'] = False
         finalize_cgroup_events(cgroup)
         return result
