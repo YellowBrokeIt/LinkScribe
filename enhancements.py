@@ -1932,6 +1932,8 @@ def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, 
                                         [item["text"] for item in results], source, target)
     _check_translation_equipment(segments, results, source, target)
     _check_translation_monetary_donation(segments, results, source, target)
+    _check_translation_publication_postponement([item["text"] for item in segments],
+                                               [item["text"] for item in results], source, target)
     return results
 
 
@@ -2193,6 +2195,45 @@ def _check_translation_silence_consent(cores, translated, source, target):
     if _missing_silence_consent(cores, translated, source, target):
         raise EnhancementError(
             "The translation omitted the silence or nonresponse in an explicit consent prohibition. "
+            "It was not saved as a completed translation; the original transcript remains available."
+        )
+
+
+# Postponing publication is not uploading or ascending. Match the explicit
+# English action/object and an observed conflicting finite Greek verb. Do not
+# treat a missing lexical match as proof of error: valid paraphrases vary.
+_PUBLICATION_POSTPONE_EN = re.compile(
+    r"\b(?:postpon(?:e|es|ed|ing)|defer(?:s|red|ring)?|delay(?:s|ed|ing)?)\s+"
+    r"(?:(?:the|its|their|public|planned)\s+){0,3}(?:publication|release|publishing)\b")
+_PUBLICATION_ASCENT_EN = re.compile(
+    r"\b(?:upload\w*|ascend\w*|climb\w*|rais\w*|ris(?:e|es|ing)|rose|risen|"
+    r"(?:go|goes|went|going|come|comes|came|coming)\s+up)\b")
+_PUBLICATION_ASCENT_EL = re.compile(
+    r"\b(?:αναβαιν|ανεβαιν)(?:ω|εις|ει|ουμε|ετε|ουν|ουνε|α|ες|ε|αμε|ατε|αν)\s+"
+    r"(?:(?:τη|την|μια)\s+)?(?:δημοσιευσ|δημοσιοποιησ|αναρτησ)\w*\b")
+
+
+def _publication_postponement_conflict(cores, translated, source, target):
+    if (source, target) != ("en", "el"):
+        return False
+    for before, after in zip(cores, translated):
+        originals = re.split(r"(?:\r?\n[ \t]*){2,}", before.strip())
+        results = re.split(r"(?:\r?\n[ \t]*){2,}", after.strip())
+        pairs = zip(originals, results) if len(originals) == len(results) else [(before, after)]
+        for original, result in pairs:
+            original = _normalized_duration_text(original)
+            result = _normalized_duration_text(result)
+            if (_PUBLICATION_POSTPONE_EN.search(original)
+                    and not _PUBLICATION_ASCENT_EN.search(original)
+                    and _PUBLICATION_ASCENT_EL.search(result)):
+                return True
+    return False
+
+
+def _check_translation_publication_postponement(cores, translated, source, target):
+    if _publication_postponement_conflict(cores, translated, source, target):
+        raise EnhancementError(
+            "The translation changed postponing publication into an ascent action. "
             "It was not saved as a completed translation; the original transcript remains available."
         )
 
@@ -2660,6 +2701,11 @@ def _translation_context_guidance(segments: list[dict[str, Any]], source: str | 
                 "θα δημοσιεύσει or θα δημοσιοποιήσει with that person as publisher and the item "
                 "as object. Do not make the publisher the subject of a passive publication verb. "
                 "Keep any condition or required approval attached to the publication. "
+            )
+        if any(_PUBLICATION_POSTPONE_EN.search(text) for text in normalized):
+            guidance.append(
+                "Postponing publication means αναβάλλω τη δημοσίευση or μεταθέτω τη δημοσίευση. "
+                "Preserve the condition for delaying publication and who decides it. "
             )
         guidance.append(_english_greek_name_guidance([segment["text"] for segment in segments]))
         has_video_recording = any(
@@ -3760,6 +3806,7 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
         paragraph_loss = _missing_translation_paragraphs(cores, translated, source, target)
         editorial_clip = _editorial_translation_clip(cores, translated, source, target)
         consent_loss = _missing_silence_consent(cores, translated, source, target)
+        postponement_loss = _publication_postponement_conflict(cores, translated, source, target)
         paragraph_recovery = ((paragraph_loss or editorial_clip or consent_loss) and len(cores) == 1 and not retry_used
                               and not (copied or repeated or reference_hint
                                        or name_mask is not None or duration_recovery)
@@ -3770,14 +3817,14 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
         color_only = bool(color_recovery and not (copied or near_copied or repeated
                           or reference_hint or name_mask is not None or duration_recovery
                           or weekday_recovery or action_contrast_recovery or partial_indices
-                          or paragraph_loss or editorial_clip or consent_loss))
+                          or paragraph_loss or editorial_clip or consent_loss or postponement_loss))
         # The actual full-batch duration retry copied both source entries in
         # English. Retry only the affected whole entries when their neighbors
         # pass conservative admission; retain the shared one-retry budget.
         duration_only = bool(duration_recovery and not (copied or near_copied or repeated
                              or reference_hint or name_mask is not None or weekday_recovery
                              or action_contrast_recovery or color_recovery or partial_indices
-                             or paragraph_loss or editorial_clip or consent_loss))
+                             or paragraph_loss or editorial_clip or consent_loss or postponement_loss))
         duration_indices = (_isolatable_duration_entries(
             cores, translated, whole_segments, duration_recovery, source, target)
             if duration_only and not retry_used else [])
@@ -3817,7 +3864,8 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                 }}}
         if partial_original is None and partial_indices and not (copied or near_copied or repeated or reference_hint
                                     or name_mask is not None or duration_recovery or weekday_recovery
-                                    or action_contrast_recovery or color_recovery or editorial_clip or consent_loss):
+                                    or action_contrast_recovery or color_recovery or editorial_clip or consent_loss
+                                    or postponement_loss):
             if retry_used:
                 raise _partial_copied_translation_error()
             # Recover only unchanged prose when the retained entries pass
@@ -3844,7 +3892,8 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
             raise _repeated_translation_error()
         if (copied or near_copied or repeated or reference_hint or name_mask is not None
                 or duration_recovery or paragraph_recovery or weekday_recovery
-                or action_contrast_recovery or color_recovery or editorial_clip or consent_loss) and not retry_used:
+                or action_contrast_recovery or color_recovery or editorial_clip or consent_loss
+                or postponement_loss) and not retry_used:
             retry_used = True
             # One recovery, with the original schema, model and decoding limits.
             # A known code failure may use reversible masking instead of asking
@@ -4317,6 +4366,7 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                 "It was not saved as a completed translation; the original transcript remains available."
             )
         _check_translation_silence_consent(cores, translated, source, target)
+        _check_translation_publication_postponement(cores, translated, source, target)
         _check_translation_equipment([{"text": part} for part in cores],
                                      [{"text": part} for part in translated], source, target)
         _check_translation_recording_print([{"text": part} for part in cores],
