@@ -143,7 +143,7 @@ jobs:
           runtime_dir="$RUNNER_TEMP/linkscr-ollama"
           archive="$RUNNER_TEMP/linkscr-ollama.tar.zst"
           mkdir -p "$runtime_dir"
-          curl --fail --location --retry 2 --max-time 300 \
+          curl --fail --location --retry 2 --retry-all-errors --max-time 300 \
             https://github.com/ollama/ollama/releases/download/v0.40.12/ollama-linux-amd64.tar.zst \
             --output "$archive"
           printf '%s  %s\n' f8adcb7e08d272283a4bd3abc18cf581afe37e64b2aee04fda4f407f215485ba "$archive" | sha256sum --check
