@@ -464,3 +464,106 @@ def test_real_child_exit_after_resident_read_retains_observed_scope(monkeypatch,
         if child.poll() is None:
             child.kill()
         child.wait(timeout=5)
+
+
+@pytest.mark.parametrize('status,rss,pss,identity,required,omit', [
+    ('zombie', 0, 0, True, False, True),
+    ('running', 0, 0, True, False, False),
+    ('zombie', 1, 0, True, False, False),
+    ('zombie', 0, None, True, False, False),
+    ('zombie', 0, 0, False, False, False),
+    ('zombie', 0, 0, True, True, False),
+])
+def test_missing_initial_scope_only_omits_confirmed_zero_resident_zombie(
+        monkeypatch, status, rss, pss, identity, required, omit):
+    import psutil
+    import smoke_full_local_workflow as monitor
+    scope = ('mnt:[1]', 'cgroup:[2]', '0::/job\n')
+    bad_pid = 2 if required else 3
+    def process(pid, children=()):
+        bad = pid == bad_pid
+        return SimpleNamespace(pid=pid, is_running=lambda: identity if bad else True,
+            create_time=lambda: 1, children=lambda recursive: children,
+            memory_info=lambda: SimpleNamespace(rss=rss if bad else 100),
+            memory_full_info=lambda: SimpleNamespace(pss=pss if bad else 80),
+            name=lambda: 'controlled', status=lambda: status if bad else 'running')
+    def observe(pid):
+        if pid == bad_pid:
+            raise FileNotFoundError('missing namespace')
+        return scope
+    def hierarchy(pids, *, observed_scopes, anchor_pid):
+        assert omit and set(pids) == {1, 2}
+        assert observed_scopes == {1: scope, 2: scope}
+        return _pressure_sample(0)
+    monkeypatch.setattr(monitor, 'process_cgroup_scope', observe)
+    monkeypatch.setattr(monitor, 'shared_cgroup_memory', hierarchy)
+    sampler = object.__new__(ProcessMemory)
+    sampler.self_process = process(1, (process(3),))
+    sampler.daemon = process(2)
+    sampler.daemon_created = 1
+    sampler.started = 0
+    sampler.lock = threading.Lock()
+    sampler.accept_samples = True
+    sampler.state = {'sample_count': 0, 'endpoint_verified': True, 'sampler_stopped': True,
+                     'errors': [], 'pss_available_for_every_sample': True, 'system_memory': {'errors': []}}
+    sampler.psutil = SimpleNamespace(virtual_memory=lambda: SimpleNamespace(total=1000, available=800),
+        swap_memory=lambda: SimpleNamespace(total=100, used=0), STATUS_ZOMBIE=psutil.STATUS_ZOMBIE)
+    sampler.sample()
+    report = sampler.snapshot()
+    assert report['measurement_complete']
+    assert report['cgroup_memory']['measurement_complete'] == omit
+    assert report['cgroup_memory']['zero_resident_zombie_observations'] == int(omit)
+    assert report['peak_rss_sample']['rss_bytes'] == (200 if omit else 200 + rss)
+    if not omit:
+        assert report['cgroup_memory']['errors']
+
+
+@pytest.mark.skipif(sys.platform != 'linux', reason='requires Linux proc namespaces')
+def test_real_zero_resident_zombie_missing_initial_scope(monkeypatch):
+    import subprocess
+    import time
+    import psutil
+    import smoke_full_local_workflow as monitor
+    child = subprocess.Popen([sys.executable, '-c', 'pass'])
+    try:
+        zombie = psutil.Process(child.pid)
+        deadline = time.monotonic() + 5
+        while zombie.status() != psutil.STATUS_ZOMBIE:
+            assert time.monotonic() < deadline
+            time.sleep(.005)
+        with pytest.raises(FileNotFoundError):
+            monitor.process_cgroup_scope(child.pid)
+        assert zombie.memory_info().rss == zombie.memory_full_info().pss == 0
+        self_process = psutil.Process()
+        scope = monitor.process_cgroup_scope(self_process.pid)
+        # Only the namespace-to-hierarchy boundary is synthetic: the real
+        # zombie's identity, namespace loss and zero RSS/PSS are observed.
+        def hierarchy(pids, *, observed_scopes, anchor_pid):
+            assert child.pid not in pids and child.pid not in observed_scopes
+            assert all(value == scope for value in observed_scopes.values())
+            return _pressure_sample(0)
+        monkeypatch.setattr(monitor, 'shared_cgroup_memory', hierarchy)
+        sampler = object.__new__(ProcessMemory)
+        sampler.self_process = SimpleNamespace(pid=self_process.pid,
+            children=lambda recursive: [zombie], is_running=self_process.is_running,
+            memory_info=self_process.memory_info, memory_full_info=self_process.memory_full_info,
+            name=self_process.name)
+        # Use the same real process for the other root in this isolated sampler.
+        sampler.daemon = SimpleNamespace(pid=self_process.pid, children=lambda recursive: [],
+            is_running=self_process.is_running, create_time=self_process.create_time,
+            memory_info=self_process.memory_info, memory_full_info=self_process.memory_full_info,
+            name=self_process.name)
+        sampler.daemon_created = self_process.create_time()
+        sampler.started = time.monotonic()
+        sampler.lock = threading.Lock()
+        sampler.accept_samples = True
+        sampler.state = {'sample_count': 0, 'endpoint_verified': True, 'sampler_stopped': True,
+                         'errors': [], 'pss_available_for_every_sample': True, 'system_memory': {'errors': []}}
+        sampler.psutil = psutil
+        sampler.sample()
+        report = sampler.snapshot()
+        assert report['measurement_complete']
+        assert report['cgroup_memory']['measurement_complete']
+        assert report['cgroup_memory']['zero_resident_zombie_observations'] == 1
+    finally:
+        child.wait(timeout=5)

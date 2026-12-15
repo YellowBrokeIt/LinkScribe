@@ -363,6 +363,7 @@ class ProcessMemory:
             entries = []
             observed_scopes = {}
             scope_errors = {}
+            zero_resident_zombies = 0
             for process in processes.values():
                 try:
                     before = None
@@ -380,6 +381,18 @@ class ProcessMemory:
                         pss = None
                     entry = {"pid": process.pid, "name": process.name(),
                              "rss_bytes": rss, "pss_bytes": pss}
+                    # An already-dead child may have no mount namespace while
+                    # /proc still exposes its zero resident-memory counters.
+                    # Do not infer a scope for it or drop an unmeasured live
+                    # process. Required roots must always have valid scopes.
+                    if (before is None and scope_errors.get(process.pid) == 'before RSS: FileNotFoundError'
+                            and process.pid not in (self.self_process.pid, self.daemon.pid)
+                            and rss == 0 and pss == 0 and process.is_running()
+                            and process.status() == self.psutil.STATUS_ZOMBIE
+                            and process.is_running()):
+                        scope_errors.pop(process.pid)
+                        zero_resident_zombies += 1
+                        continue
                     if before is not None:
                         try:
                             observed_scopes[process.pid] = confirm_sampled_cgroup_scope(
@@ -421,6 +434,8 @@ class ProcessMemory:
                     if system_error and system_error not in system["errors"] and len(system["errors"]) < 20:
                         system["errors"].append(system_error)
                     cgroup = self.state.setdefault('cgroup_memory', {'errors': []})
+                    cgroup['zero_resident_zombie_observations'] = (
+                        cgroup.get('zero_resident_zombie_observations', 0) + zero_resident_zombies)
                     if cgroup_error is None:
                         record_cgroup_memory(cgroup, cgroup_sample, elapsed)
                     elif cgroup_error not in cgroup['errors'] and len(cgroup['errors']) < 20:
