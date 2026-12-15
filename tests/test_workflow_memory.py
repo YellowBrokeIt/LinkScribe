@@ -216,3 +216,105 @@ def test_cgroup_snapshot_is_separate_and_requires_every_sample():
     assert not sampler.snapshot()['cgroup_memory']['whole_machine_fit_approved']
     sampler.state['cgroup_memory']['scope_or_limit_changed'] = True
     assert not sampler.snapshot()['cgroup_memory']['measurement_complete']
+
+
+@pytest.mark.skipif(sys.platform != 'linux', reason='Linux cgroup namespace paths')
+def test_shared_cgroup_events_are_bound_to_actual_target_mount_and_visible_ancestors(tmp_path):
+    from smoke_full_local_workflow import shared_cgroup_memory, record_cgroup_memory
+    proc = tmp_path / 'proc'
+    mount = tmp_path / 'mount'
+    leaf = mount / 'job'
+    leaf.mkdir(parents=True)
+    for directory in (mount, leaf):
+        (directory / 'memory.max').write_text('1000')
+        (directory / 'memory.current').write_text('400')
+        (directory / 'memory.events').write_text('low 0\nhigh 7\nmax 9\noom 2\noom_kill 1\n')
+    p = proc / '42'
+    (p / 'ns').mkdir(parents=True)
+    (p / 'ns/mnt').symlink_to('mnt:[1]')
+    (p / 'ns/cgroup').symlink_to('cgroup:[2]')
+    (p / 'root').mkdir()
+    (p / 'root/cg').symlink_to(mount, target_is_directory=True)
+    (p / 'cgroup').write_text('0::/tenant/job\n')
+    (p / 'mountinfo').write_text('1 2 0:1 /tenant /cg rw - cgroup2 cgroup rw\n')
+    state = {}
+    sample = shared_cgroup_memory([42], proc)
+    record_cgroup_memory(state, sample, 0)
+    (mount / 'memory.events').write_text('low 0\nhigh 10\nmax 11\noom 3\noom_kill 2\n')
+    record_cgroup_memory(state, shared_cgroup_memory([42], proc), 1)
+    events = state['events']
+    assert events['sample_count'] == 2
+    assert not events['errors']
+    assert events['last_sample']['rows'][0]['group'] == '/tenant/job'
+    sampler = object.__new__(ProcessMemory)
+    sampler.lock = threading.Lock()
+    sampler.state = {'sample_count': 2, 'endpoint_verified': True, 'sampler_stopped': True,
+                     'errors': [], 'pss_available_for_every_sample': True, 'cgroup_memory': state}
+    report = sampler.snapshot()['cgroup_memory']['events']
+    assert report['measurement_complete']
+    assert report['counter_deltas'] == {
+        '/tenant/job': {'low': 0, 'high': 0, 'max': 0, 'oom': 0, 'oom_kill': 0},
+        '/tenant': {'low': 0, 'high': 3, 'max': 2, 'oom': 1, 'oom_kill': 1},
+    }
+    # Missing event files never invalidate independently measured memory usage,
+    # but must not be reported as a successful zero-event observation.
+    (leaf / 'memory.events').unlink()
+    record_cgroup_memory(state, shared_cgroup_memory([42], proc), 2)
+    sampler.state['sample_count'] = 3
+    report = sampler.snapshot()['cgroup_memory']
+    assert report['measurement_complete']
+    assert not report['events']['measurement_complete']
+    assert report['events']['counter_deltas'] is None
+    assert report['events']['errors']
+
+
+def _pressure_sample(count, *, identity=(1, 2), keys=None):
+    counters = {'low': 0, 'high': count, 'max': 0, 'oom': 0, 'oom_kill': 0}
+    if keys is not None:
+        counters = {key: counters[key] for key in keys}
+    return {'scope': ['mnt:[1]', 'cgroup:[2]', '/job', '/'],
+            'hierarchy': [{'group': '/job', 'limit_bytes': 1000, 'current_bytes': 100}],
+            'leaf_current_bytes': 100, 'visible_limit_bytes': 1000, 'visible_headroom_bytes': 900,
+            'event_observation': {'rows': [{'group': '/job', 'identity': list(identity),
+                                            'counters': counters}], 'errors': []}}
+
+
+@pytest.mark.parametrize('middle', [_pressure_sample(2), _pressure_sample(8, identity=(1, 3)),
+                                  _pressure_sample(8, keys=['high', 'max', 'oom', 'oom_kill'])])
+def test_cgroup_events_never_hide_transient_counter_reset_or_identity_change(middle):
+    from smoke_full_local_workflow import record_cgroup_memory
+    state = {}
+    for i, sample in enumerate((_pressure_sample(7), middle, _pressure_sample(10))):
+        record_cgroup_memory(state, sample, i)
+    sampler = object.__new__(ProcessMemory)
+    sampler.lock = threading.Lock()
+    sampler.state = {'sample_count': 3, 'endpoint_verified': True, 'sampler_stopped': True,
+                     'errors': [], 'pss_available_for_every_sample': True, 'cgroup_memory': state}
+    events = sampler.snapshot()['cgroup_memory']['events']
+    assert events['counter_reset_or_scope_change']
+    assert not events['measurement_complete']
+    assert events['counter_deltas'] is None
+
+
+@pytest.mark.parametrize('text', ['high 0\nmax 0\noom 0\n',
+                                  'low 0\nhigh -1\nmax 0\noom 0\noom_kill 0\n',
+                                  'low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\nhigh 1\n'])
+def test_invalid_cgroup_event_file_is_not_zero(tmp_path, text):
+    from smoke_full_local_workflow import read_cgroup_event_counters
+    (tmp_path / 'memory.events').write_text(text)
+    with pytest.raises(ValueError):
+        read_cgroup_event_counters(tmp_path)
+
+
+def test_event_delta_not_reported_before_sampler_has_stopped():
+    from smoke_full_local_workflow import record_cgroup_memory
+    state = {}
+    record_cgroup_memory(state, _pressure_sample(0), 0)
+    record_cgroup_memory(state, _pressure_sample(1), 1)
+    sampler = object.__new__(ProcessMemory)
+    sampler.lock = threading.Lock()
+    sampler.state = {'sample_count': 2, 'endpoint_verified': True, 'sampler_stopped': False,
+                     'errors': [], 'pss_available_for_every_sample': True, 'cgroup_memory': state}
+    events = sampler.snapshot()['cgroup_memory']['events']
+    assert not events['measurement_complete']
+    assert events['counter_deltas'] is None

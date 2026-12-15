@@ -136,7 +136,7 @@ jobs:
           python-version: '3.11'
           cache: pip
       - name: Install application dependencies
-        run: python -m pip install -r requirements.txt httpx
+        run: python -m pip install -r requirements.txt httpx 'psutil>=5.9,<8'
       - name: Download and verify the tested Ollama runtime
         run: |
           set -euo pipefail
@@ -206,9 +206,19 @@ jobs:
                 --output "$RUNNER_TEMP/linkscr-language-qa/summary-evaluation.json" || qa_status=$?
               ;;
             summary-long-el)
-              PYTHONPATH=. python tests/evaluate_summary_quality.py \
+              # Measure the existing evaluator, not a second model run. The
+              # previous combined-workflow experiment used a 6144 MiB process
+              # RSS ceiling; it is not proof of whole-machine fit. Keep the
+              # outer 35-minute job deadline and exact summary artifact path.
+              PYTHONPATH=. python tests/measure_summary_memory.py \
+                --ollama-pid "$ollama_pid" \
                 --case summary-long-el-photo-archive \
-                --output "$RUNNER_TEMP/linkscr-language-qa/summary-evaluation.json" || qa_status=$?
+                --memory-budget-mib 6144 --timeout-seconds 2100 \
+                --summary-output "$RUNNER_TEMP/linkscr-language-qa/summary-evaluation.json" \
+                --output "$RUNNER_TEMP/linkscr-language-qa/summary-memory.json" || qa_status=$?
+              if [[ -f "$RUNNER_TEMP/linkscr-language-qa/summary-memory.evaluator.log" ]]; then
+                tail -c 65536 -- "$RUNNER_TEMP/linkscr-language-qa/summary-memory.evaluator.log"
+              fi
               ;;
             *) echo "Unknown language QA suite" >&2; exit 2 ;;
           esac
@@ -232,6 +242,7 @@ jobs:
           path: |
             ${{ runner.temp }}/linkscr-language-qa/*.json
             ${{ runner.temp }}/linkscr-language-qa/ollama-server.log
+            ${{ runner.temp }}/linkscr-language-qa/summary-memory.evaluator.log
           if-no-files-found: warn
           retention-days: 30
 

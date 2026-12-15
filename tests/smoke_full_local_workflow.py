@@ -110,6 +110,70 @@ def record_system_memory(state, virtual, swap, elapsed):
         state["max_swap_used_sample"] = sample
 
 
+def read_cgroup_event_counters(directory):
+    """Strictly read the kernel's hierarchical memory-pressure counters.
+
+    Older v2 kernels need not expose oom_group_kill. Keep all other
+    kernel-provided fields too, and never turn a missing counter into zero.
+    """
+    before = directory.stat()
+    counters = {}
+    for line in (directory / 'memory.events').read_text().splitlines():
+        parts = line.split()
+        if (len(parts) != 2 or parts[0] in counters or not parts[1].isascii()
+                or not parts[1].isdecimal()):
+            raise ValueError('Malformed cgroup memory event counter.')
+        counters[parts[0]] = int(parts[1])
+    if not {'low', 'high', 'max', 'oom', 'oom_kill'} <= counters.keys():
+        raise ValueError('Required cgroup memory event counters are missing.')
+    after = directory.stat()
+    identity = [before.st_dev, before.st_ino]
+    if identity != [after.st_dev, after.st_ino]:
+        raise ValueError('Cgroup identity changed while reading events.')
+    return {'identity': identity, 'counters': counters}
+
+
+def record_cgroup_events(state, observation, elapsed):
+    events = state.setdefault('events', {'sample_count': 0, 'errors': []})
+    if not observation or observation['errors'] or not observation['rows']:
+        errors = observation['errors'] if observation else []
+        for error in errors or ['No cgroup event counters observed.']:
+            if error not in events['errors'] and len(events['errors']) < 20:
+                events['errors'].append(error)
+        return
+    sample = {'rows': observation['rows'], 'at_seconds': round(elapsed, 3)}
+    previous = events.get('last_sample')
+    if previous is not None:
+        def signature(item):
+            return [(row['group'], row['identity'], sorted(row['counters'])) for row in item['rows']]
+        if signature(previous) != signature(sample) or any(
+                row['counters'][key] < old['counters'][key]
+                for old, row in zip(previous['rows'], sample['rows'])
+                for key in old['counters'].keys() & row['counters'].keys()):
+            events['counter_reset_or_scope_change'] = True
+    events.setdefault('counter_reset_or_scope_change', False)
+    events.setdefault('first_sample', sample)
+    events['last_sample'] = sample
+    events['sample_count'] += 1
+
+
+def finalize_cgroup_events(cgroup):
+    events = cgroup.setdefault('events', {})
+    events['measurement_complete'] = (cgroup['measurement_complete']
+        and bool(events.get('sample_count'))
+        and events.get('sample_count') == cgroup.get('sample_count')
+        and not events.get('errors') and not events.get('counter_reset_or_scope_change'))
+    events['counter_deltas'] = None
+    if events['measurement_complete']:
+        events['counter_deltas'] = {
+            row['group']: {key: value - old['counters'][key] for key, value in row['counters'].items()}
+            for old, row in zip(events['first_sample']['rows'], events['last_sample']['rows'])}
+    events['interpretation'] = ('Hierarchical memory.events counter changes in each visible cgroup, '
+        'including other processes. Ancestor counters overlap; do not sum rows. Missing or reset '
+        'counters do not establish zero pressure. Changes cannot be attributed to this workload alone.')
+    events['whole_machine_fit_approved'] = False
+
+
 def shared_cgroup_memory(pids, proc_root=Path('/proc')):
     """Read the common v2 leaf and visible ancestor limits, never host RAM.
 
@@ -152,6 +216,7 @@ def shared_cgroup_memory(pids, proc_root=Path('/proc')):
     base = processes[0] / 'root' / mount.lstrip('/')
     leaf = base / str(relative)
     rows = []
+    event_observation = {'rows': [], 'errors': []}
     for directory in (leaf, *leaf.parents):
         if directory != base and base not in directory.parents:
             break
@@ -167,16 +232,21 @@ def shared_cgroup_memory(pids, proc_root=Path('/proc')):
         current = int((directory / 'memory.current').read_text().strip())
         if current < 0 or (limit is not None and limit < 0):
             raise ValueError('Invalid cgroup memory counter.')
-        rows.append({'group': str(root / directory.relative_to(base)),
-                     'current_bytes': current, 'limit_bytes': limit})
+        group_path = str(root / directory.relative_to(base))
+        rows.append({'group': group_path, 'current_bytes': current, 'limit_bytes': limit})
+        try:
+            event_observation['rows'].append({'group': group_path, **read_cgroup_event_counters(directory)})
+        except (OSError, ValueError) as exc:
+            event_observation['errors'].append(f'{group_path}: {type(exc).__name__}')
     finite = [r for r in rows if r['limit_bytes'] is not None]
-    return {'scope': [mount_ns, group_ns, str(group), str(root)], 'hierarchy': rows,
+    return {'scope': [mount_ns, group_ns, str(group), str(root)], 'hierarchy': rows, 'event_observation': event_observation,
             'leaf_current_bytes': rows[0]['current_bytes'],
             'visible_limit_bytes': min((r['limit_bytes'] for r in finite), default=None),
             'visible_headroom_bytes': min((r['limit_bytes'] - r['current_bytes'] for r in finite), default=None)}
 
 
 def record_cgroup_memory(state, sample, elapsed):
+    record_cgroup_events(state, sample.get('event_observation'), elapsed)
     sample = {**sample, 'at_seconds': round(elapsed, 3)}
     first = state.setdefault('first_sample', sample)
     state['scope_or_limit_changed'] = (state.get('scope_or_limit_changed', False)
@@ -331,6 +401,7 @@ class ProcessMemory:
         cgroup['interpretation'] = ('Sampled shared cgroup and visible ancestor memory, including unrelated activity and cache; '
             'hidden ancestors and transient peaks may be missed. Null limit means no visible finite limit, not unlimited host memory.')
         cgroup['whole_machine_fit_approved'] = False
+        finalize_cgroup_events(cgroup)
         return result
 
 

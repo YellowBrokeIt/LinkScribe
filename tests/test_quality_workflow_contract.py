@@ -44,8 +44,8 @@ def test_independent_qa_runs_full_corpora_without_shared_deadline():
     ("translation", "evaluate_translation_quality.py", ["smoke_real_ollama.py", "evaluate_translation_quality.py"], 17),
     ("summary", "", ["evaluate_summary_quality.py"], 0),
     ("summary", "evaluate_summary_quality.py", ["evaluate_summary_quality.py"], 17),
-    ("summary-long-el", "", ["evaluate_summary_quality.py"], 0),
-    ("summary-long-el", "evaluate_summary_quality.py", ["evaluate_summary_quality.py"], 17),
+    ("summary-long-el", "", ["measure_summary_memory.py"], 0),
+    ("summary-long-el", "measure_summary_memory.py", ["measure_summary_memory.py"], 17),
     ("invalid", "", [], 2),
 ])
 def test_actual_suite_dispatch_and_exit_propagation(tmp_path, suite, fail, expected, exit_code):
@@ -59,7 +59,7 @@ def test_actual_suite_dispatch_and_exit_propagation(tmp_path, suite, fail, expec
     mock.chmod(0o755)
     log = tmp_path / "calls"
     env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "RUNNER_TEMP": str(tmp_path),
-           "LINKSCRIBE_QA_SUITE": suite, "CALL_LOG": str(log), "FAIL_SCRIPT": fail}
+           "LINKSCRIBE_QA_SUITE": suite, "CALL_LOG": str(log), "FAIL_SCRIPT": fail, "ollama_pid": "42"}
     result = subprocess.run(["bash", "-eu", "-c", dispatch], env=env, capture_output=True, text=True)
     assert result.returncode == exit_code, result.stderr
     assert (log.read_text(encoding="utf-8").splitlines() if log.exists() else []) == expected
@@ -92,3 +92,22 @@ def test_summary_partitions_cover_frozen_corpus_exactly():
         "linkscribe-language-qa-${{ github.sha }}-summary",
         "linkscribe-language-qa-${{ github.sha }}-summary-long-el"]
     assert "--commit" in check["steps"][-1]["run"]
+
+
+def test_long_greek_summary_measures_existing_native_evaluator_without_extra_inference():
+    job = language_job()
+    install = next(s for s in job["steps"] if s.get("name") == "Install application dependencies")
+    assert "psutil" in install["run"]
+    step = next(s for s in job["steps"] if s.get("name") == "Test the actual default model on owned bilingual text")
+    body = step["run"].split("summary-long-el)", 1)[1].split(";;", 1)[0]
+    assert body.count("python tests/measure_summary_memory.py") == 1
+    assert "python tests/evaluate_summary_quality.py" not in body
+    assert '--ollama-pid "$ollama_pid"' in body
+    assert '--summary-output "$RUNNER_TEMP/linkscr-language-qa/summary-evaluation.json"' in body
+    assert '--output "$RUNNER_TEMP/linkscr-language-qa/summary-memory.json"' in body
+    assert '--timeout-seconds 2100' in body  # No extension of the outer 35-minute job.
+    assert '--memory-budget-mib 6144' in body
+    assert '--case summary-long-el-photo-archive' in body
+    artifact = next(s for s in job["steps"] if s.get("uses") == "actions/upload-artifact@v4")
+    assert 'summary-memory.evaluator.log' in artifact["with"]["path"]
+    assert 'linkscr-language-qa/*.json' in artifact["with"]["path"]
