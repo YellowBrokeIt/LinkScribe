@@ -13,6 +13,11 @@ CASE = next(case for case in json.loads(
 OBSERVED = 'Στην αρχή της συνάντησης του κοινωνικού αρχείου, Μαρία έλεγε 17 ηχογραφήσεις. Μόνο 3 ομιλητές έχουν συμφωνήσει να δημοσιοποιηθούν; τα άλλα καταγραφήματα ήταν ακόμα προσωπικά. Εγράφει τον αριθμό 42 σε ένα κόκκινο ετικέτα για να ταυτοποιηθεί η συστατική κάτω, όχι για να απαριθμήσει τις ηχογραφήσε 17. Το ομάδα συμφωνήθηκε ότι η σιωπή μιας προσωπικής ομάδας δεν πρέπει να αντιστοιχίζεται σε άδεια να δημοσιοποιηθεί.'
 
 
+def split_reference(text):
+    parts = text.split('. ')
+    return [part + '.' for part in parts[:-1]] + parts[-1:]
+
+
 def test_native_surplus_number_recovers_one_paragraph(monkeypatch):
     original = deepcopy(CASE['segments'])
     snapshot = deepcopy(original)
@@ -36,8 +41,9 @@ def test_native_surplus_number_recovers_one_paragraph(monkeypatch):
             assert json.loads(user.split('JSON input: ', 1)[1])[0]['text'] == paragraphs[0]
             return {'translations': [OBSERVED]}
         if len(calls) == 2:
-            assert user == paragraphs[0]
-            return {'translations': [references[0]]}
+            items = json.loads(user.split('JSON input: ', 1)[1])
+            assert ' '.join(item['text'] for item in items) == paragraphs[0]
+            return {'translations': split_reference(references[0])}
         items = json.loads(user.split('JSON input: ', 1)[1])
         results = []
         for item in items:
@@ -51,7 +57,11 @@ def test_native_surplus_number_recovers_one_paragraph(monkeypatch):
     monkeypatch.setattr(ai, '_ollama', respond)
     assert ai.translate_segments(original, 'el', 'en') == [{**original[0], 'text': CASE['reference_translations'][0]}]
     assert original == snapshot and len(calls) == len(paragraphs) + 1
-    assert calls[1]['response_schema'] == calls[0]['response_schema']
+    assert calls[1]['response_schema']['properties']['translations']['minItems'] == 4
+    assert calls[1]['response_schema']['properties']['translations']['maxItems'] == 4
+    assert 'pattern' in calls[1]['response_schema']['properties']['translations']['items']
+    assert 'εκτυπώσεις' not in calls[1]['messages'][0]['content']
+    assert 'Silence-consent distinction' in calls[1]['messages'][0]['content']
 
 
 @pytest.mark.parametrize('bad', [OBSERVED, ' '.join(OBSERVED.split()[:-5]),
@@ -59,7 +69,7 @@ def test_native_surplus_number_recovers_one_paragraph(monkeypatch):
 def test_invalid_recovery_preserves_original(monkeypatch, bad):
     original = deepcopy(CASE['segments'])
     snapshot = deepcopy(original)
-    calls, controls = install(monkeypatch, [[OBSERVED], [bad]])
+    calls, controls = install(monkeypatch, [[OBSERVED], split_reference(bad)])
     with pytest.raises(ai.EnhancementError, match='numeric value|translation'):
         ai.translate_segments(original, 'el', 'en')
     assert original == snapshot and len(calls) == 2 and controls
@@ -77,3 +87,29 @@ def test_invalid_recovery_preserves_original(monkeypatch, bad):
 ])
 def test_surplus_admission_is_strict(before, after, source, target, expected):
     assert ai._single_surplus_translation_number(before, after, source, target) is expected
+
+
+# Actual second inference from artifact 16847801946: the repeated count was
+# removed, but the model introduced printed copies and other semantic errors.
+ACTUAL_RETRY = 'Στην αρχή της συνεδρίασης του κοινωνικού αρχείου, Μαρία έλεγε 17 ηχογραφήσεις. Μόνο 3 ομολογήσεις έχουν συμφωνήσει να δημοσιοποιηθούν; τα άλλα εκτυπώσεις ήταν ακόμα προσωπικά. Από τον χρώμα 42 σε ένα κίτρινο ετικέτα για να αναγνωρίσει το συρματάριο, όχι για να αριθμήσει τις συνεντευξεις. Το ομάδα συμφωνήθηκε ότι η σιωπή μιας ατομικής προσωπικότητας δεν πρέπει να αντιστοιχίζεται ως άδεια για δημοσίευση.'
+
+
+def test_actual_retry_remains_rejected(monkeypatch):
+    original = deepcopy(CASE['segments'])
+    snapshot = deepcopy(original)
+    calls, controls = install(monkeypatch, [[OBSERVED], split_reference(ACTUAL_RETRY)])
+    with pytest.raises(ai.EnhancementError, match='media recording into a printed copy'):
+        ai.translate_segments(original, 'el', 'en')
+    assert original == snapshot and len(calls) == 2 and controls
+
+
+def test_recovery_rejects_moved_counts_even_with_same_total(monkeypatch):
+    original = deepcopy(CASE['segments'])
+    snapshot = deepcopy(original)
+    replies = split_reference(CASE['reference_translations'][0].split('\n\n')[0])
+    replies[0] = replies[0].replace('17', '3')
+    replies[1] = replies[1].replace('3', '17')
+    calls, controls = install(monkeypatch, [[OBSERVED], replies])
+    with pytest.raises(ai.EnhancementError, match='numeric value'):
+        ai.translate_segments(original, 'el', 'en')
+    assert original == snapshot and len(calls) == 2 and controls
