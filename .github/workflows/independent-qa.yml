@@ -47,8 +47,16 @@ jobs:
       - name: Install synthesis tool and media dependencies
         run: |
           if ! command -v espeak-ng >/dev/null 2>&1; then
-            sudo apt-get update
-            sudo apt-get install -y espeak-ng
+            # Only Ubuntu's signed distribution repositories are needed here.
+            # The hosted image's unrelated Microsoft feed can reject this release.
+            ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
+            if [[ ! -r "$ubuntu_sources" ]]; then
+              echo "Missing Ubuntu APT source list: $ubuntu_sources" >&2
+              exit 1
+            fi
+            apt_options=(-o "Dir::Etc::sourcelist=$ubuntu_sources" -o Dir::Etc::sourceparts=-)
+            sudo apt-get "${apt_options[@]}" update
+            sudo apt-get "${apt_options[@]}" install -y espeak-ng
           fi
           python -m pip install -r requirements.txt pytest httpx
       - name: Generate owned sample speech locally
