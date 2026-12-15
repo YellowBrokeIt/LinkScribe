@@ -1,6 +1,7 @@
 """Exact native failed paragraph, with synthetic recovery controls."""
 from copy import deepcopy
 import json
+import re
 from pathlib import Path
 
 import enhancements as ai
@@ -113,3 +114,40 @@ def test_recovery_rejects_moved_counts_even_with_same_total(monkeypatch):
     with pytest.raises(ai.EnhancementError, match='numeric value'):
         ai.translate_segments(original, 'el', 'en')
     assert original == snapshot and len(calls) == 2 and controls
+
+
+# Actual 6b6d8fc native retry, artifact 16867333529. The first entry also
+# converted 17 to 1:17. The source-language copy must not satisfy the grammar.
+ACTUAL_ENGLISH_RETRY = ['At the start of the community archive meeting, Maria counted 1:17 recorded interviews.', 'Only 3 speakers had agreed to public release; the other recordings were still private.', 'She wrote the number 42 on a yellow label to identify the storage box, not to count the interviews.', "The group agreed that a person's silence must never be treated as permission to publish."]
+
+def test_native_english_echo_is_outside_recovery_grammar(monkeypatch):
+    original = deepcopy(CASE['segments'])
+    snapshot = deepcopy(original)
+    calls, controls = install(monkeypatch, [[OBSERVED], ACTUAL_ENGLISH_RETRY])
+    with pytest.raises(ai.EnhancementError, match='translation'):
+        ai.translate_segments(original, 'el', 'en')
+    assert original == snapshot and len(calls) == 2 and controls
+    schema = calls[1]['format']['properties']['translations']
+    assert schema['minItems'] == schema['maxItems'] == 4
+    pattern = schema['items']['pattern']
+    assert all(not re.fullmatch(pattern, item) for item in ACTUAL_ENGLISH_RETRY)
+    assert all(re.fullmatch(pattern, item) for item in split_reference(
+        CASE['reference_translations'][0].split('\n\n')[0]))
+    assert 'όχι αντιγραφή του αγγλικού κειμένου' in calls[1]['messages'][0]['content']
+
+
+@pytest.mark.parametrize('text,accepted', [
+    ('Maria είπε 17.', True), ('Dr. Μαρία μίλησε.', True),
+    ('42.5 ευρώ.', True), ('Η τιμή είναι 42.5.', True),
+    ('Ένα.', True), ('Α.', True), ('Maria said 17.', False),
+    ('Only 3 speakers.', False), ('42.5.', False),
+    ('Μαρία...', False), ('Μαρία.. είπε.', False),
+    ('Μαρία… είπε.', False), ('Μαρία είπε .', False),
+    ('Μαρία είπε', False), ('Μαρία\nείπε.', False),
+])
+def test_recovery_grammar_keeps_valid_mixed_script_and_complete_endings(monkeypatch, text, accepted):
+    calls, _ = install(monkeypatch, [[OBSERVED], ACTUAL_ENGLISH_RETRY])
+    with pytest.raises(ai.EnhancementError):
+        ai.translate_segments(deepcopy(CASE['segments']), 'el', 'en')
+    pattern = calls[1]['format']['properties']['translations']['items']['pattern']
+    assert bool(re.fullmatch(pattern, text)) is accepted
