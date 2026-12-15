@@ -73,6 +73,13 @@ def test_observed_late_qualification_reaches_synthesis_without_losing_notes(monk
     effective = evaluator.effective_summary_requests(case, events, chunks)
     assert evaluator.source_requests_preserve_source(case, chunks, events)
     assert evaluator.synthesis_inputs_preserved(chunks, effective)
+    assert evaluator.greek_closing_source_projection_preserved(case, chunks, effective, answer)
+    assert answer['summary'].endswith(segments[-2]['text'])
+    for changed in (answer['summary'].replace(QUALIFICATION, 'Η παρουσίαση έγινε.'),
+                    answer['summary'].replace('[810.5s]', '[811.5s]')):
+        assert changed != answer['summary']
+        assert not evaluator.greek_closing_source_projection_preserved(
+            case, chunks, effective, {**answer, 'summary': changed})
     for wrong in ('', LABEL + 'Η παρουσίαση έγινε.', LABEL + QUALIFICATION[:-1]):
         changed = deepcopy(effective)
         final = changed[-1]['request']['messages'][-1]

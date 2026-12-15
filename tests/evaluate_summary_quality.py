@@ -1621,6 +1621,43 @@ def expected_lost_greek_volunteer_excerpt(case, chunks, effective, synthesis, pr
     return addition if len(prior_summary + addition) <= 12000 else ""
 
 
+def expected_compact_source_qualification(case, chunks, synthesis, prior_summary):
+    """Independently recover the original whole turn behind the admitted suffix."""
+    marker = "\n[Source qualification] "
+    if synthesis.count(marker) != 1:
+        return ""
+    paragraph = next((p for p in synthesis.split("\n\n") if marker in p), "")
+    note, _, sentence = paragraph.partition(marker)
+    normalized = lambda value: " ".join(unicodedata.normalize("NFKC", value).casefold().split())
+    if not sentence or normalized(sentence) in normalized(prior_summary):
+        return ""
+    candidates = []
+    for group in chunks:
+        for part in group:
+            index = part["source_index"]
+            original = part["text"]
+            prefix = expected_source_request([{**part, "text": ""}])
+            prefix = re.sub(r"^\[-?[0-9]+\.[0-9]s\] ", "", prefix)
+            if not note.startswith(prefix):
+                continue
+            selected = note[len(prefix):]
+            if (selected and original.count(selected) == 1 and original.count(sentence) == 1
+                    and sentence in original.split(selected, 1)[1]):
+                candidates.append(part)
+    if len(candidates) != 1:
+        return ""
+    part = candidates[0]
+    if (part["text"] != case["segments"][part["source_index"]]["text"]
+            or any(c in part["text"] for c in '«»“”„‟"‘’')
+            or sum(p["source_index"] == part["source_index"] for g in chunks for p in g) != 1):
+        return ""
+    raw = expected_source_request(candidates)
+    if len(raw.encode("utf-8")) > 1600:
+        return ""
+    addition = "\n\nΔιευκρίνιση από την πηγή (αυτούσια, όχι περίληψη):\n" + raw
+    return addition if len(prior_summary + addition) <= 12000 else ""
+
+
 def greek_closing_source_projection_preserved(case, chunks, effective, summary):
     """Check separately labelled original closing and lost earlier context independently."""
     if case.get("source_language") != "el" or len(chunks) < 2 or not effective:
@@ -1648,6 +1685,7 @@ def greek_closing_source_projection_preserved(case, chunks, effective, summary):
         if not supplied and complete and missing and len(excerpt.encode("utf-8")) <= 1600:
             expected += "\n\nΤελικό απόσπασμα πηγής (αυτούσιο, όχι περίληψη):\n" + excerpt
         expected += expected_lost_greek_volunteer_excerpt(case, chunks, effective, text, expected)
+        expected += expected_compact_source_qualification(case, chunks, text, expected)
         return len(expected) <= 12000 and summary.get("summary") == expected
     except (AttributeError, IndexError, KeyError, TypeError, ValueError):
         return False

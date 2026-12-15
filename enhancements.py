@@ -4880,8 +4880,11 @@ def summarize_segments(segments: list[dict[str, Any]],
         # Remember only outputs that still exist in the chronological notes.
         previous_reductions = (previous_reductions | completed_reductions) & set(notes)
     synthesis_input, has_closing_source = _summary_synthesis_input(notes, chunks[-1])
+    qualification_added = False
     if compact_mode and not has_closing_source:
+        original_input = synthesis_input
         synthesis_input = _supplement_compact_qualification(notes, selected_contexts)
+        qualification_added = synthesis_input != original_input
     extra_source = False
     source_excerpt = ""
     if fact_mode and has_closing_source:
@@ -4949,6 +4952,9 @@ def summarize_segments(segments: list[dict[str, Any]],
     if compact_mode:
         result["summary"] = _retain_lost_greek_volunteer_context(
             result["summary"], chunks, selected_contexts, synthesis_input)
+        if qualification_added:
+            result["summary"] = _retain_compact_source_qualification(
+                result["summary"], chunks, selected_contexts, synthesis_input)
     return result
 
 
@@ -5222,6 +5228,50 @@ def _retain_lost_greek_volunteer_context(
             or _greek_status_text(excerpt) in _greek_status_text(summary)):
         return summary
     combined = summary + "\n\nΠρογενέστερο απόσπασμα πηγής (αυτούσιο, όχι περίληψη):\n" + raw
+    return combined if len(combined) <= 12000 else summary
+
+
+def _retain_compact_source_qualification(
+    summary: str, chunks: list[list[dict[str, Any]]],
+    selections: list[tuple[str, str, str]], synthesis_input: str,
+) -> str:
+    """Keep the whole original turn when a supplied qualification is omitted.
+
+    The final model can omit a negation even when it receives that exact source
+    sentence. Bind the existing supplement to its selected, complete source turn;
+    preserve context and attribution separately from the generated summary.
+    No additional inference, interpretation or change to generated prose.
+    """
+    marker = "\n[Source qualification] "
+    if synthesis_input.count(marker) != 1:
+        return summary
+    paragraph = next((p for p in synthesis_input.split("\n\n") if marker in p), "")
+    note, _, sentence = paragraph.partition(marker)
+    normalized = lambda value: " ".join(unicodedata.normalize("NFKC", value).casefold().split())
+    if (not sentence or not sentence[0].isupper() or not sentence.endswith(".")
+            or sentence.endswith("..") or normalized(sentence) in normalized(summary)
+            or not re.search(r"(?<!\w)(?:δεν|δε|ούτε|χωρίς|μην|μη)(?!\w)", normalized(sentence))):
+        return summary
+    bindings = [(excerpt, original) for n, excerpt, original in selections if n == note]
+    if len(bindings) != 1:
+        return summary
+    excerpt, original = bindings[0]
+    if (not excerpt or original.count(excerpt) != 1 or original.count(sentence) != 1
+            or sentence not in re.findall(r"\S.*?[.!?;…](?=\s|$)", original.split(excerpt, 1)[1], re.DOTALL)
+            or re.search(r'[«»“”„‟"‘’]', original)):
+        return summary
+    indices = Counter(part["source_index"] for group in chunks for part in group)
+    candidates = [part for group in chunks for part in group
+                  if part["text"].count(excerpt) == 1 and part["text"].count(sentence) == 1
+                  and sentence in part["text"].split(excerpt, 1)[1]
+                  and _compact_selected_note_text(_summary_prefix(part) + excerpt) == note]
+    if (len(candidates) != 1 or candidates[0]["text"] != original
+            or indices[candidates[0]["source_index"]] != 1):
+        return summary
+    raw = _summary_excerpt(candidates)
+    if len(raw.encode("utf-8")) > MAX_SUMMARY_INPUT_BYTES // 2:
+        return summary
+    combined = summary + "\n\nΔιευκρίνιση από την πηγή (αυτούσια, όχι περίληψη):\n" + raw
     return combined if len(combined) <= 12000 else summary
 
 
