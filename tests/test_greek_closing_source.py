@@ -20,6 +20,15 @@ VOLUNTEER = ('[630.5s] [speaker="Speaker 1"] Δύο εθελοντές είχα�
              'Άλλοι τρεις είχαν εκφράσει ενδιαφέρον αλλά δεν είχαν απαντήσει για συγκεκριμένη ώρα.')
 
 
+def qualification_excerpt(case):
+    """Independent expectation from the immutable original source turn."""
+    part = case['segments'][18]
+    assert part['start'] == 810.5 and part['speaker'] == 'Speaker 2'
+    assert part['text'].endswith('Το όριο των €215 παρέμενε ίδιο και καμία πληρωμή δεν είχε αναφερθεί.')
+    return ('\n\nΔιευκρίνιση από την πηγή (αυτούσια, όχι περίληψη):\n'
+            '[810.5s] [speaker="Speaker 2"] ' + part['text'])
+
+
 def digest(value):
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True,
                                      separators=(',', ':')).encode()).hexdigest()
@@ -59,14 +68,16 @@ def test_actual_success_preserves_final_scope_and_assigned_actions(monkeypatch, 
     assert len(events) == len(captured) == 33 and events[-1]['phase'] == 'unload'
     assert '[Original closing transcript excerpt]' not in events[-2]['request']['messages'][-1]['content']
     assert source == CASE['segments']
-    assert saved == {**original, 'summary': original['summary'] + LABEL + closing + EARLIER_LABEL + VOLUNTEER}
+    assert saved == {**original, 'summary': original['summary'] + LABEL + closing + EARLIER_LABEL + VOLUNTEER + qualification_excerpt(case)}
     assert 'δεν επέτρεπε αυτόματα να διανεμηθεί' in closing
     assert 'Ο Ευθύμης θα έλεγχε' in closing and 'παρέμεναν επόμενες ενέργειες.' in closing
     assert qa.source_requests_preserve_source(case, chunks, events)
     effective = qa.effective_summary_requests(case, events, chunks)
     assert qa.synthesis_inputs_preserved(chunks, effective)
     assert qa.greek_closing_source_projection_preserved(case, chunks, effective, saved)
-    for wrong in (original['summary'], saved['summary'].replace('Speaker 1', 'Speaker 2'),
+    for wrong in (original['summary'], saved['summary'].removesuffix(qualification_excerpt(case)),
+                  saved['summary'].replace('καμία πληρωμή', 'μία πληρωμή'),
+                  saved['summary'].replace('Speaker 1', 'Speaker 2'),
                   saved['summary'].replace('54 εικόνες', '72 εικόνες'),
                   'Άλλη περίληψη.' + LABEL + closing):
         assert not qa.greek_closing_source_projection_preserved(case, chunks, effective,
