@@ -3628,13 +3628,22 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                     or not re.search(r"(?<![\w\[])" + re.escape(marker) + r"(?![\w\]])", translated[0])):
                 raise EnhancementError("The translation did not preserve the protected reference markers. The original transcript remains available.")
             translated = _restore_translation_reference_codes(translated, ledger)
-        # A native dense paragraph repeated an already translated interview
-        # count in a different sentence. A whole-segment retry cannot help
-        # here: the paragraph is an independent bounded request. Reuse the
-        # single shared recovery before any later guard consumes it.
-        if (not retry_used and len(batch) == len(cores) == 1 and batch[0][-1]
-                and len(cores[0].encode("utf-8")) >= DENSE_TRANSLATION_PARAGRAPH_BYTES
-                and _single_surplus_translation_number(cores[0], translated[0], source, target)):
+        # A native dense paragraph repeated an interview count; a later run
+        # preserved the count but changed an object's color. Its ordinary
+        # color retry then copied English source text. Both defects can use
+        # the same bounded sentence frame, without spending another retry.
+        dense_recovery = (not retry_used and len(batch) == len(cores) == 1 and batch[0][-1]
+                          and len(cores[0].encode("utf-8")) >= DENSE_TRANSLATION_PARAGRAPH_BYTES)
+        surplus = dense_recovery and _single_surplus_translation_number(cores[0], translated[0], source, target)
+        frame_colors = (_translation_color_conflicts(cores, translated, source, target)
+                        if dense_recovery else [])
+        frame = (_complete_declarative_parts(cores[0], source, allow_english_internal_punctuation=True)
+                 if (surplus or frame_colors) and (source, target) == ("en", "el")
+                 and _explicit_media_recordings(cores[0])
+                 and not _PRINTED_SOURCE.search(_normalized_duration_text(cores[0]))
+                 and not _TRANSLATION_REFERENCE_CODE.search(cores[0])
+                 and "[[" not in cores[0] and "]]" not in cores[0] else None)
+        if surplus or (frame_colors and frame is not None):
             retry_used = True
             retry_messages = [
                 {"role": "system", "content": (
@@ -3650,11 +3659,6 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
             # A native retry corrected the duplicated count but substituted
             # printouts for recordings. Keep all context in one request while
             # binding each sentence's quantities and wording to its own entry.
-            frame = (_complete_declarative_parts(cores[0], source, allow_english_internal_punctuation=True)
-                     if (source, target) == ("en", "el") and _explicit_media_recordings(cores[0])
-                     and not _PRINTED_SOURCE.search(_normalized_duration_text(cores[0]))
-                     and not _TRANSLATION_REFERENCE_CODE.search(cores[0])
-                     and "[[" not in cores[0] and "]]" not in cores[0] else None)
             if frame is None:
                 translated = request(retry_messages)
             else:
@@ -3725,6 +3729,18 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
             # Independently validate the retry against the untouched paragraph
             # before proceeding, even if the backend ignores its response schema.
             _translation_result([{"text": cores[0]}], [{"text": translated[0]}], source, target)
+            # A recovered color must still belong to its own source sentence;
+            # moving it to a neighboring sentence is not a valid correction.
+            if (any(_explicit_color_objects(translated[i], target).get(obj, set()) != {color}
+                    for i, obj, color in frame_colors)
+                    or (frame is not None and any(
+                        _explicit_color_objects(part, source).get(obj, set()) == {color}
+                        and _explicit_color_objects(reply, target).get(obj, set()) != {color}
+                        for _, obj, color in frame_colors for part, reply in zip(parts, replies)))):
+                raise EnhancementError(
+                    "The translation recovery did not restore the original object color. "
+                    "It was not saved as a completed translation; the original transcript remains available."
+                )
         copied = _copied_translation_batch(cores, translated, source, target)
         near_copied = _near_copied_translation_batch(cores, translated, source, target)
         repeated = _repeated_translation_batch(cores, translated, source, target)

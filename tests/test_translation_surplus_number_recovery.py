@@ -19,7 +19,15 @@ def split_reference(text):
     return [part + '.' for part in parts[:-1]] + parts[-1:]
 
 
-def test_native_surplus_number_recovers_one_paragraph(monkeypatch):
+# Exact first and second responses from 1b1fff1 artifact 16894125422.
+# This run did not duplicate 17, but the wrong red label triggered a whole
+# paragraph retry that copied the source language and damaged its count.
+ACTUAL_COLOR_ONLY = 'Στην αρχή της συνάντησης του κοινωνικού αρχείου, Μαρία έλεγε 17 ηχογραφήσεις. Μόνο 3 ομιλητές έχουν συμφωνήσει να δημοσιοποιηθούν; τα άλλα καταγραφήματα ήταν ακόμα προσωπικά. Εγράφει τον αριθμό 42 σε ένα κόκκινο ετικέτα για να ταυτοποιηθεί η συστοιχία, όχι για να αριθμήσει τις ηχογραφήσε: Η ομάδα συμφωνήθηκε ότι η σιωπή ενός άτομου δεν πρέπει να αντισταθεί ως άδεια για δημοσίευση.'
+ACTUAL_COLOR_ECHO = "At the start of the community archive meeting, Maria counted 1: 17 recorded interviews. Only 3 speakers had agreed to public release; the other recordings were still private. She wrote the number 42 on a yellow label to identify the storage box, not to count the interviews. The group agreed that a person's silence must never be treated as permission to publish."
+
+
+@pytest.mark.parametrize('first_reply', [OBSERVED, ACTUAL_COLOR_ONLY])
+def test_native_surplus_number_recovers_one_paragraph(monkeypatch, first_reply):
     original = deepcopy(CASE['segments'])
     snapshot = deepcopy(original)
     paragraphs = original[0]['text'].split('\n\n')
@@ -40,7 +48,7 @@ def test_native_surplus_number_recovers_one_paragraph(monkeypatch):
         user = payload['messages'][1]['content']
         if len(calls) == 1:
             assert json.loads(user.split('JSON input: ', 1)[1])[0]['text'] == paragraphs[0]
-            return {'translations': [OBSERVED]}
+            return {'translations': [first_reply]}
         if len(calls) == 2:
             items = json.loads(user.split('JSON input: ', 1)[1])
             assert ' '.join(item['text'] for item in items) == paragraphs[0]
@@ -223,3 +231,30 @@ def test_recovery_pattern_preserves_previous_language_on_short_inputs(monkeypatc
         for chars in product('Aα.1 \t\n…', repeat=length):
             text = ''.join(chars)
             assert bool(pattern.fullmatch(text)) == bool(prior.fullmatch(text)), repr(text)
+
+
+@pytest.mark.parametrize('defect', ['actual_echo', 'missing_color', 'wrong_color', 'moved_number', 'moved_color'])
+def test_dense_color_retry_does_not_save_unbound_replies(monkeypatch, defect):
+    original = deepcopy(CASE['segments'])
+    snapshot = deepcopy(original)
+    replies = split_reference(CASE['reference_translations'][0].split('\n\n')[0])
+    if defect == 'actual_echo':
+        replies = [ACTUAL_COLOR_ECHO]
+    elif defect == 'missing_color':
+        replies[2] = replies[2].replace('κίτρινη ', '')
+    elif defect == 'wrong_color':
+        replies[2] = replies[2].replace('κίτρινη', 'κόκκινη')
+    elif defect == 'moved_color':
+        replies[2] = replies[2].replace('κίτρινη ', '')
+        replies[3] = replies[3][:-1] + ', με κίτρινη ετικέτα.'
+    else:
+        replies[0] = replies[0].replace('17', '3')
+        replies[1] = replies[1].replace('3', '17')
+    calls, controls = install(monkeypatch, [[ACTUAL_COLOR_ONLY], replies])
+    with pytest.raises(ai.EnhancementError, match='translation'):
+        ai.translate_segments(original, 'el', 'en')
+    assert original == snapshot and len(calls) == 2 and controls
+    schema = calls[1]['format']['properties']['translations']
+    assert schema['minItems'] == schema['maxItems'] == 4
+    assert 'pattern' in schema['items']
+    assert calls[1]['options']['num_predict'] == 848
