@@ -242,6 +242,17 @@ def test_annotated_copied_paragraph_uses_existing_raw_retry(monkeypatch, outcome
                 translated[1] = 'Ονόματα.'
                 translated[3] = 'Άδεια.'
             return {'translations': translated}
+        if len(calls) == 7:
+            # The later local-processing paragraph is now framed too, after
+            # the same spent retry. Verify source, order, exact count and budget.
+            assert outcome == 'success'
+            assert [item['id'] for item in items] == list(range(4))
+            assert [item['text'] for item in items] == [part + '.' for part in originals[5][:-1].split('. ')]
+            schema = payload['response_schema']['properties']['translations']
+            assert schema['minItems'] == schema['maxItems'] == 4
+            assert len(wire.split('JSON input: ', 1)[1].encode('utf-8')) <= ai.MAX_JSON_TRANSLATION_INPUT_BYTES
+            assert payload['num_predict'] == 906
+            return {'translations': [part + '.' for part in expected[5][:-1].split('. ')]}
         assert len(items) == 1
         text = items[0]['text']
         if len(calls) == 3:
