@@ -1,0 +1,89 @@
+"""Actual f27b2dc timeout replay; candidate completion is synthetic."""
+from copy import deepcopy
+import json
+from pathlib import Path
+
+import enhancements as ai
+import pytest
+from test_translation_near_copy import install, segments
+
+FIXTURES = Path(__file__).parent / 'fixtures'
+CAPTURE = json.loads((FIXTURES / 'spent_plain_paragraph_timeout.json').read_text(encoding='utf-8'))
+CASE = next(case for case in json.loads((FIXTURES / 'translation_quality_cases.json').read_text(encoding='utf-8'))['cases']
+            if case['id'] == CAPTURE['case_id'])
+PARAGRAPHS = CASE['segments'][0]['text'].split('\n\n')[:6]
+REFERENCE = CASE['reference_translations'][0].split('\n\n')[5]
+CORRECT = REFERENCE.split('. ')
+CORRECT = [part + '.' for part in CORRECT[:-1]] + CORRECT[-1:]
+SOURCE = '\n\n'.join(PARAGRAPHS)
+
+
+def test_actual_prefix_and_single_framed_request(monkeypatch):
+    source = segments(SOURCE)
+    before = deepcopy(source)
+    # The first six inference replies are captured; the last is a synthetic
+    # reference. Reproduce the actual deadline if sent the old request shape.
+    calls = install(monkeypatch, CAPTURE['replies'] + [CORRECT])
+    respond = ai._ollama
+    def replay(payload):
+        if len(calls) == len(CAPTURE['replies']):
+            entries = json.loads(payload['messages'][1]['content'].split('JSON input: ', 1)[1])
+            if len(entries) == 1:
+                raise ai.EnhancementError('Local Ollama did not finish within 240 seconds.')
+        return respond(payload)
+    monkeypatch.setattr(ai, '_ollama', replay)
+    result = ai.translate_segments(source, 'el', 'en')
+    assert source == before and len(calls) == len(CAPTURE['replies']) + 1
+    assert result[0]['text'].endswith(REFERENCE)
+    assert {k: v for k, v in result[0].items() if k != 'text'} == {k: v for k, v in source[0].items() if k != 'text'}
+    payload = calls[-1]
+    parts = json.loads(payload['messages'][1]['content'].split('JSON input: ', 1)[1])
+    assert ' '.join(x['text'] for x in parts) == PARAGRAPHS[-1]
+    assert len(parts) == 4 and len(ai._translation_json([x['text'] for x in parts]).encode()) <= ai.MAX_JSON_TRANSLATION_INPUT_BYTES
+    assert 768 <= payload['num_predict'] < 1440
+    spec = payload['response_schema']['properties']['translations']
+    assert spec['minItems'] == spec['maxItems'] == len(parts)
+    assert 'pattern' in spec['items']
+
+
+@pytest.mark.parametrize('bad', [CORRECT[:-1], CORRECT[:-1] + [''],
+                                 CORRECT[:-1] + [CORRECT[-1][:-1] + '...'],
+                                 CORRECT[:-1] + [PARAGRAPHS[-1].split('. ')[-1]],
+                                 CORRECT + ['Περιττή πρόταση.']])
+def test_bad_frame_fails_without_extra_retry(monkeypatch, bad):
+    source = segments(SOURCE)
+    before = deepcopy(source)
+    calls = install(monkeypatch, CAPTURE['replies'] + [bad])
+    with pytest.raises(ai.EnhancementError):
+        ai.translate_segments(source, 'el', 'en')
+    assert source == before and len(calls) == len(CAPTURE['replies']) + 1
+
+
+@pytest.mark.parametrize('text', [
+    'The speaker said "Hello." They left.', 'The speaker said \'Hello.\' They left.',
+    'The speaker said ‘Hello.’ They left.', 'The speaker said hello. Did they leave?',
+    'The speaker said hello. Dr. Jones left.', 'The speaker said hello. They left 2 files.',
+    'The speaker said hello. They left LA-27.', 'The speaker said hello... They left.',
+    'The speaker said hello. They left [[ID]].', 'The speaker said hello.\nThey left.',
+])
+def test_ambiguous_prose_retains_old_path(text):
+    assert ai._spent_plain_sentence_parts(text, 'en', 'el') is None
+
+
+@pytest.mark.parametrize('apostrophe', ["'", '’'])
+def test_internal_punctuation_and_exact_separators(apostrophe):
+    text = f'The speaker{apostrophe}s notes were ready; they were checked.\t  They didn{apostrophe}t leave.'
+    parts, separators = ai._spent_plain_sentence_parts(text, 'en', 'el')
+    assert parts[0] + separators[0] + parts[1] == text
+    assert separators == ['\t  ']
+    assert ai._spent_plain_sentence_parts(text, 'el', 'en') is None
+
+
+def test_no_new_frame_when_retry_unused(monkeypatch):
+    references = CASE['reference_translations'][0].split('\n\n')[:6]
+    calls = install(monkeypatch, [[ref] for ref in references])
+    source = segments(SOURCE)
+    ai.translate_segments(source, 'el', 'en')
+    assert all('num_predict' not in call for call in calls)
+    assert len(calls) == 6
+    assert all(call['response_schema']['properties']['translations']['minItems'] == 1 for call in calls)

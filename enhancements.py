@@ -3271,13 +3271,17 @@ def _check_duration_sentence_process(before, after, process_hint):
         )
 
 
-def _complete_declarative_parts(core: str, source: str):
+def _complete_declarative_parts(core: str, source: str, *, allow_english_internal_punctuation: bool = False):
     """Split only unambiguous complete declarative sentences within request limits.
 
     Keep every source character and the original separators. Quotes, questions,
     abbreviations, paragraph boundaries and unsupported shapes remain intact.
     """
-    if source not in {"en", "el"} or re.search(r'[\r\n\x27"“”«»‘’!?;;…]', core):
+    # Word-internal English apostrophes and semicolons are not sentence
+    # boundaries. Keep the original text; strip only for boundary admission.
+    boundary_text = (re.sub(r"(?<=\w)['’](?=\w)", "", core).replace(";", "")
+                     if allow_english_internal_punctuation and source == "en" else core)
+    if source not in {"en", "el"} or re.search(r'[\r\n\x27"“”«»‘’!?;;…]', boundary_text):
         return None
     pieces = re.split(r"(?<=\.)([ \t]+)", core)
     parts, separators = pieces[::2], pieces[1::2]
@@ -3329,6 +3333,22 @@ def _spent_interview_sentence_parts(core: str, source: str, target: str):
                             for p in split[0]) != 1:
         return None
     return split
+
+
+def _spent_plain_sentence_parts(core: str, source: str, target: str):
+    """Frame complete dense English prose after the shared retry is spent.
+
+    Unrestricted single-string generation can run to the request deadline.
+    Use one request with distinct sentence positions, retaining all context.
+    Leave quantities, opaque identifiers, quotes and ambiguous punctuation on
+    their existing path; their dedicated guards/recovery take precedence.
+    """
+    if ((source, target) != ("en", "el")
+            or any(c.isnumeric() for c in core)
+            or _TRANSLATION_REFERENCE_CODE.search(core)
+            or "[[" in core or "]]" in core):
+        return None
+    return _complete_declarative_parts(core, source, allow_english_internal_punctuation=True)
 
 
 def _check_duration_recovery(translated, required, target):
@@ -3528,6 +3548,12 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                           if retry_used and len(batch) == 1 and batch[0][-1]
                           and len(cores[0].encode("utf-8")) >= DENSE_TRANSLATION_PARAGRAPH_BYTES
                           and proactive is None else None)
+        plain_frame = False
+        if (sentence_frame is None and retry_used and len(batch) == 1 and batch[0][-1]
+                and len(cores[0].encode("utf-8")) >= DENSE_TRANSLATION_PARAGRAPH_BYTES
+                and proactive is None):
+            sentence_frame = _spent_plain_sentence_parts(cores[0], source, target)
+            plain_frame = sentence_frame is not None
         if sentence_frame is None:
             translated = request(messages)
         else:
@@ -3553,8 +3579,14 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                  "with a single full stop, never an ellipsis or a clipped word."},
                 {"role": "user", "content": f"Translate each text into {target_name}. Keep all content, never summarize. JSON input: {_translation_json(parts)}"},
             ]
-            response = _ollama({"task": "translation", "messages": sentence_messages,
-                                "response_schema": sentence_schema})
+            sentence_payload = {"task": "translation", "messages": sentence_messages,
+                                "response_schema": sentence_schema}
+            if plain_frame:
+                # The actual unframed request generated 1,440 tokens without
+                # finishing. Give ordinary English prose generous expansion
+                # headroom, but do not let an unclosed entry exhaust 2048.
+                sentence_payload["num_predict"] = min(2048, max(768, 2 * len(cores[0].encode("utf-8")) + 128))
+            response = _ollama(sentence_payload)
             replies = response.get("translations") if isinstance(response, dict) else None
             if (not isinstance(replies, list) or len(replies) != len(parts)
                     or any(not isinstance(x, str) or not x.strip() for x in replies)):

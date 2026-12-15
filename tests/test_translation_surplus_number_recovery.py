@@ -22,9 +22,12 @@ def test_native_surplus_number_recovers_one_paragraph(monkeypatch):
     # synthetic references. Later requests may have protected references.
     lookup = dict(zip(paragraphs, references))
     for paragraph, reference in zip(paragraphs, references):
-        frame = ai._spent_interview_sentence_parts(paragraph, 'en', 'el')
+        frame = (ai._spent_interview_sentence_parts(paragraph, 'en', 'el')
+                 or ai._spent_plain_sentence_parts(paragraph, 'en', 'el'))
         if frame:
-            lookup.update(zip(frame[0], ai._complete_declarative_parts(reference, 'el')[0]))
+            reference_frame = ai._complete_declarative_parts(reference, 'el')
+            assert reference_frame is not None and len(reference_frame[0]) == len(frame[0])
+            lookup.update(zip(frame[0], reference_frame[0]))
     calls = []
     def respond(payload):
         calls.append(deepcopy(payload))
