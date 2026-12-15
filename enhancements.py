@@ -3663,14 +3663,22 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                 # Greek script somewhere in every sentence at the native
                 # grammar boundary, without forbidding Latin names, digits,
                 # abbreviations or a decimal point before the Greek text.
+                greek_letters = "Α-Ωα-ωΆΈΉΊΌΎΏάέήίόύώϊϋΐΰΪΫ"
+                # Make the first Greek character unambiguous. The old prefix
+                # could also consume Greek, so the native grammar kept many
+                # possible positions alive while generating the same string.
+                non_greek = rf"[^{greek_letters}.\r\n…]"
+                # A period can only follow a non-period in the prefix, or
+                # precede one in the suffix. This avoids nested repetitions
+                # while preserving the original single-stop/Greek contract.
                 ending_pattern = (
-                    r"^(?:[^.\r\n…]+[.])*[^.\r\n…]*[Α-Ωα-ωΆΈΉΊΌΎΏάέήίόύώϊϋΐΰΪΫ]"
-                    r"(?:[^.\r\n…]*[.](?:[^.\r\n…]+[.])*[^.\r\n…]*[^. \t\r\n…]"
-                    r"|[^.\r\n…]*[^. \t\r\n…])?[.]$"
+                    rf"^(?:{non_greek}[.]?)*[{greek_letters}]"
+                    r"(?:(?:[.]?[^.\r\n…])*[.]?[^. \t\r\n…])?[.]$"
                 )
+                maximum = max(160, 3 * max(map(len, parts)) + 32)
                 framed_schema = {**schema, "properties": {"translations": {
                     **schema["properties"]["translations"],
-                    "items": {"type": "string", "pattern": ending_pattern},
+                    "items": {"type": "string", "pattern": ending_pattern, "maxLength": maximum},
                     "minItems": len(parts), "maxItems": len(parts),
                 }}}
                 # Preserve all other source-specific hints, but do not prime
@@ -3687,18 +3695,24 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                         "Preserve every numeric value in its own sentence, names, roles, negation and conditions. "
                         "Recorded interviews are ηχογραφημένες συνεντεύξεις; recordings of speech are ηχογραφήσεις. "
                         "Preserve the distinction between audio, written materials and the people speaking. "
-                        + framed_context + weekday_hint + entry_hint
+                        + framed_context + weekday_hint
                         + _color_retry_lexicon(parts, source, target) + numeric_guidance
-                        + "Return only a JSON translations array of strings in source order. Finish each sentence.")},
+                        + "Return only a JSON translations array of strings in source order. "
+                          "Write one complete translated sentence per entry, without commentary, repetition "
+                          "or extra sentences. Close the array immediately after the last translation.")},
                     {"role": "user", "content": "Translate each text into Greek. Keep all content, never summarize. JSON input: "
                      + _translation_json(parts)},
                 ]
+                # The actual 1245-token recovery did not finish in 240s.
+                # Use the same source-sized token budget as other complete
+                # sentence frames; do not extend the deadline or retry count.
                 response = _ollama({"task": "translation", "messages": framed_messages,
-                                    "response_schema": framed_schema})
+                                    "response_schema": framed_schema,
+                                    "num_predict": min(2048, max(768, 2 * len(cores[0].encode("utf-8")) + 128))})
                 replies = response.get("translations") if isinstance(response, dict) else None
                 if (not isinstance(replies, list) or len(replies) != len(parts)
-                        or any(not isinstance(x, str) or not re.fullmatch(ending_pattern, x.strip())
-                               for x in replies)):
+                        or any(not isinstance(x, str) or len(x) > maximum
+                               or not re.fullmatch(ending_pattern, x.strip()) for x in replies)):
                     raise EnhancementError("The translation recovery did not return complete sentences.")
                 for reply in replies:
                     _validate_translation_text(reply)

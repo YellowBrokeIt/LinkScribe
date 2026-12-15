@@ -151,3 +151,75 @@ def test_recovery_grammar_keeps_valid_mixed_script_and_complete_endings(monkeypa
         ai.translate_segments(deepcopy(CASE['segments']), 'el', 'en')
     pattern = calls[1]['format']['properties']['translations']['items']['pattern']
     assert bool(re.fullmatch(pattern, text)) is accepted
+
+
+def test_actual_recovery_deadline_uses_bounded_request(monkeypatch):
+    """Replay the captured first response and deadline; new cap failure is synthetic."""
+    import hashlib
+    original = deepcopy(CASE['segments'])
+    snapshot = deepcopy(original)
+    observed_requests = []
+    controls = []
+    def fingerprint(payload):
+        return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True,
+                                         separators=(',', ':')).encode()).hexdigest()
+    def replay(path, payload, timeout):
+        assert path == '/api/chat'
+        if ai.is_ollama_control_request(payload):
+            controls.append(payload)
+            assert timeout == 5
+            assert fingerprint(payload) == '93b899afaf36da56e92d7cd0da155724b0a3c259fc68d477e90a9f197006edce'
+            return {'done': True, 'done_reason': 'unload'}
+        assert timeout == 240
+        observed_requests.append(deepcopy(payload))
+        digest = fingerprint(payload)
+        if len(observed_requests) == 1:
+            # Exact first request from artifact 16883789904.
+            assert digest == 'a8694fff88203505eef284aefe96642d6fdf98d66d839eff169b0b5b8c5170b2'
+            return {'done': True, 'done_reason': 'stop', 'message': {
+                'role': 'assistant', 'content': json.dumps({'translations': [OBSERVED]})}}
+        assert len(observed_requests) == 2
+        if digest == '279b04ec72846b1b235b071f225773254d282b1a55298c96e7fdb0f4cbdabe7a':
+            raise TimeoutError('Local Ollama request deadline expired.')
+        # The model can still fail: never store a response that hit its cap.
+        assert 768 <= payload['options']['num_predict'] < 1245
+        assert payload['format']['properties']['translations']['items']['maxLength'] == 329
+        assert 'Do not combine paragraphs' not in payload['messages'][0]['content']
+        return {'done': True, 'done_reason': 'length', 'message': {'content': '{}'}}
+    monkeypatch.setattr(ai, 'local_ollama_json', replay)
+    with pytest.raises(ai.EnhancementError, match='response limit'):
+        ai.translate_segments(original, 'el', 'en')
+    assert original == snapshot and len(observed_requests) == 2 and controls
+
+
+def test_recovery_rejects_oversized_sentence_even_if_backend_ignores_schema(monkeypatch):
+    original = deepcopy(CASE['segments'])
+    snapshot = deepcopy(original)
+    replies = split_reference(CASE['reference_translations'][0].split('\n\n')[0])
+    replies[0] = replies[0][:-1] + ' ' + ' '.join(['επιπλέον'] * 100) + '.'
+    calls, controls = install(monkeypatch, [[OBSERVED], replies])
+    respond = ai.local_ollama_json
+    def no_later_request(path, payload, timeout):
+        if not ai.is_ollama_control_request(payload):
+            assert len(calls) < 2, 'oversized recovery must not proceed to the next paragraph'
+        return respond(path, payload, timeout)
+    monkeypatch.setattr(ai, 'local_ollama_json', no_later_request)
+    with pytest.raises(ai.EnhancementError, match='did not return complete sentences'):
+        ai.translate_segments(original, 'el', 'en')
+    assert original == snapshot and len(calls) == 2 and controls
+
+
+def test_recovery_pattern_preserves_previous_language_on_short_inputs(monkeypatch):
+    from itertools import product
+    calls, _ = install(monkeypatch, [[OBSERVED], ACTUAL_ENGLISH_RETRY])
+    with pytest.raises(ai.EnhancementError):
+        ai.translate_segments(deepcopy(CASE['segments']), 'el', 'en')
+    pattern = re.compile(calls[1]['format']['properties']['translations']['items']['pattern'])
+    prior = re.compile(
+        r'^(?:[^.\r\n…]+[.])*[^.\r\n…]*[Α-Ωα-ωΆΈΉΊΌΎΏάέήίόύώϊϋΐΰΪΫ]'
+        r'(?:[^.\r\n…]*[.](?:[^.\r\n…]+[.])*[^.\r\n…]*[^. \t\r\n…]'
+        r'|[^.\r\n…]*[^. \t\r\n…])?[.]$')
+    for length in range(6):
+        for chars in product('Aα.1 \t\n…', repeat=length):
+            text = ''.join(chars)
+            assert bool(pattern.fullmatch(text)) == bool(prior.fullmatch(text)), repr(text)
