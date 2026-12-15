@@ -1536,6 +1536,34 @@ def english_source_excerpt_projection_preserved(case, chunks, effective, summary
         expected = raw
         if excerpt and normalize(sentence) not in normalize(raw):
             expected += "\n\nEarlier source excerpt (verbatim): " + excerpt
+        # Independently reconstruct the optional earlier financial evidence.
+        # Split only at terminal punctuation followed by whitespace, so a
+        # decimal amount such as €146.20 stays in its original sentence.
+        estimates = []
+        amount = r"[€£$][ \t]?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,9})(?:\.[0-9]{2})?"
+        estimate_form = re.compile(
+            r"(?:A|The) (?:preliminary|provisional|initial|draft) (?:[a-z-]+ ){0,3}"
+            r"(?:estimate|quote|quotation) (?:was|is) " + amount
+            + r", but (?:it|the estimate|the quote|the quotation) (?:had|has) not (?:yet )?been "
+            r"(?:accepted|approved) and no money (?:had|has) been paid\.")
+        for group_index, group in enumerate(chunks):
+            for part in group:
+                speech = part["text"]
+                if (indices.count(part["source_index"]) != 1
+                        or any(mark in speech for mark in '«»“”„‟"‘')
+                        or re.search(r"(?<!\w)'(?=\w)", speech)
+                        or re.search(r"\b(?:hypothetical|fictional|example|sample|training)\b", speech, re.I)):
+                    continue
+                for complete in re.split(r"(?<=[.!?])\s+", speech):
+                    if estimate_form.fullmatch(complete) and speech.count(complete) == 1:
+                        estimates.append((group_index, complete, expected_source_request([{**part, "text": complete}])))
+        if len(estimates) == 1 and estimates[0][0] < len(chunks) - 1:
+            _, complete, estimate = estimates[0]
+            extra = "\n\nEarlier source excerpt (verbatim): " + estimate
+            if (len((excerpt + estimate).encode("utf-8")) <= 420
+                    and len(expected + extra) <= 12000
+                    and normalize(complete) not in normalize(expected)):
+                expected += extra
         return len(expected) <= 12000 and summary.get("summary") == expected
     except (AttributeError, IndexError, KeyError, TypeError, ValueError):
         return False

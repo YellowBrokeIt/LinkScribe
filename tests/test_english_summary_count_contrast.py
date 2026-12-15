@@ -40,6 +40,7 @@ ACTUAL_FINAL = {
 QUALIFICATION = 'An expression of interest was not a confirmed shift.'
 CONTEXT = SENTENCE + ' ' + QUALIFICATION
 PRESENTATION = '\n\nEarlier source excerpt (verbatim): ' + ADDITION.removeprefix('\n\n[Src] ') + ' ' + QUALIFICATION
+ESTIMATE = '\n\nEarlier source excerpt (verbatim): [90.5s] [speaker="Speaker 1"] A preliminary equipment estimate was €146.20, but it had not yet been accepted and no money had been paid.'
 
 
 @pytest.mark.parametrize('extra_closing', [False, True])
@@ -91,7 +92,7 @@ def test_actual_map_notes_keep_earlier_exact_count_contrast(monkeypatch, tmp_pat
     effective = qa.effective_summary_requests(case, events, chunks)
     assert qa.source_requests_preserve_source(case, chunks, events)
     assert qa.synthesis_inputs_preserved(chunks, effective)
-    expected = final['summary'] if CONTEXT in final['summary'] else final['summary'] + PRESENTATION
+    expected = (final['summary'] if CONTEXT in final['summary'] else final['summary'] + PRESENTATION) + ESTIMATE
     assert saved['summary'] == expected
     assert saved['key_points'] == final['key_points']
     assert qa.english_source_excerpt_projection_preserved(case, chunks, effective, saved)

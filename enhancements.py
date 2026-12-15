@@ -4905,6 +4905,13 @@ def summarize_segments(segments: list[dict[str, Any]],
         # recording offset and speaker. Never rewrite a model claim or silently
         # substitute an extractive summary for the requested generated one.
         result["summary"] = _retain_earlier_summary_excerpt(result["summary"], source_excerpt)
+    if fact_mode:
+        estimate = _english_unaccepted_estimate_context(chunks, source_excerpt)
+        # Share the existing earlier-evidence byte allowance. A second optional
+        # excerpt must not displace the admitted count or cause a previously
+        # valid generated summary to exceed its public length ceiling.
+        if estimate and len(result["summary"] + "\n\nEarlier source excerpt (verbatim): " + estimate) <= 12000:
+            result["summary"] = _retain_earlier_summary_excerpt(result["summary"], estimate)
     if compact_mode and not has_closing_source:
         # Bounded compact synthesis can have no room for the original ending.
         # Keep that complete source context visible, not as generated prose.
@@ -5059,6 +5066,39 @@ def _english_count_context(chunks: list[list[dict[str, Any]]], admitted: str = "
         if len(extended.encode("utf-8")) <= 420:
             excerpt = extended
     return excerpt if len(excerpt.encode("utf-8")) <= 420 else admitted
+
+
+def _english_unaccepted_estimate_context(chunks: list[list[dict[str, Any]]], admitted: str = "") -> str:
+    """Keep a unique whole earlier estimate with its explicit unpaid status.
+
+    This is verbatim evidence, not an inferred financial fact. Require the
+    amount and both non-approval and non-payment in the same complete sentence;
+    avoid quoted, hypothetical, split or competing candidates. The decimal
+    point is part of the currency amount, not a sentence boundary.
+    """
+    currency = r"[€£$][ \t]?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,9})(?:\.[0-9]{2})?"
+    pattern = re.compile(
+        r"(?:\A|(?<=[.!?])\s+)(?P<sentence>(?:A|The) (?:preliminary|provisional|initial|draft) "
+        r"(?:[a-z-]+ ){0,3}(?:estimate|quote|quotation) (?:was|is) " + currency
+        + r", but (?:it|the estimate|the quote|the quotation) (?:had|has) not (?:yet )?been "
+        r"(?:accepted|approved) and no money (?:had|has) been paid\.)(?=\s|$)")
+    indices = Counter(part["source_index"] for group in chunks for part in group)
+    candidates = []
+    for index, group in enumerate(chunks):
+        for part in group:
+            speech = part["text"]
+            if (indices[part["source_index"]] != 1
+                    or re.search(r'[«»“”„‟"‘]|(?<!\w)\'(?=\w)', speech)
+                    or re.search(r"\b(?:hypothetical|fictional|example|sample|training)\b", speech, re.I)):
+                continue
+            for match in pattern.finditer(speech):
+                sentence = match["sentence"]
+                if speech.count(sentence) == 1:
+                    candidates.append((index, _summary_prefix(part) + sentence))
+    if len(candidates) != 1 or candidates[0][0] == len(chunks) - 1:
+        return ""
+    excerpt = candidates[0][1]
+    return excerpt if len((admitted + excerpt).encode("utf-8")) <= 420 else ""
 
 
 def _retain_earlier_summary_excerpt(summary: str, excerpt: str) -> str:
