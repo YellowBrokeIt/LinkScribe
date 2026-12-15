@@ -181,6 +181,33 @@ def process_cgroup_scope(pid, proc_root=Path('/proc')):
             (process / 'cgroup').read_text())
 
 
+def confirm_sampled_cgroup_scope(process, before, psutil):
+    """Recheck membership after resident-memory reads, including an exit race.
+
+    A missing namespace is only tolerable after a valid prior observation
+    and a verified process identity at the end of the resident-memory read.
+    A live process with missing membership or a changed scope is still an error.
+    """
+    if not process.is_running():
+        raise ValueError('Process identity lost while sampling memory.')
+    try:
+        after = process_cgroup_scope(process.pid)
+    except FileNotFoundError:
+        # A reaped child or zombie can lose /proc namespace links between the
+        # completed resident-memory read and this second scope observation.
+        try:
+            exited = (not process.is_running() or
+                      process.status() in (psutil.STATUS_ZOMBIE, psutil.STATUS_DEAD))
+        except psutil.NoSuchProcess:
+            exited = True
+        if not exited:
+            raise
+        return before
+    if not process.is_running() or after != before:
+        raise ValueError('Process identity or cgroup scope changed while sampling memory.')
+    return after
+
+
 def shared_cgroup_memory(pids, proc_root=Path('/proc'), *, observed_scopes=None, anchor_pid=None):
     """Read the common v2 leaf and visible ancestor limits, never host RAM.
 
@@ -338,6 +365,14 @@ class ProcessMemory:
             scope_errors = {}
             for process in processes.values():
                 try:
+                    before = None
+                    try:
+                        before = process_cgroup_scope(process.pid)
+                        if not process.is_running():
+                            raise ValueError('Process identity lost before sampling memory.')
+                    except (OSError, ValueError) as exc:
+                        before = None
+                        scope_errors[process.pid] = 'before RSS: ' + type(exc).__name__
                     rss = process.memory_info().rss
                     try:
                         pss = getattr(process.memory_full_info(), "pss", None)
@@ -345,16 +380,17 @@ class ProcessMemory:
                         pss = None
                     entry = {"pid": process.pid, "name": process.name(),
                              "rss_bytes": rss, "pss_bytes": pss}
-                    try:
-                        scope = process_cgroup_scope(process.pid)
-                        if not process.is_running():
-                            raise ValueError('Process identity lost while sampling scope.')
-                        observed_scopes[process.pid] = scope
-                    except (OSError, ValueError) as exc:
-                        scope_errors[process.pid] = type(exc).__name__
+                    if before is not None:
+                        try:
+                            observed_scopes[process.pid] = confirm_sampled_cgroup_scope(
+                                process, before, self.psutil)
+                        except (OSError, ValueError) as exc:
+                            scope_errors[process.pid] = 'after RSS: ' + type(exc).__name__
                     entries.append(entry)
                 except self.psutil.NoSuchProcess:
-                    continue  # An exited child no longer occupies resident memory.
+                    # No complete resident-memory entry was collected for this child.
+                    scope_errors.pop(process.pid, None)
+                    continue
             if self.self_process.pid not in {entry["pid"] for entry in entries} or self.daemon.pid not in {entry["pid"] for entry in entries}:
                 raise RuntimeError("A required process was missing from the memory sample.")
             system_error = None

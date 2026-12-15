@@ -402,13 +402,65 @@ def test_sampler_binds_every_rss_entry_to_observed_scope(monkeypatch, bad_scope)
     sampler.sample()
     report = sampler.snapshot()
     assert report['measurement_complete'] and report['peak_rss_sample']['rss_bytes'] == 300
-    assert events[:3] == [('scope', 1), ('scope', 3), ('scope', 2)]
     if bad_scope is None:
-        assert events[3:] == [('hierarchy', 1)]
+        assert events == [('scope', 1), ('scope', 1), ('scope', 3), ('scope', 3),
+                          ('scope', 2), ('scope', 2), ('hierarchy', 1)]
         assert report['cgroup_memory']['events']['measurement_complete']
     else:
-        assert len(events) == 3
+        assert events == [('scope', 1), ('scope', 1), ('scope', 3), ('scope', 2), ('scope', 2)]
         assert not report['cgroup_memory']['events']['measurement_complete']
         assert report['cgroup_memory']['events']['counter_deltas'] is None
-        assert report['cgroup_memory']['errors'] == ['Process scope acquisition: ' +
+        assert report['cgroup_memory']['errors'] == ['Process scope acquisition: before RSS: ' +
             ('FileNotFoundError' if bad_scope == 'unavailable' else 'ValueError')]
+
+
+@pytest.mark.parametrize('outcome', ['live_missing', 'migration', 'identity_lost', 'unchanged'])
+def test_scope_confirmation_does_not_hide_live_errors(monkeypatch, outcome):
+    import psutil
+    import smoke_full_local_workflow as monitor
+    before = ('mnt:[1]', 'cgroup:[2]', '0::/job\n')
+    process = SimpleNamespace(pid=42, is_running=lambda: outcome != 'identity_lost',
+                              status=lambda: psutil.STATUS_RUNNING)
+    def observe(pid):
+        assert pid == 42
+        if outcome == 'live_missing':
+            raise FileNotFoundError('missing live namespace')
+        return before if outcome == 'unchanged' else (*before[:2], '0::/other\n')
+    monkeypatch.setattr(monitor, 'process_cgroup_scope', observe)
+    if outcome == 'unchanged':
+        assert monitor.confirm_sampled_cgroup_scope(process, before, psutil) == before
+    else:
+        with pytest.raises(FileNotFoundError if outcome == 'live_missing' else ValueError):
+            monitor.confirm_sampled_cgroup_scope(process, before, psutil)
+
+
+@pytest.mark.skipif(sys.platform != 'linux', reason='requires Linux proc namespaces')
+@pytest.mark.parametrize('reap', [False, True])
+def test_real_child_exit_after_resident_read_retains_observed_scope(monkeypatch, reap):
+    import subprocess
+    import psutil
+    import smoke_full_local_workflow as monitor
+    child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])
+    try:
+        process = psutil.Process(child.pid)
+        observe = monitor.process_cgroup_scope
+        before = observe(child.pid)
+        assert process.memory_info().rss > 0
+        def exit_then_observe(pid):
+            child.terminate()
+            if reap:
+                child.wait(timeout=5)
+            else:
+                import time
+                deadline = time.monotonic() + 5
+                while process.status() != psutil.STATUS_ZOMBIE:
+                    assert time.monotonic() < deadline
+                    time.sleep(.005)
+            # Actually read proc; do not synthesize the missing namespace.
+            return observe(pid)
+        monkeypatch.setattr(monitor, 'process_cgroup_scope', exit_then_observe)
+        assert monitor.confirm_sampled_cgroup_scope(process, before, psutil) == before
+    finally:
+        if child.poll() is None:
+            child.kill()
+        child.wait(timeout=5)
