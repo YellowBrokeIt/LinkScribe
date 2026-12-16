@@ -8,7 +8,8 @@ from pathlib import Path
 import enhancements as e
 import evaluate_summary_quality as qa
 import pytest
-from test_greek_closing_source import EARLIER_LABEL, VOLUNTEER, digest, qualification_excerpt
+from test_greek_closing_source import (EARLIER_LABEL, VOLUNTEER, digest, qualification_excerpt,
+                                       assert_prefill_replay_request, assert_prefill_replay_rejects_drift)
 
 
 FIXTURE = Path(__file__).parent / 'fixtures' / 'summary_long_greek_3a3aa27.json.gz'
@@ -35,7 +36,10 @@ def test_exact_latest_native_capture_preserves_lost_context(monkeypatch, tmp_pat
         phase = qa.summary_request_phase(request, control=control)
         captured = CAPTURE['events'][len(events)]
         assert phase == captured['phase'] and timeout == captured['timeout_seconds']
-        assert digest(request) == captured['request_sha256'], len(events)
+        index = len(events)
+        assert_prefill_replay_request(request, captured, index)
+        if index == 31:
+            assert_prefill_replay_rejects_drift(request, captured, index)
         response = deepcopy(captured['response_json'])
         events.append({'kind': 'control' if control else 'inference', 'phase': phase,
                        'request': deepcopy(request), 'timeout_seconds': timeout,
