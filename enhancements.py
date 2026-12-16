@@ -5204,6 +5204,7 @@ def summarize_segments(segments: list[dict[str, Any]],
         if qualification_added:
             result["summary"] = _retain_compact_source_qualification(
                 result["summary"], chunks, selected_contexts, synthesis_input)
+        result["summary"] = _retain_greek_duplicate_count_context(result["summary"], chunks)
     return result
 
 
@@ -5508,6 +5509,40 @@ def _retain_lost_greek_volunteer_context(
         return summary
     combined = summary + "\n\nΠρογενέστερο απόσπασμα πηγής (αυτούσιο, όχι περίληψη):\n" + raw
     return combined if len(combined) <= 12000 else summary
+
+
+def _retain_greek_duplicate_count_context(summary: str, chunks: list[list[dict[str, Any]]]) -> str:
+    """Expose one omitted explicit duplicate/distinct count relation verbatim.
+
+    This is an output-only source excerpt, not a reconstruction of arithmetic
+    or a semantic endorsement of the generated summary. Reject hypothetical,
+    quoted, partial or competing evidence; keep the existing output ceiling.
+    """
+    pattern = re.compile(
+        r"(?:\A|(?<=[.!?;…])\s+)(?P<sentence>"
+        r"(?:Βρήκε|Βρέθηκαν|Εντόπισε|Εντοπίστηκαν|Κατέγραψε|Καταγράφηκαν) "
+        r"(?P<duplicates>[1-9][0-9]{0,5}) επιπλέον αντίγραφα [^.!?;…]+?, "
+        r"οπότε (?:οι|τα) διαφορετικ(?:ές|ά) [^.!?;…,]+? ήταν "
+        r"(?P<distinct>[1-9][0-9]{0,5})\.)(?=\s|$)", re.I)
+    indices = Counter(part["source_index"] for group in chunks for part in group)
+    candidates = []
+    for position, group in enumerate(chunks):
+        for part in group:
+            speech = part["text"]
+            if (indices[part["source_index"]] != 1 or re.search(r'[«»“”„‟"‘’]', speech)
+                    or re.search(r"(?<!\w)(?:αν|εάν|ίσως|υποθετικ\w*|παράδειγμα|παραδείγματος)(?!\w)", speech, re.I)):
+                continue
+            for match in pattern.finditer(speech):
+                sentence = match["sentence"]
+                candidates.append((position, part, sentence, match["duplicates"]))
+    if len(candidates) != 1:
+        return summary
+    position, part, sentence, duplicates = candidates[0]
+    if position == len(chunks) - 1 or re.search(r"(?<!\d)" + re.escape(duplicates) + r"(?!\d)", summary):
+        return summary
+    excerpt = _summary_prefix(part) + sentence
+    combined = summary + "\n\nΠρογενέστερο απόσπασμα πηγής (αυτούσιο, όχι περίληψη):\n" + excerpt
+    return combined if len(excerpt.encode("utf-8")) <= 420 and len(combined) <= 12000 else summary
 
 
 def _retain_compact_source_qualification(
