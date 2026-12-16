@@ -29,6 +29,16 @@ def qualification_excerpt(case):
             '[810.5s] [speaker="Speaker 2"] ' + part['text'])
 
 
+def duplicate_count_excerpt(case):
+    """Require the new literal earlier count, independently of production."""
+    part = case['segments'][1]
+    sentence = ('Βρήκε 24 επιπλέον αντίγραφα εικόνων που υπήρχαν ήδη στη συλλογή, '
+                'οπότε οι διαφορετικές φωτογραφίες ήταν 72.')
+    assert part['start'] == 45.5 and part['speaker'] == 'Speaker 1'
+    assert sentence in part['text']
+    return EARLIER_LABEL + '[45.5s] [speaker="Speaker 1"] ' + sentence
+
+
 def digest(value):
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True,
                                      separators=(',', ':')).encode()).hexdigest()
@@ -129,14 +139,17 @@ def test_actual_success_preserves_final_scope_and_assigned_actions(monkeypatch, 
     assert len(events) == len(captured) == 33 and events[-1]['phase'] == 'unload'
     assert '[Original closing transcript excerpt]' not in events[-2]['request']['messages'][-1]['content']
     assert source == CASE['segments']
-    assert saved == {**original, 'summary': original['summary'] + LABEL + closing + EARLIER_LABEL + VOLUNTEER + qualification_excerpt(case)}
+    assert saved == {**original, 'summary': original['summary'] + LABEL + closing + EARLIER_LABEL + VOLUNTEER + qualification_excerpt(case) + duplicate_count_excerpt(case)}
     assert 'δεν επέτρεπε αυτόματα να διανεμηθεί' in closing
     assert 'Ο Ευθύμης θα έλεγχε' in closing and 'παρέμεναν επόμενες ενέργειες.' in closing
     assert qa.source_requests_preserve_source(case, chunks, events)
     effective = qa.effective_summary_requests(case, events, chunks)
     assert qa.synthesis_inputs_preserved(chunks, effective)
     assert qa.greek_closing_source_projection_preserved(case, chunks, effective, saved)
-    for wrong in (original['summary'], saved['summary'].removesuffix(qualification_excerpt(case)),
+    for wrong in (original['summary'], saved['summary'].replace(qualification_excerpt(case), '', 1),
+                  saved['summary'].removesuffix(duplicate_count_excerpt(case)),
+                  saved['summary'].replace('24 επιπλέον', '25 επιπλέον'),
+                  saved['summary'].replace('[45.5s]', '[46.5s]'),
                   saved['summary'].replace('καμία πληρωμή', 'μία πληρωμή'),
                   saved['summary'].replace('Speaker 1', 'Speaker 2'),
                   saved['summary'].replace('54 εικόνες', '72 εικόνες'),
