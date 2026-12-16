@@ -258,6 +258,7 @@
       <p class="result-meta" id="batch-progress"></p>
       <div id="batch-list" class="batch-list"></div>
       <div id="batch-download" class="downloads"></div>
+      <p id="batch-retry-note" class="input-note" role="status" hidden></p>
     </section>
     <section id="editor" class="results" aria-label="Transcript editor" hidden>
       <div class="preview-title"><h2 class="result-title">Edit saved transcript</h2><button type="button" id="editor-close" class="copy">Close</button></div>
@@ -484,9 +485,25 @@
      if(item.library_id) addButton(row,"Open",()=>openEditor(item.library_id));
      list.appendChild(row);
    }
-   $("batch-download").replaceChildren();
+   const actions=$("batch-download"), note=$("batch-retry-note");
+   actions.replaceChildren();note.hidden=true;note.textContent="";
    if(batch.status==="done"||batch.status==="error"){
-     const a=document.createElement("a");a.href=`/api/batches/${encodeURIComponent(batch.id)}/download`;a.textContent=batch.status==="error"?"↓ Download available transcripts and report (ZIP)":"↓ Download completed transcripts (ZIP)";$("batch-download").appendChild(a);
+     const allFailed=batch.status==="done"&&batch.total>0&&batch.failed===batch.total;
+     const a=document.createElement("a");a.href=`/api/batches/${encodeURIComponent(batch.id)}/download`;
+     a.textContent=batch.status==="error"?"↓ Download available transcripts and report (ZIP)":allFailed?"↓ Download batch report (ZIP)":"↓ Download completed transcripts and report (ZIP)";
+     actions.appendChild(a);
+     if(allFailed){note.hidden=false;note.textContent="No items completed successfully in this batch. The report retains the failures.";}
+     if(batch.status==="done"&&Array.isArray(batch.failed_sources)&&batch.failed_sources.length){
+       addButton(actions,"Prepare failed links for a new batch",()=>{
+         if($("submit").disabled){note.hidden=false;note.textContent="Wait until the current submission finishes before preparing another batch.";return;}
+         const input=$("batch-urls"), next=batch.failed_sources.join("\n");
+         if(input.value.trim()&&input.value.trim()!==next&&!confirm("Replace the current batch input with these failed links? Existing transcripts and batch history will not change."))return;
+         chooseTab("batch");input.value=next;input.dispatchEvent(new Event("input"));
+         $("consent").checked=false;
+         showStatus("Failed links prepared","Review the links and current settings, then confirm permission before starting a new batch. Access restrictions still apply; upload permitted media instead if needed.",false,false);
+         input.focus();input.scrollIntoView({block:"center"});
+       });
+     }
    }
  }
  async function trackBatch(batchId){
@@ -495,7 +512,8 @@
        const batch=await api(`/api/batches/${encodeURIComponent(batchId)}`);
        renderBatch(batch);
        if(batch.status==="done"||batch.status==="error"){
-         showStatus(batch.status==="done"?"Batch complete":"Batch failed",batch.stage,batch.status==="error",false);
+         const allFailed=batch.status==="done"&&batch.total>0&&batch.failed===batch.total;
+         showStatus(batch.status==="error"?"Batch failed":allFailed?"No successful batch items":"Batch complete",batch.stage,batch.status==="error"||allFailed,false);
          setWorking(false);return;
        }
        showStatus("Batch in progress",batch.stage);

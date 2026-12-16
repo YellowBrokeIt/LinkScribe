@@ -1899,11 +1899,38 @@ def batch_status(batch_id: str):
         status, stage = "error", saved["journal_warning"]
     if saved.get("timestamp_warning"):
         stage = f'{stage} · {saved["timestamp_warning"]}'
+    # Offer only verified, terminal failed links for an explicitly submitted
+    # NEW batch. Never suggest deleted, damaged or already saved jobs, and
+    # never initiate provider requests or reuse the old permission/settings.
+    failed_candidates = []
+    if (status == saved["status"] == "done" and not saved.get("journal_warning")
+            and 1 <= len(children) <= MAX_BATCH_SIZE
+            and all(item["status"] in {"done", "error"} and not item.get("journal_warning")
+                    for item in saved["jobs"])):
+        source_keys = set()
+        for item in saved["jobs"]:
+            try:
+                source = parse_source(item["source"])
+            except ValueError:
+                break
+            key = (source.provider, source.video_id)
+            if source.url != item["source"] or key in source_keys:
+                break  # Damaged/duplicate journal: do not propose a new batch.
+            source_keys.add(key)
+            if (item["status"] == "error" and item["error"]
+                    and item["error"] != batch_store.REMOVED_ERROR
+                    and not item["library_id"] and isinstance(item["id"], str)
+                    and JOB_ID_RE.fullmatch(item["id"])):
+                failed_candidates.append(item)
+        if len(source_keys) != len(children):
+            failed_candidates = []
     # Completed-job objects expire and do not survive a process restart. Their
     # saved transcript remains the durable source of processing warnings.
     warnings = library.get_processing_warnings([
         child["library_id"] for child in children if child["status"] == "done"
-    ])
+    ] + [item["id"] for item in failed_candidates])
+    # The warning reader includes an entry (even []) for every saved ID.
+    failed_sources = [item["source"] for item in failed_candidates if item["id"] not in warnings]
     for child in children:
         child["warnings"] = list(dict.fromkeys(
             child["warnings"] + warnings.get(child["library_id"], [])))
@@ -1913,7 +1940,7 @@ def batch_status(batch_id: str):
             "failed": sum(child["status"] == "error" for child in children),
             "with_warnings": sum(child["status"] == "done" and bool(child["warnings"])
                                  for child in children),
-            "jobs": children}
+            "jobs": children, "failed_sources": failed_sources}
 
 
 @app.get("/api/batches/{batch_id}/download")

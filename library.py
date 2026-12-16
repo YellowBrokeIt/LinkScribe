@@ -487,7 +487,11 @@ def append_processing_warning(identifier: str, warning: str) -> bool:
 
 
 def get_processing_warnings(identifiers: list[str]) -> dict[str, list[str]]:
-    """Read saved warnings without loading transcript text or rebuilding exports."""
+    """Read saved warnings without loading transcript text or rebuilding exports.
+
+    Every existing selected ID is returned, even with no warnings. Missing
+    IDs are omitted; damaged metadata is represented by a warning, not absence.
+    """
     identifiers = list(dict.fromkeys(identifier for identifier in identifiers if identifier))
     if not identifiers:
         return {}
