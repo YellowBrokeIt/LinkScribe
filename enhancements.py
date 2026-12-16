@@ -2217,6 +2217,26 @@ _REQUEST_OR_PENDING_EL = re.compile(
     r"υπο\s+(?:εξεταση|εγκριση)|προσ\s+εγκριση)\b")
 
 
+# A request word alone does not establish a contrast: an actual native reply
+# joined the two mutually exclusive states with a second complementizer.
+# Look for a contrast/qualification in the same sentence as the request.
+# Permit an explicit correction in a separate sentence (e.g. "in reality,
+# the request was pending") without requiring one particular Greek phrasing.
+_PERMISSION_CONTRAST_EL = re.compile(
+    r"\b(?:ενω|οταν|αντι|αλλα|μονο|απλω[σς]|μοναχα|απλα|παροτι|παρολο|αν\s+και|"
+    r"ωστοσο|ομω[σς]|στην\s+πραγματικοτητα|στην\s+ουσια|και\s+οχι|"
+    r"δεν\s+ειχε|δεν\s+εχει|δεν\s+δοθηκε|χωρι[σς])\b")
+
+
+def _has_requested_permission_contrast_el(text):
+    # Keep decimal points and common abbreviations inside a sentence. Greek
+    # question marks and newlines are boundaries, not evidence of contrast.
+    sentences = re.split(r"(?<!\d)[.!](?=\s|$)|[;;]\s*|\n+", text)
+    return any(_REQUEST_OR_PENDING_EL.search(sentence)
+               and _PERMISSION_CONTRAST_EL.search(sentence)
+               for sentence in sentences)
+
+
 def _missing_requested_permission(cores, translated, source, target):
     if (source, target) != ("en", "el"):
         return False
@@ -2226,7 +2246,7 @@ def _missing_requested_permission(cores, translated, source, target):
         pairs = zip(originals, results) if len(originals) == len(results) else [(before, after)]
         for original, result in pairs:
             if (_REQUESTED_PERMISSION_EN.search(_normalized_duration_text(original))
-                    and not _REQUEST_OR_PENDING_EL.search(_normalized_duration_text(result))):
+                    and not _has_requested_permission_contrast_el(_normalized_duration_text(result))):
                 return True
     return False
 

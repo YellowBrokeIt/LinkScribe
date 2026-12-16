@@ -84,3 +84,36 @@ def test_spent_allowance_does_not_retry_again(monkeypatch):
     with pytest.raises(ai.EnhancementError, match='requested and granted permission'):
         ai.translate_segments(original, 'el', 'en')
     assert len(calls) == 3 and original == before
+
+# Actual exact-head 5f52cbd native output restored a request word but lost
+# the relation between the two states (artifact 16949120200, paragraph 7).
+ACTUAL_AMBIGUOUS = ('Πριν κλείσει η συνεδρίαση, η Μαρία ανάγνωσε ξανά το πρόγραμμα. Το πρώτο συνεδρία ελέγχου ήταν προγραμματισμένο για 14 Ιουνίου, όχι 4 Ιουνίου. '
+                    'Δύο επιστρατικοί θα συγκρίναν το αρχικό, το μέσο και το τέλος του κάθε μακρύς συνέντευξης, ώστε να δεν παραλείψει ένα παράγραφο τελικού. '
+                    'Αν η συνοπτική αναφορά είπε ότι η άδεια έχει δοθεί ότι έχει ζητηθεί, θα το διορθώσουν πριν δείξουν το στη Σοφία.')
+
+
+def test_actual_request_word_without_contrast_is_rejected():
+    with pytest.raises(ai.EnhancementError, match='requested and granted permission'):
+        ai._translation_result(segments(SOURCE), segments(ACTUAL_AMBIGUOUS), 'en', 'el')
+
+
+@pytest.mark.parametrize('reply,missing', [
+    ('Η άδεια είχε δοθεί ότι είχε ζητηθεί.', True),
+    ('Η άδεια είχε δοθεί και είχε ζητηθεί.', True),
+    ('Ενώ διάβαζαν το πρόγραμμα, άρχισε η συνάντηση. Η άδεια είχε δοθεί ότι είχε ζητηθεί.', True),
+    ('Η άδεια είχε δοθεί ενώ είχε ζητηθεί.', False),
+    ('Η άδεια είχε δοθεί, αλλά είχε απλώς ζητηθεί.', False),
+    ('Η άδεια είχε δοθεί. Στην πραγματικότητα εκκρεμούσε το αίτημα.', False),
+    ('Η αναφορά έλεγε ότι δόθηκε άδεια αντί να αναφέρει ότι είχε ζητηθεί.', False),
+    ('Η άδεια είχε ζητηθεί μόνο, δεν είχε δοθεί.', False),
+    ('Η άδεια είχε δοθεί παρότι εκκρεμούσε η έγκριση.', False),
+])
+def test_contrast_requires_local_relation_not_just_request_word(reply, missing):
+    assert ai._missing_requested_permission([CLAUSE], [reply], 'en', 'el') is missing
+
+
+def test_ambiguous_request_relation_uses_existing_recovery(monkeypatch):
+    ambiguous = 'Αν η σύνοψη έλεγε ότι η άδεια έχει δοθεί ότι έχει ζητηθεί, θα τη διόρθωναν.'
+    calls = install(monkeypatch, [[ambiguous], [GOOD_CLAUSE]])
+    assert ai.translate_segments(segments(CLAUSE), 'el', 'en') == segments(GOOD_CLAUSE)
+    assert len(calls) == 2
