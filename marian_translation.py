@@ -512,6 +512,67 @@ def _repair_aris_subject(original: str, translated: str, source: str, target: st
     return translated[:wrong.start()] + "Aris" + translated[wrong.end():]
 
 
+# The sentence-trained backend can read a detached quotation introduction as
+# legal sentencing. Repair only a text-bearing subject, an exact inclusion
+# verb, and a matched Greek introduction immediately before a real quote.
+_QUOTED_SENTENCE_SUBJECTS = {
+    "interview": r"συνέντευξη",
+    "transcript": r"(?:μεταγραφή|απομαγνητοφώνηση)",
+    "recording": r"(?:ηχογράφηση|καταγραφή)",
+    "document": r"έγγραφο",
+    "paragraph": r"παράγραφος",
+    "article": r"άρθρο",
+}
+_QUOTED_SENTENCE_SOURCE = re.compile(
+    r"(?:an?|one|the|this|that)\s+(interview|transcript|recording|document|paragraph|article)"
+    r"\s+(?:included|contained|includes|contains)\s+the\s+sentence\s*([:,])", re.I
+)
+
+
+def _repair_quoted_sentence(original: str, translated: str, source: str, target: str,
+                            followed_by_quote: bool) -> str:
+    if (source, target) != ("en", "el") or not followed_by_quote:
+        return translated
+    match = _QUOTED_SENTENCE_SOURCE.fullmatch(original)
+    if not match:
+        return translated
+    subject = _QUOTED_SENTENCE_SUBJECTS[match.group(1).lower()]
+    wrong = re.fullmatch(
+        r"(?:μια|μία|ένα|η|το|αυτή η|αυτό το|εκείνη η|εκείνο το)\s+" + subject
+        + r"\s+(?:περιελάμβανε|περιλάμβανε|περιλαμβάνει|περιείχε|περιέχει)\s+"
+        + r"(?P<object>την?\s+ποινή)\s*" + re.escape(match.group(2)),
+        translated, re.I,
+    )
+    if not wrong:
+        return translated
+    start, end = wrong.span("object")
+    return translated[:start] + "την πρόταση" + translated[end:]
+
+
+def _quote_context_units(text: str, source: str):
+    """Retain original units and mark only real, upcoming opening delimiters."""
+    units = iter(_text_units(text, source))
+    current, following = next(units, None), next(units, None)
+    inside = False
+    while current is not None:
+        after = next(units, None)
+        translate, value = current
+        # A quoted short punishment or a legal statement is ambiguous. Require
+        # a complete, multiword English sentence and exclude obvious legal cues.
+        quoted_text = after[1] if after is not None and after[0] else ""
+        before_opening = bool(translate and not inside and following is not None
+                              and not following[0] and source == "en"
+                              and len(re.findall(r"\b[A-Za-z]+\b", quoted_text)) >= 3
+                              and re.search(r"[.!?]\s*$", quoted_text)
+                              and not re.search(r"\b(?:court|judge|judicial|prison|jail|custody|"
+                                                r"sentenc\w*|convict\w*|punish\w*|penalt\w*|"
+                                                r"imprison\w*|parole|probation)\b", quoted_text, re.I))
+        yield translate, value, before_opening
+        if not translate:
+            inside = not inside
+        current, following = following, after
+
+
 def translate_segments(segments: list[dict[str, Any]], source: str, target: str) -> list[dict[str, Any]]:
     if not isinstance(segments, list):
         raise TranslationError("A transcript must contain a list of text segments.")
@@ -527,20 +588,21 @@ def translate_segments(segments: list[dict[str, Any]], source: str, target: str)
     pair = _pair(source, target)
     engine, source_sp, target_sp = _load_model(pair, str(cache_root()), _threads())
     parts: list[list[str | None]] = [[] for _ in segments]
-    batch: list[tuple[int, int, str, str, str]] = []
+    batch: list[tuple[int, int, str, str, str, bool]] = []
 
     def finish():
         if not batch:
             return
-        translated = _translate_batch(engine, source_sp, target_sp, [text for _, _, _, text, _ in batch])
-        for (index, position, before, original, after), text in zip(batch, translated):
+        translated = _translate_batch(engine, source_sp, target_sp, [text for _, _, _, text, _, _ in batch])
+        for (index, position, before, original, after, before_quote), text in zip(batch, translated):
             text = _repair_audio_mute(original, text, source, target)
             text = _repair_aris_subject(original, text, source, target)
+            text = _repair_quoted_sentence(original, text, source, target, before_quote)
             parts[index][position] = before + text + after
         batch.clear()
 
     for index, segment in enumerate(segments):
-        for translate, unit in _text_units(segment["text"], source):
+        for translate, unit, before_quote in _quote_context_units(segment["text"], source):
             if not translate or not unit.strip():
                 parts[index].append(unit)
                 continue
@@ -552,7 +614,7 @@ def translate_segments(segments: list[dict[str, Any]], source: str, target: str)
                 after = fragment[len(fragment.rstrip()):]
                 position = len(parts[index])
                 parts[index].append(None)
-                batch.append((index, position, before, fragment.strip(), after))
+                batch.append((index, position, before, fragment.strip(), after, before_quote and fragment == unit))
                 if len(batch) == MAX_BATCH_ITEMS:
                     finish()
     finish()
