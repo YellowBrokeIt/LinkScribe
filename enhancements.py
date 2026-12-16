@@ -1656,6 +1656,110 @@ def _check_translation_color_objects(cores, translated, source, target):
         )
 
 
+# Known explicit object substitution. Do not equate every absent folder
+# noun with an error: "file", "envelope" and other paraphrases are possible.
+_FOLDER_EN = re.compile(r"\bfolders?\b")
+_OPTICAL_EN = re.compile(r"\b(?:lens(?:es)?|camera\w*|optic\w*|glasses|eyeglasses|magnif\w*)\b")
+_FOLDER_EL = re.compile(r"\bφακελ(?:οσ|ο|ου|οι|ουσ|ων|ε)\b")
+_LENS_EL = re.compile(r"\bφακ(?:οσ|ο|ου|οι|ουσ|ων)\b")
+
+
+def _folder_substitution_indices(cores, translated, source, target):
+    if (source, target) != ("en", "el"):
+        return []
+
+    def conflict(before, after):
+        before, after = _normalized_duration_text(before), _normalized_duration_text(after)
+        return (_FOLDER_EN.search(before) and not _OPTICAL_EN.search(before)
+                and _LENS_EL.search(after) and not _FOLDER_EL.search(after))
+
+    def paragraphs(text):
+        return [part for part in re.split(r"(?:\r?\n[ \t]*){2,}", text.strip()) if part.strip()]
+
+    affected = []
+    for i, (before, after) in enumerate(zip(cores, translated)):
+        a, b = paragraphs(before), paragraphs(after)
+        if (conflict(before, after) or (len(a) == len(b) > 1
+                and any(conflict(x, y) for x, y in zip(a, b)))):
+            affected.append(i)
+    return affected
+
+
+def _check_translation_folder_objects(cores, translated, source, target):
+    if _folder_substitution_indices(cores, translated, source, target):
+        raise EnhancementError(
+            "The translation changed a folder into an optical lens. "
+            "It was not saved as a completed translation; the original transcript remains available."
+        )
+
+
+# An explicit completed main-clause action is not a decision to perform it.
+# Limit the evidence to a small verb inventory, a simple source subject at
+# sentence start, and a matching target decision + subjunctive. Do not infer
+# tense from arbitrary inflected words, quotes, conditions or reported speech.
+_COMPLETED_ACTION_PAIRS = {
+    "brought": r"φερ(?:ει|ουν|ω|εισ|ουμε|ετε)",
+    "returned": r"επιστρεψ(?:ει|ουν|ω|εισ|ουμε|ετε)",
+    "sent": r"στειλ(?:ει|ουν|ω|εισ|ουμε|ετε)",
+    "delivered": r"παραδωσ(?:ει|ουν|ω|εισ|ουμε|ετε)",
+    "paid": r"πληρωσ(?:ει|ουν|ω|εισ|ουμε|ετε)",
+    "signed": r"υπογραψ(?:ει|ουν|ω|εισ|ουμε|ετε)",
+}
+_COMPLETED_ACTION_EN = re.compile(
+    r"^(?:I|[Hh]e|[Ss]he|[Ww]e|[Tt]hey|[Yy]ou|[A-Z][a-z]+)\s+"
+    r"(" + "|".join(_COMPLETED_ACTION_PAIRS) + r")\s+", re.ASCII)
+_DECISION_EN = re.compile(r"\b(?:decid\w*|decision\w*|plan\w*|intend\w*|intent\w*|cho(?:ose|se|sen|osing)\w*)\b")
+_DECISION_EL = r"\b(?:αποφασισ(?:ε|αν|α|αμε|ατε|ες)|αποφασιζ(?:ει|ουν|ω|ουμε|ετε))\s+να\s+"
+
+
+def _completion_to_intention_indices(cores, translated, source, target):
+    if (source, target) != ("en", "el"):
+        return []
+    def conflict(before, after):
+        # Only align sentence positions when the two complete entries have the
+        # same number of unambiguous full-stop-delimited sentences. No guessing
+        # across moved or combined clauses. Ignore quoted/conditional material.
+        original = re.split(r"(?<=[.!?])\s+", before.strip())
+        result = re.split(r"(?<=[.!?;;])\s+", after.strip())
+        if len(original) != len(result):
+            return False
+        for a, b in zip(original, result):
+            match = _COMPLETED_ACTION_EN.match(a)
+            if (not match or not a.endswith(".") or _DECISION_EN.search(a.casefold())
+                    or re.search(r'["“”«»]|\b(?:if|unless|whether|would|might|could|not|never)\b', a, re.I)
+                    or a.split()[0].casefold() in {"when", "once", "after", "before", "while", "as", "until",
+                                                  "though", "although", "where", "because", "since", "what"}):
+                continue
+            # Avoid matching a later independent decision in a different
+            # clause: require the decision construction at the start, after
+            # at most two words (e.g. article and name).
+            decision = _DECISION_EL.removeprefix(r"\b")
+            if re.match(r"^(?:[\w'-]+\s+){0,2}" + decision
+                        + _COMPLETED_ACTION_PAIRS[match.group(1)] + r"\b",
+                        _normalized_duration_text(b)):
+                return True
+        return False
+
+    def paragraphs(text):
+        return [part for part in re.split(r"(?:\r?\n[ \t]*){2,}", text.strip()) if part.strip()]
+
+    affected = []
+    for i, (before, after) in enumerate(zip(cores, translated)):
+        a, b = paragraphs(before), paragraphs(after)
+        if (conflict(before, after) or (len(a) == len(b) > 1
+                and any(conflict(x, y) for x, y in zip(a, b)))):
+            affected.append(i)
+    return affected
+
+
+def _check_translation_completed_actions(cores, translated, source, target):
+    if _completion_to_intention_indices(cores, translated, source, target):
+        raise EnhancementError(
+            "The translation changed a completed action into a decision to perform it. "
+            "It was not saved as a completed translation; the original transcript remains available."
+        )
+
+
 # Explicit metalinguistic yes/no literals are not ordinary negation.  A model
 # can invert a quoted answer even while every number and name stays intact.
 # Compare only recognized literal-answer contexts, not all yes/no words.
@@ -1900,6 +2004,10 @@ def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, 
                                        [item["text"] for item in results], source, target)
     _check_translation_color_objects([item["text"] for item in segments],
                                      [item["text"] for item in results], source, target)
+    _check_translation_folder_objects([item["text"] for item in segments],
+                                      [item["text"] for item in results], source, target)
+    _check_translation_completed_actions([item["text"] for item in segments],
+                                         [item["text"] for item in results], source, target)
     _check_translation_duration_roles(segments, results, source, target)
     _check_translation_video_recording_roles(segments, results, source, target)
     _check_translation_read_aloud(segments, results, source, target)
@@ -3873,6 +3981,9 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
         consent_loss = (_missing_silence_consent(cores, translated, source, target)
                         or _missing_requested_permission(cores, translated, source, target))
         postponement_loss = _publication_postponement_conflict(cores, translated, source, target)
+        folder_recovery = _folder_substitution_indices(cores, translated, source, target)
+        completion_recovery = _completion_to_intention_indices(cores, translated, source, target)
+        semantic_recovery = bool(folder_recovery or completion_recovery)
         paragraph_recovery = ((paragraph_loss or editorial_clip or consent_loss) and len(cores) == 1 and not retry_used
                               and not (copied or repeated or reference_hint
                                        or name_mask is not None or duration_recovery)
@@ -3883,14 +3994,21 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
         color_only = bool(color_recovery and not (copied or near_copied or repeated
                           or reference_hint or name_mask is not None or duration_recovery
                           or weekday_recovery or action_contrast_recovery or partial_indices
-                          or paragraph_loss or editorial_clip or consent_loss or postponement_loss))
+                          or paragraph_loss or editorial_clip or consent_loss or postponement_loss
+                          or semantic_recovery))
+        folder_only = bool(folder_recovery and not (copied or near_copied or repeated
+                          or reference_hint or name_mask is not None or duration_recovery
+                          or weekday_recovery or action_contrast_recovery or partial_indices
+                          or paragraph_loss or editorial_clip or consent_loss or postponement_loss
+                          or completion_recovery))
         # The actual full-batch duration retry copied both source entries in
         # English. Retry only the affected whole entries when their neighbors
         # pass conservative admission; retain the shared one-retry budget.
         duration_only = bool(duration_recovery and not (copied or near_copied or repeated
                              or reference_hint or name_mask is not None or weekday_recovery
                              or action_contrast_recovery or color_recovery or partial_indices
-                             or paragraph_loss or editorial_clip or consent_loss or postponement_loss))
+                             or paragraph_loss or editorial_clip or consent_loss or postponement_loss
+                             or semantic_recovery))
         duration_indices = (_isolatable_duration_entries(
             cores, translated, whole_segments, duration_recovery, source, target)
             if duration_only and not retry_used else [])
@@ -3911,8 +4029,8 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                 **schema["properties"]["translations"],
                 "minItems": len(cores), "maxItems": len(cores),
             }}}
-        if color_only and not retry_used:
-            affected = sorted({i for i, _obj, _color in color_recovery})
+        if (color_only or folder_only) and not retry_used:
+            affected = sorted({i for i, _obj, _color in color_recovery} | set(folder_recovery))
             if (len(affected) < len(cores)
                     and _retry_neighbors_admitted(cores, translated, set(affected), source, target)):
                 partial_indices = affected
@@ -3931,7 +4049,7 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
         if partial_original is None and partial_indices and not (copied or near_copied or repeated or reference_hint
                                     or name_mask is not None or duration_recovery or weekday_recovery
                                     or action_contrast_recovery or color_recovery or editorial_clip or consent_loss
-                                    or postponement_loss):
+                                    or postponement_loss or semantic_recovery):
             if retry_used:
                 raise _partial_copied_translation_error()
             # Recover only unchanged prose when the retained entries pass
@@ -3959,7 +4077,7 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
         if (copied or near_copied or repeated or reference_hint or name_mask is not None
                 or duration_recovery or paragraph_recovery or weekday_recovery
                 or action_contrast_recovery or color_recovery or editorial_clip or consent_loss
-                or postponement_loss) and not retry_used:
+                or postponement_loss or semantic_recovery) and not retry_used:
             retry_used = True
             # One recovery, with the original schema, model and decoding limits.
             # A known code failure may use reversible masking instead of asking
@@ -3998,6 +4116,12 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
             # Anchor explicit source colors on that retry as well.
             if color_recovery or reference_hint:
                 task += _color_retry_lexicon(cores, source, target)
+            if folder_recovery:
+                task += ("A folder for documents or files is a φάκελος (inflect as needed), "
+                         "not a φακός (lens). Preserve which object each action concerns. ")
+            if completion_recovery:
+                task += ("Preserve actions stated as completed past events. Do not convert an "
+                         "action that happened into a decision or intention to perform it. ")
             masked = _protect_translation_reference_codes(cores, whole_segments) if reference_hint else None
             # A dense paragraph can be its own batch. The color-only recovery
             # used to bypass the raw paragraph path in that case, even when
@@ -4415,6 +4539,8 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
         _check_translation_weekdays(cores, translated, source, target)
         _check_translation_action_contrast(cores, translated, source, target)
         _check_translation_color_objects(cores, translated, source, target)
+        _check_translation_folder_objects(cores, translated, source, target)
+        _check_translation_completed_actions(cores, translated, source, target)
         _check_translation_interview_objects([{"text": part} for part in cores],
                                              [{"text": part} for part in translated], source, target)
         _check_translation_speaker_identity([{"text": part} for part in cores],
