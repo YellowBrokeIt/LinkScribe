@@ -1,0 +1,60 @@
+name: LinkScribe bounded summary resource trial
+on:
+  push:
+    branches: ['review/linkscribe-bounded-summary-scope-20261216']
+    paths:
+      - '.github/workflows/bounded-summary-scope.yml'
+      - 'tests/qa_bounded_scope.py'
+      - 'tests/test_qa_bounded_scope.py'
+      - 'tests/run_bounded_summary.sh'
+permissions:
+  contents: read
+jobs:
+  bounded-summary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - name: Install actual dependencies and test scope controls
+        run: |
+          python -m pip install -r requirements.txt httpx pytest 'psutil>=5.9,<8'
+          python -m pytest -q tests/test_qa_bounded_scope.py tests/test_workflow_memory.py tests/test_summary_memory.py
+          bash -n tests/run_bounded_summary.sh
+      - name: Prepare exact Ollama CPU runtime
+        run: |
+          set -euo pipefail
+          runtime="$RUNNER_TEMP/linkscr-ollama"
+          archive="$RUNNER_TEMP/linkscr-ollama.tar.zst"
+          mkdir "$runtime"
+          curl --fail --location --retry 2 --retry-all-errors --max-time 300 \
+            https://github.com/ollama/ollama/releases/download/v0.40.12/ollama-linux-amd64.tar.zst --output "$archive"
+          printf '%s  %s\n' f8adcb7e08d272283a4bd3abc18cf581afe37e64b2aee04fda4f407f215485ba "$archive" | sha256sum --check
+          tar --zstd -xf "$archive" -C "$runtime" \
+            --exclude='lib/ollama/cuda_v12' --exclude='lib/ollama/cuda_v13' --exclude='lib/ollama/vulkan'
+      - name: Run real Greek summary with a dedicated 6 GiB no-swap workload limit
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/linkscr-bounded-summary"
+          mkdir "$out"
+          sudo systemd-run --wait --pipe --collect --service-type=exec \
+            --unit="linkscribe-bounded-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --uid="$(id -u)" --gid="$(id -g)" --working-directory="$GITHUB_WORKSPACE" \
+            --property=MemoryMax=6442450944 --property=MemorySwapMax=0 --property=CPUQuota=400% \
+            --property=RuntimeMaxSec=1200 \
+            /usr/bin/env "PATH=$PATH" "HOME=$HOME" \
+            "$(command -v python)" tests/qa_bounded_scope.py --output "$out/scope.json" -- \
+            bash tests/run_bounded_summary.sh "$RUNNER_TEMP/linkscr-ollama" "$out"
+      - name: Preserve bounded trial evidence, including failures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linkscribe-bounded-summary-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/linkscr-bounded-summary/*.json
+            ${{ runner.temp }}/linkscr-bounded-summary/*.log
+          if-no-files-found: warn
+          retention-days: 30
