@@ -1,0 +1,259 @@
+"""Per-target exports of validated bilingual saved records and browser comparison."""
+from copy import deepcopy
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import zipfile
+
+import pytest
+from fastapi.testclient import TestClient
+
+import app
+import library
+import library_backup
+
+
+@pytest.fixture
+def bilingual(tmp_path, monkeypatch):
+    monkeypatch.setattr(library, "DB_FILE", tmp_path / "source.sqlite3")
+    monkeypatch.setattr(app, "DATA_DIR", tmp_path / "jobs")
+    monkeypatch.setattr(app, "jobs", {})
+    monkeypatch.setattr(app, "batches", {})
+    source = [{"start": i * 2.0, "end": i * 2.0 + 1.5,
+               "speaker": "Speaker 1", "text": f"Owned source {i + 1}."} for i in range(35)]
+    outputs = {"en": deepcopy(source), "el": [{**s, "text": f"Ελληνικό κείμενο {i + 1}.\n<b>literal</b>"}
+                                              for i, s in enumerate(source)]}
+    job = app._new_job("uploaded:bilingual.wav", "Bilingual record")
+    app._write_exports(job.id, source, "en", "saved", translations=outputs)
+    yield job, source, outputs
+
+
+def _check_exports(client, prefix, record):
+    components = app._exports(record, include_zip=False)
+    for language in record["translations"]:
+        for fmt in ("txt", "srt", "vtt", "json"):
+            name = f"translation_{language}.{fmt}"
+            response = client.get(f"{prefix}/translation_{language}_{fmt}")
+            assert response.status_code == 200, (name, response.text)
+            assert response.content == components[name]
+            assert f'filename="{name}"' in response.headers["content-disposition"]
+    with zipfile.ZipFile(io.BytesIO(client.get(prefix + "/zip").content)) as archive:
+        assert {name: archive.read(name) for name in archive.namelist()} == components
+
+
+def test_dual_target_routes_and_restore(bilingual, tmp_path, monkeypatch):
+    job, source, outputs = bilingual
+    record = library.get(job.id)
+    assert record["translations"] == outputs
+    client = TestClient(app.app)
+    for prefix in (f"/api/jobs/{job.id}/download", f"/api/library/{job.id}/download"):
+        # The old ambiguous route stays ambiguous; choose an exact language.
+        for fmt in ("txt", "srt", "vtt", "json"):
+            assert client.get(f"{prefix}/translation_{fmt}").status_code == 404
+        _check_exports(client, prefix, record)
+        for route in ("translation_fr_txt", "translation_en_zip", "translation_en_", "translation_el_en_txt"):
+            assert client.get(f"{prefix}/{route}").status_code == 404
+    backup, count = library_backup.make_backup()
+    assert count == 1
+    monkeypatch.setattr(library, "DB_FILE", tmp_path / "restored.sqlite3")
+    assert library_backup.restore_backup(backup)["imported"] == 1
+    app.jobs.clear()
+    restored = library.get(job.id)
+    assert restored == record
+    _check_exports(client, f"/api/library/{job.id}/download", restored)
+    path = f"/api/library/{job.id}"
+    edit = {"title": "Renamed", "expected_updated_at": restored["updated_at"],
+            "segments": [{"text": s["text"], "speaker": s.get("speaker", "")} for s in source]}
+    assert client.put(path, json=edit).status_code == 200
+    renamed = library.get(job.id)
+    assert renamed["translations"] == outputs
+    _check_exports(client, path + "/download", renamed)
+    edit["expected_updated_at"] = renamed["updated_at"]
+    edit["segments"][0]["text"] = "Corrected original."
+    assert client.put(path, json=edit).status_code == 200
+    assert library.get(job.id)["translations"] == {}
+    for language in outputs:
+        for fmt in ("txt", "srt", "vtt", "json"):
+            assert client.get(f"{path}/download/translation_{language}_{fmt}").status_code == 404
+
+
+def test_single_target_legacy_and_specific_routes(bilingual):
+    _, source, outputs = bilingual
+    job = app._new_job("uploaded:single.wav", "Single target record")
+    app._write_exports(job.id, source, "en", "saved", translations={"el": outputs["el"]})
+    client = TestClient(app.app)
+    for prefix in (f"/api/jobs/{job.id}/download", f"/api/library/{job.id}/download"):
+        for fmt in ("txt", "srt", "vtt", "json"):
+            legacy = client.get(f"{prefix}/translation_{fmt}")
+            explicit = client.get(f"{prefix}/translation_el_{fmt}")
+            assert explicit.status_code == legacy.status_code == 200
+            assert explicit.content == legacy.content
+            assert client.get(f"{prefix}/translation_en_{fmt}").status_code == 404
+
+
+@pytest.fixture
+def browser_page():
+    executable = os.environ.get("LINKSCRIBE_BROWSER_EXECUTABLE")
+    if not executable:
+        pytest.skip("Explicit browser executable required for optional Chromium test")
+    from playwright import sync_api as pw
+    with TestClient(app.app) as client, pw.sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=executable, args=["--no-sandbox"])
+        page = browser.new_page(viewport={"width": 1440, "height": 900})
+        page.set_default_timeout(5000)
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+
+        def bridge(_source, path, method, headers, body):
+            assert path.startswith("/api/")
+            response = client.request(method, path, headers=headers, content=body)
+            return {"status": response.status_code, "body": response.text}
+
+        page.expose_binding("qaRequest", bridge)
+        html = client.get("/").text
+        setup = """<script>
+        window.fetch = async (path, options={}) => {
+          const headers = {...options.headers};
+          let body = options.body || null;
+          if(body instanceof FormData){
+            body = new URLSearchParams(body).toString();
+            headers['Content-Type'] = 'application/x-www-form-urlencoded';
+          }
+          const result = await window.qaRequest(path, options.method || 'GET', headers, body);
+          if(options.method === 'PUT' && window.holdSave) await new Promise(resolve => window.releaseSave = resolve);
+          return new Response(result.body, {status: result.status, headers: {'Content-Type':'application/json'}});
+        };
+        </script>"""
+        html = html.replace("<script>\n(() => {", setup + "<script>\n(() => {", 1)
+        page.set_content(html)
+        page.locator("#tab-library").click()
+        yield client, page, pw
+        assert not errors, errors
+        browser.close()
+
+
+def _open_record(page, pw, title):
+    page.locator("#library-search").fill(title)
+    page.locator("#library-search").press("Enter")
+    page.locator(".library-item").filter(has_text=title).get_by_role("button", name="Open / edit").click()
+    pw.expect(page.locator("#edit-title")).to_have_value(title)
+
+
+def _visible_outputs(page, pw, record, first):
+    rows = page.locator("#editor-rows .segment-row")
+    for index in range(first, min(first + 30, len(record["segments"]))):
+        row = rows.nth(index - first)
+        pw.expect(row.locator("textarea")).to_have_value(record["segments"][index]["text"])
+        pw.expect(row.locator(".segment-translation")).to_have_count(len(record["translations"]))
+        for lang, items in record["translations"].items():
+            name = "English" if lang == "en" else "Greek"
+            section = row.get_by_role("region", name=f"Saved {name} output for segment {index + 1}")
+            assert section.locator("p").text_content() == items[index]["text"]
+            pw.expect(section.locator("p")).to_have_attribute("lang", lang)
+
+
+def test_dual_target_browser_comparison_and_save_race(bilingual, browser_page):
+    job, source, outputs = bilingual
+    client, page, pw = browser_page
+    _open_record(page, pw, "Bilingual record")
+    note = page.locator("#editor-translation-note")
+    pw.expect(note).to_be_visible()
+    pw.expect(note).to_contain_text("unsaved edits")
+    record = library.get(job.id)
+    _visible_outputs(page, pw, record, 0)
+    for lang in outputs:
+        for fmt in ("txt", "srt", "vtt", "json"):
+            name = "English" if lang == "en" else "Greek"
+            link = page.locator("#editor-downloads").get_by_role("link", name=f"↓ {name} {fmt.upper()}")
+            pw.expect(link).to_have_attribute("href", f"/api/library/{job.id}/download/translation_{lang}_{fmt}")
+    pw.expect(page.locator(".segment-translation b")).to_have_count(0)
+    page.locator("#editor-next").click()
+    _visible_outputs(page, pw, record, 30)
+    for width in (390, 320):
+        page.set_viewport_size({"width": width, "height": 800})
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.locator("#edit-title").fill("Renamed bilingual")
+    page.locator("#editor-save").click()
+    pw.expect(page.locator("#editor-message")).to_contain_text("preserved")
+    _visible_outputs(page, pw, record, 30)
+    # The backend clears the saved translations while a newer local edit is
+    # made before the PUT receipt returns. Old displayed output must disappear
+    # even though the editor's textarea rows must not be reconstructed.
+    field = page.get_by_label("Text of segment 35", exact=True)
+    field.fill("First saved correction.")
+    page.evaluate("window.holdSave = true")
+    page.locator("#editor-save").click()
+    page.wait_for_function("typeof window.releaseSave === 'function'")
+    field.fill("Newer unsaved correction.")
+    page.evaluate("window.releaseSave(); window.holdSave = false")
+    pw.expect(page.locator("#editor-message")).to_contain_text("newer edits")
+    pw.expect(field).to_have_value("Newer unsaved correction.")
+    pw.expect(note).to_be_hidden()
+    pw.expect(page.locator(".segment-translation")).to_have_count(0)
+    pw.expect(page.locator("#editor-downloads a[href*='translation_']")).to_have_count(0)
+    actual = client.get(f"/api/library/{job.id}").json()
+    assert actual["segments"][-1]["text"] == "First saved correction."
+    assert actual["translations"] == {}
+
+
+def test_retained_native_translation_presentation(tmp_path, monkeypatch, bilingual, browser_page):
+    artifact = os.environ.get("LINKSCRIBE_TRANSLATION_ARTIFACT")
+    if not artifact:
+        pytest.skip("Optional retained actual native output artifact not supplied")
+    assert hashlib.sha256(Path(artifact).read_bytes()).hexdigest() == "6736925feced37e5272196649e486ec41a8df5b1a4a110f58839d7982dab9a97"
+    with zipfile.ZipFile(artifact) as archive:
+        report = json.loads(archive.read("translation-evaluation.json"))
+    assert report["source"]["git_commit"] == "b656a553bed939c59d640229550f9dcf38001d48"
+    assert report["counts"] == {"pass": 8, "review": 2, "fail": 0, "error": 2, "incomplete": 0}
+    client, page, pw = browser_page
+    ids = []
+    for case in report["cases"]:
+        identifier = hashlib.sha256(case["id"].encode()).hexdigest()[:32]
+        output = {case["target_language"]: case["translation"]} if case["translation"] is not None else {}
+        library.save(identifier, "uploaded:retained-case.wav", case["id"], case["source_language"],
+                     "saved", case["segments"], output)
+        ids.append(identifier)
+    backup, count = library_backup.make_backup()
+    assert count == 13
+    monkeypatch.setattr(library, "DB_FILE", tmp_path / "actual-restored.sqlite3")
+    assert library_backup.restore_backup(backup)["imported"] == count
+    app.jobs.clear()
+    for identifier, case in zip(ids, report["cases"]):
+        record = library.get(identifier)
+        assert record["segments"] == case["segments"]
+        _open_record(page, pw, case["id"])
+        _visible_outputs(page, pw, record, 0)
+        if case["translation"] is not None:
+            assert record["translations"] == {case["target_language"]: case["translation"]}
+            _check_exports(client, f"/api/library/{identifier}/download", record)
+        else:
+            pw.expect(page.locator("#editor-translation-note")).to_be_hidden()
+            pw.expect(page.locator("#editor-downloads a[href*='translation_']")).to_have_count(0)
+            assert record["translations"] == {}
+        page.locator("#editor-close").click()
+
+
+def test_completed_link_result_specific_target(bilingual, browser_page, monkeypatch):
+    _, source, outputs = bilingual
+    client, page, pw = browser_page
+    monkeypatch.setattr(app, "_captions", lambda *_: (deepcopy(source), "en"))
+    monkeypatch.setattr(app, "translate_segments", lambda *a, **k: deepcopy(outputs["el"]))
+    page.locator("#tab-link").click()
+    page.locator("#url").fill("https://www.youtube.com/watch?v=QaBiling001")
+    page.locator("#mode").select_option("captions")
+    page.locator("#target-language").select_option("el")
+    page.locator("#consent").check()
+    page.locator("#submit").click()
+    pw.expect(page.locator("#results")).to_be_visible(timeout=20000)
+    record = next(item for item in client.get("/api/library").json()["items"] if item["title"] != "Bilingual record")
+    root = f"/api/jobs/{record['id']}/download"
+    for fmt in ("txt", "srt", "vtt", "json"):
+        link = page.locator("#downloads").get_by_role("link", name=f"↓ Greek {fmt.upper()}")
+        pw.expect(link).to_have_attribute("href", f"{root}/translation_el_{fmt}")
+        assert client.get(f"{root}/translation_el_{fmt}").status_code == 200
+    pw.expect(page.locator("#downloads a[href*='translation_en_']")).to_have_count(0)
+    page.locator("#result-actions").get_by_role("button", name="Open in library / edit").click()
+    pw.expect(page.locator("#editor-translation-note")).to_be_visible()
+    _visible_outputs(page, pw, library.get(record["id"]), 0)

@@ -62,7 +62,7 @@ jobs:
           with sync_playwright() as playwright:
               print(playwright.chromium.executable_path)
           PY
-          )" python -m pytest -q tests/test_saved_summary_browser.py
+          )" python -m pytest -q tests/test_saved_summary_browser.py tests/test_bilingual_saved_exports.py
       - name: Exercise the actual application in Chromium
         env:
           PYTHONPATH: .

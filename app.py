@@ -74,7 +74,9 @@ MODELS = {"tiny", "base", "small", "large-v3-turbo"}
 MODES = {"smart", "audio", "captions"}
 FORMATS = {"txt", "srt", "vtt", "json", "zip", "summary_md", "summary_json",
            "highlights_md", "highlights_json",
-           "translation_txt", "translation_srt", "translation_vtt", "translation_json"}
+           "translation_txt", "translation_srt", "translation_vtt", "translation_json"} | {
+               f"translation_{lang}_{fmt}" for lang in ("en", "el") for fmt in ("txt", "srt", "vtt", "json")
+           }
 VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 JOB_ID_RE = re.compile(r"^[a-f0-9]{32}$")
 
@@ -1109,6 +1111,9 @@ def _export_key(file_type: str, record: dict[str, Any]) -> str | None:
         langs = list(record.get("translations", {}))
         if fmt in {"txt","srt","vtt","json"} and len(langs) == 1:
             return f"translation_{langs[0]}.{fmt}"
+        lang, separator, extension = fmt.partition("_")
+        if separator and lang in {"en", "el"} and lang in langs and extension in {"txt", "srt", "vtt", "json"}:
+            return f"translation_{lang}.{extension}"
     return None
 
 

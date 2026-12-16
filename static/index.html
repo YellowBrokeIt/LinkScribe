@@ -125,6 +125,10 @@
     .segment-row label {color:var(--muted); font-size:12px}
     .segment-row input,.segment-row textarea {font-size:13px}
     .segment-row textarea {min-height:61px; resize:vertical}
+    .segment-translations {grid-column:1 / -1;min-width:0;display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr))}
+    .segment-translation {min-width:0;border-left:3px solid var(--stroke);padding:4px 10px;color:var(--text);font-size:13px;overflow-wrap:anywhere}
+    .segment-translation strong {display:block;color:var(--muted);font-size:12px;margin-bottom:4px}
+    .segment-translation p {white-space:pre-wrap;margin:0;line-height:1.55}
     .editor-paging {display:flex; justify-content:space-between; align-items:center; margin-top:16px; gap:6px; color:var(--muted); font-size:12px}
     .editor-actions .submit {width:auto; padding:0 27px}
     .danger {color:#ffb5bc; border-color:#9c5960}
@@ -266,6 +270,7 @@
       <button class="copy" id="editor-highlights" type="button">Create source highlights</button>
       <p class="input-note" id="editor-highlights-note">Uses the saved transcript. Save your edits before creating highlights.</p>
       <section class="highlights-result" id="editor-highlights-result" aria-label="Saved source highlights" hidden></section>
+      <p class="input-note" id="editor-translation-note" hidden>Saved English/Greek output is shown below its matching original segment. Verify names, numbers and meaning; unsaved edits are not reflected in the saved output.</p>
       <div id="editor-rows" class="editor-rows"></div>
       <div class="editor-paging"><button class="copy" id="editor-prev" type="button">← Previous</button><span id="editor-page-label"></span><button class="copy" id="editor-next" type="button">Next →</button></div>
       <div class="editor-actions"><button type="button" class="submit" id="editor-save">Save changes</button><button type="button" class="copy danger" id="editor-delete">Delete transcript</button></div>
@@ -335,7 +340,12 @@
    for(const [code,label] of [["txt","↓ TXT"],["srt","↓ SRT"],["vtt","↓ VTT"],["json","↓ JSON"],["zip","↓ All files ZIP"]]) addDownload(nav,root,code,label);
    if(record.summary){addDownload(nav,root,"summary_md","↓ Summary MD");addDownload(nav,root,"summary_json","↓ Summary JSON");}
    if(record.highlights){addDownload(nav,root,"highlights_md","↓ Highlights MD");addDownload(nav,root,"highlights_json","↓ Highlights JSON");}
-   if(record.translation){addDownload(nav,root,"translation_txt","↓ Translated TXT");addDownload(nav,root,"translation_srt","↓ Translated SRT");addDownload(nav,root,"translation_vtt","↓ Translated VTT");}
+   const targets=Array.isArray(record.translation)?record.translation:[record.translation];
+   for(const lang of ["en","el"].filter(lang=>targets.includes(lang))){
+     for(const fmt of ["txt","srt","vtt","json"]){
+       addDownload(nav,root,`translation_${lang}_${fmt}`,`↓ ${lang==="en"?"English":"Greek"} ${fmt.toUpperCase()}`);
+     }
+   }
  }
  function addButton(target,title,handler){const button=document.createElement("button");button.className="copy";button.type="button";button.textContent=title;button.addEventListener("click",handler);target.appendChild(button);return button;}
  function renderWarnings(target,warnings){
@@ -437,10 +447,11 @@
    if(job.library_id) addButton($("result-actions"),"Open in library / edit",()=>openEditor(job.library_id));
    renderSummary($("summary-result"),null,[],()=>{});
    renderHighlights($("highlights-result"),null,[],()=>{});
-   if((details.summary||details.highlights) && job.library_id){
+   if((details.summary||details.highlights||details.translation_language) && job.library_id){
      try {
        const record=await api(`/api/library/${encodeURIComponent(job.library_id)}`);
        if(resultJob!==job)return;
+       renderDownloads($("downloads"),`/api/jobs/${encodeURIComponent(job.id)}`,{summary:!!record.summary,translation:Object.keys(record.translations||{}),highlights:!!record.highlights});
        renderHighlights($("highlights-result"),record.highlights,record.segments,index=>openEditor(job.library_id,index));
        renderSummary($("summary-result"),record.summary,record.segments,(index,start)=>openEditor(job.library_id,index,start));
      }catch(_){}
@@ -599,6 +610,28 @@
  $("library-refresh").addEventListener("click",loadLibrary);
  $("library-more").addEventListener("click",()=>loadLibraryPage(true));
  $("library-search").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();loadLibrary();}});
+ function renderEditorTranslations(){
+   const rows=$("editor-rows").children;
+   const targets=["en","el"].filter(lang=>Array.isArray(editing?.translations?.[lang])&&editing.translations[lang].length===editing.segments.length);
+   $("editor-translation-note").hidden=!targets.length;
+   for(const [offset,row] of Array.from(rows).entries()){
+     row.querySelector(".segment-translations")?.remove();
+     const index=editorPage*perPage+offset, source=editing?.segments[index];
+     if(!source||!targets.length)continue;
+     const group=document.createElement("div");group.className="segment-translations";
+     for(const lang of targets){
+       const item=editing.translations[lang][index];
+       if(!item||item.start!==source.start||item.end!==source.end||typeof item.text!=="string")continue;
+       const name=lang==="en"?"English":"Greek";
+       const section=document.createElement("section");section.className="segment-translation";
+       section.setAttribute("aria-label",`Saved ${name} output for segment ${index+1}`);
+       const heading=document.createElement("strong");heading.textContent=`${name} · saved draft`+(item.speaker?` · ${item.speaker}`:"");
+       const text=document.createElement("p");text.lang=lang;text.textContent=item.text;
+       section.append(heading,text);group.appendChild(section);
+     }
+     if(group.childElementCount)row.appendChild(group);
+   }
+ }
  function showEditorPage(){
    const rows=$("editor-rows");rows.replaceChildren();
    if(!editing)return;
@@ -615,6 +648,7 @@
      spoken.addEventListener("input",()=>{segment.text=spoken.value;markEditorDirty();});
      row.append(timer,speaker,spoken);rows.appendChild(row);
    }
+   renderEditorTranslations();
    $("editor-page-label").textContent=`Segments ${first+1}–${last} of ${editing.segments.length}`;
    $("editor-prev").disabled=editorPage===0;
    $("editor-next").disabled=last>=editing.segments.length;
@@ -637,7 +671,7 @@
      $("edit-title").value=editing.title;
      $("editor-message").textContent=chapterBound?"":"The saved source changed; the requested chapter could not be located.";
      $("editor").hidden=false;
-     renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{summary:!!editing.summary,translation:Object.keys(editing.translations||{}).length>0,highlights:!!editing.highlights});
+     renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{summary:!!editing.summary,translation:Object.keys(editing.translations||{}),highlights:!!editing.highlights});
      renderWarnings($("editor-warnings"),editing.processing_metadata?.warnings);
      renderEditorSummary(saved);
      renderHighlights($("editor-highlights-result"),editing.highlights,saved.segments,index=>{editorPage=Math.floor(index/perPage);showEditorPage();$("editor-rows").scrollIntoView({behavior:"smooth",block:"start"});});
@@ -658,7 +692,7 @@
      if(editorDirty||revision!==editorRevision){$("editor-message").textContent="Highlights created for the saved transcript. Your unsaved edits are still here.";return;}
      editing=saved;rememberEditorSource(saved);$("edit-title").value=editing.title;
      showEditorPage();
-     renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{summary:!!saved.summary,translation:Object.keys(saved.translations||{}).length>0,highlights:!!saved.highlights});
+     renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{summary:!!saved.summary,translation:Object.keys(saved.translations||{}),highlights:!!saved.highlights});
      renderWarnings($("editor-warnings"),saved.processing_metadata?.warnings);
      renderEditorSummary(saved);
      renderHighlights($("editor-highlights-result"),saved.highlights,saved.segments,index=>{editorPage=Math.floor(index/perPage);showEditorPage();$("editor-rows").scrollIntoView({behavior:"smooth",block:"start"});});
@@ -698,13 +732,14 @@
            speakers:saved.segments.some(s=>s.speaker)}},false);
      }
      if(!editing||editing.id!==id||session!==editorSession)return;
-     renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{summary:!!saved.summary,translation:Object.keys(saved.translations||{}).length>0,highlights:!!saved.highlights});
+     renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{summary:!!saved.summary,translation:Object.keys(saved.translations||{}),highlights:!!saved.highlights});
      renderWarnings($("editor-warnings"),saved.processing_metadata?.warnings);
      renderEditorSummary(saved);
      renderHighlights($("editor-highlights-result"),saved.highlights,saved.segments,index=>{editorPage=Math.floor(index/perPage);showEditorPage();$("editor-rows").scrollIntoView({behavior:"smooth",block:"start"});});
      rememberEditorSource(saved);
      if(revision!==editorRevision){
        editing.updated_at=saved.updated_at;editing.summary=saved.summary;editing.translations=saved.translations;editing.highlights=saved.highlights;editing.processing_metadata=saved.processing_metadata;
+       renderEditorTranslations();
        $("editor-message").textContent="Saved the earlier version. Your newer edits are still here; save again to store them.";
        return;
      }
@@ -727,6 +762,7 @@
        $("edit-title").value="";
        for(const key of ["editor-rows","editor-downloads","editor-highlights-result"])$(key).replaceChildren();
        renderSummary($("editor-summary-result"),null,[],()=>{});
+       $("editor-translation-note").hidden=true;
        for(const key of ["editor-warnings","editor-message","editor-page-label"])$(key).textContent="";
      }
      loadLibrary();loadSavedBatches();
