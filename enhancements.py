@@ -5188,6 +5188,12 @@ def summarize_segments(segments: list[dict[str, Any]],
         # valid generated summary to exceed its public length ceiling.
         if estimate and len(result["summary"] + "\n\nEarlier source excerpt (verbatim): " + estimate) <= 12000:
             result["summary"] = _retain_earlier_summary_excerpt(result["summary"], estimate)
+        # Use only the remaining existing 420-byte evidence allowance. A
+        # blanket consent denial can disappear even when the model preserves
+        # all the numbers. Keep the exact action and status visibly attributed.
+        consent = _english_blanket_consent_context(chunks, source_excerpt + estimate)
+        if consent and len(result["summary"] + "\n\nEarlier source excerpt (verbatim): " + consent) <= 12000:
+            result["summary"] = _retain_earlier_summary_excerpt(result["summary"], consent)
     if compact_mode and not has_closing_source:
         # Bounded compact synthesis can have no room for the original ending.
         # Keep that complete source context visible, not as generated prose.
@@ -5374,6 +5380,36 @@ def _english_unaccepted_estimate_context(chunks: list[list[dict[str, Any]]], adm
                 sentence = match["sentence"]
                 if speech.count(sentence) == 1:
                     candidates.append((index, _summary_prefix(part) + sentence))
+    if len(candidates) != 1 or candidates[0][0] == len(chunks) - 1:
+        return ""
+    excerpt = candidates[0][1]
+    return excerpt if len((admitted + excerpt).encode("utf-8")) <= 420 else ""
+
+
+def _english_blanket_consent_context(chunks: list[list[dict[str, Any]]], admitted: str = "") -> str:
+    """Keep a unique complete earlier statement denying blanket consent.
+
+    This is source evidence, not an inference that all recording/publication
+    is prohibited. Do not select a fragment, a quoted example, an ambiguous
+    competing statement or a sentence from the already prioritised ending.
+    Count and estimate evidence retain their existing priority and shared cap.
+    """
+    pattern = re.compile(
+        r"(?:\A|(?<=[.!?])\s+)(?P<sentence>No (?:general|blanket) (?:permission|consent) to "
+        r"(?:publish|share|release|disclose|record|use) [A-Za-z]+(?:[ -][A-Za-z]+){0,11} "
+        r"was (?:agreed|granted|given|obtained)\.)(?=\s|$)")
+    indices = Counter(part["source_index"] for group in chunks for part in group)
+    candidates = []
+    for index, group in enumerate(chunks):
+        for part in group:
+            speech = part["text"]
+            if (indices[part["source_index"]] != 1
+                    or re.search(r'[«»“”„‟"‘]|(?<!\w)\'(?=\w)', speech)
+                    or re.search(r"\b(?:hypothetical|fictional|example|sample|training)\b", speech, re.I)):
+                continue
+            for match in pattern.finditer(speech):
+                sentence = match["sentence"]
+                candidates.append((index, _summary_prefix(part) + sentence))
     if len(candidates) != 1 or candidates[0][0] == len(chunks) - 1:
         return ""
     excerpt = candidates[0][1]

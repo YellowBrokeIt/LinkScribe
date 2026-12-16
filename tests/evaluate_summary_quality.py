@@ -1473,7 +1473,7 @@ def synthesis_inputs_preserved(chunks, effective):
 
 
 def english_source_excerpt_projection_preserved(case, chunks, effective, summary):
-    """Independently verify bounded count evidence, including output-only context."""
+    """Independently verify bounded earlier evidence, including output-only context."""
     if case.get("source_language") != "en" or len(chunks) <= 1 or not effective:
         return True
     try:
@@ -1557,10 +1557,36 @@ def english_source_excerpt_projection_preserved(case, chunks, effective, summary
                 for complete in re.split(r"(?<=[.!?])\s+", speech):
                     if estimate_form.fullmatch(complete) and speech.count(complete) == 1:
                         estimates.append((group_index, complete, expected_source_request([{**part, "text": complete}])))
+        admitted_estimate = ""
         if len(estimates) == 1 and estimates[0][0] < len(chunks) - 1:
             _, complete, estimate = estimates[0]
             extra = "\n\nEarlier source excerpt (verbatim): " + estimate
-            if (len((excerpt + estimate).encode("utf-8")) <= 420
+            if len((excerpt + estimate).encode("utf-8")) <= 420:
+                admitted_estimate = estimate
+                if len(expected + extra) <= 12000 and normalize(complete) not in normalize(expected):
+                    expected += extra
+        # Independently find complete, uniquely bound blanket-consent statements.
+        # Count all matching occurrences, including the closing group, before
+        # deciding whether an earlier statement is unambiguous.
+        denials = []
+        for group_index, group in enumerate(chunks):
+            for part in group:
+                speech = part["text"]
+                if (indices.count(part["source_index"]) != 1
+                        or any(mark in speech for mark in '«»“”„‟"‘')
+                        or re.search(r"(?<!\w)'(?=\w)", speech)
+                        or re.search(r"\b(?:hypothetical|fictional|example|sample|training)\b", speech, re.I)):
+                    continue
+                for complete in re.split(r"(?<=[.!?])\s+", speech):
+                    if re.fullmatch(
+                            r"No (?:general|blanket) (?:permission|consent) to "
+                            r"(?:publish|share|release|disclose|record|use) [A-Za-z]+(?:[ -][A-Za-z]+){0,11} "
+                            r"was (?:agreed|granted|given|obtained)\.", complete):
+                        denials.append((group_index, complete, expected_source_request([{**part, "text": complete}])))
+        if len(denials) == 1 and denials[0][0] < len(chunks) - 1:
+            _, complete, consent = denials[0]
+            extra = "\n\nEarlier source excerpt (verbatim): " + consent
+            if (len((excerpt + admitted_estimate + consent).encode("utf-8")) <= 420
                     and len(expected + extra) <= 12000
                     and normalize(complete) not in normalize(expected)):
                 expected += extra

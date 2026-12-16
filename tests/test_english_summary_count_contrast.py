@@ -42,6 +42,8 @@ CONTEXT = SENTENCE + ' ' + QUALIFICATION
 PRESENTATION = '\n\nEarlier source excerpt (verbatim): ' + ADDITION.removeprefix('\n\n[Src] ') + ' ' + QUALIFICATION
 ESTIMATE = '\n\nEarlier source excerpt (verbatim): [90.5s] [speaker="Speaker 1"] A preliminary equipment estimate was €146.20, but it had not yet been accepted and no money had been paid.'
 
+CONSENT = '\n\nEarlier source excerpt (verbatim): [405.5s] [speaker="Speaker 2"] No general permission to publish a full recording was agreed.'
+
 
 @pytest.mark.parametrize('extra_closing', [False, True])
 @pytest.mark.parametrize('final', [ACTUAL_FINAL, {'summary': 'Synthetic summary.', 'key_points': ['Synthetic point.']},
@@ -92,7 +94,7 @@ def test_actual_map_notes_keep_earlier_exact_count_contrast(monkeypatch, tmp_pat
     effective = qa.effective_summary_requests(case, events, chunks)
     assert qa.source_requests_preserve_source(case, chunks, events)
     assert qa.synthesis_inputs_preserved(chunks, effective)
-    expected = (final['summary'] if CONTEXT in final['summary'] else final['summary'] + PRESENTATION) + ESTIMATE
+    expected = (final['summary'] if CONTEXT in final['summary'] else final['summary'] + PRESENTATION) + ESTIMATE + CONSENT
     assert saved['summary'] == expected
     assert saved['key_points'] == final['key_points']
     assert qa.english_source_excerpt_projection_preserved(case, chunks, effective, saved)

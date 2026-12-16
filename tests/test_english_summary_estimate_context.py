@@ -6,7 +6,7 @@ from pathlib import Path
 import enhancements as e
 import evaluate_summary_quality as qa
 import pytest
-from test_english_summary_count_contrast import ESTIMATE, MAPS, ACTUAL_FINAL, result
+from test_english_summary_count_contrast import CONSENT, ESTIMATE, MAPS, ACTUAL_FINAL, result
 
 SENTENCE = 'A preliminary equipment estimate was €146.20, but it had not yet been accepted and no money had been paid.'
 
@@ -97,7 +97,7 @@ def test_earlier_estimate_independent_projection(monkeypatch):
     monkeypatch.setattr(e, 'local_ollama_json', transport)
     saved = e.summarize_segments(source, 'en')
     assert source == case['segments'] and len(calls) == 12
-    assert saved['summary'].endswith(ESTIMATE)
+    assert saved['summary'].endswith(ESTIMATE + CONSENT)
     assert saved['key_points'] == ACTUAL_FINAL['key_points']
     chunks = e._summary_source_chunks(source, source_language='en')
     effective = qa.effective_summary_requests(case, calls, chunks)
@@ -108,4 +108,4 @@ def test_earlier_estimate_independent_projection(monkeypatch):
                   ESTIMATE.replace('not yet', 'already'), ESTIMATE.replace('90.5s', '91.5s'),
                   ESTIMATE.replace('no money', 'money')):
         assert not qa.english_source_excerpt_projection_preserved(case, chunks, effective,
-                                                                 {**saved, 'summary': saved['summary'].removesuffix(ESTIMATE) + wrong})
+                                                                 {**saved, 'summary': saved['summary'].removesuffix(ESTIMATE + CONSENT) + wrong + CONSENT})
