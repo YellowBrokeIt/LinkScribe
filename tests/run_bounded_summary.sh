@@ -3,6 +3,11 @@
 set -euo pipefail
 runtime=$1
 out=$2
+case_id=${3:-summary-el-workshop-counts}
+case "$case_id" in
+    summary-el-workshop-counts|summary-long-el-photo-archive) ;;
+    *) printf 'Unsupported bounded summary case: %s\n' "$case_id" >&2; exit 2 ;;
+esac
 export OLLAMA_MODELS="$out/models"
 mkdir "$OLLAMA_MODELS"
 export OLLAMA_HOST=127.0.0.1:11434 OLLAMA_NO_CLOUD=1
@@ -34,7 +39,7 @@ with opener.open('http://127.0.0.1:11434/api/tags', timeout=5) as response:
 assert any(item['name'] == 'qwen3:4b' and item['digest'] == '359d7dd4bcdab3d86b87d73ac27966f4dbb9f5efdfcc75d34a8764a09474fae7' for item in models), 'Model digest changed'
 PY
 python tests/measure_summary_memory.py --ollama-pid "$ollama_pid" \
-    --case summary-el-workshop-counts --memory-budget-mib 6144 --timeout-seconds 2100 \
+    --case "$case_id" --memory-budget-mib 6144 --timeout-seconds 2100 \
     --summary-output "$out/summary-evaluation.json" --output "$out/summary-memory.json"
 python - "$out" <<'PY'
 import json, sys
