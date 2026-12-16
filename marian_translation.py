@@ -627,6 +627,43 @@ def _context_trial_units(text: str, source: str, tokenizer, window: int):
         yield True, pending, False
 
 
+# Context grouping can yield a well-formed native response which silently
+# loses an entire sentence (or fuses two). Do not use that grouped response.
+# This is a conservative experimental trigger, not semantic verification:
+# a valid merged paraphrase may also trigger a sentencewise fallback.
+def _recover_context_omissions(engine, source_tokenizer, target_tokenizer,
+                               originals: list[str], translated: list[str]) -> list[str]:
+    projected = list(translated)
+    pending: list[tuple[int, str, str, str]] = []
+    replacements: dict[int, list[str]] = {}
+    for index, (original, text) in enumerate(zip(originals, translated)):
+        units = list(_sentence_units(original, "en"))
+        if not (2 <= len(units) <= 3 and all(u.rstrip().endswith(".") for u in units)):
+            continue
+        complete = sum(u.rstrip().endswith(".") for u in _sentence_units(text, "en"))
+        if complete >= len(units):
+            continue
+        replacements[index] = []
+        for unit in units:
+            # Grouped source was admitted under the native token cap. Individual
+            # units are independently checked again by _translate_batch, which
+            # fails closed rather than truncating in a non-monotone tokenizer.
+            before = unit[:len(unit) - len(unit.lstrip())]
+            after = unit[len(unit.rstrip()):]
+            pending.append((index, before, unit.strip(), after))
+    # One fallback per constituent sentence, no recursive retries. Preserve
+    # the existing native batch cap even when several grouped replies fail.
+    for start in range(0, len(pending), MAX_BATCH_ITEMS):
+        batch = pending[start:start + MAX_BATCH_ITEMS]
+        results = _translate_batch(engine, source_tokenizer, target_tokenizer,
+                                   [original for _, _, original, _ in batch])
+        for (index, before, _, after), text in zip(batch, results):
+            replacements[index].append(before + text + after)
+    for index, pieces in replacements.items():
+        projected[index] = "".join(pieces)
+    return projected
+
+
 def translate_segments(segments: list[dict[str, Any]], source: str, target: str) -> list[dict[str, Any]]:
     if not isinstance(segments, list):
         raise TranslationError("A transcript must contain a list of text segments.")
@@ -648,7 +685,10 @@ def translate_segments(segments: list[dict[str, Any]], source: str, target: str)
     def finish():
         if not batch:
             return
-        translated = _translate_batch(engine, source_sp, target_sp, [text for _, _, _, text, _, _ in batch])
+        originals = [text for _, _, _, text, _, _ in batch]
+        translated = _translate_batch(engine, source_sp, target_sp, originals)
+        if window > 1:
+            translated = _recover_context_omissions(engine, source_sp, target_sp, originals, translated)
         for (index, position, before, original, after, before_quote), text in zip(batch, translated):
             text = _repair_audio_mute(original, text, source, target)
             text = _repair_aris_subject(original, text, source, target)

@@ -19,7 +19,7 @@ CASE_IDS = ('holdout-en-el-objects-and-times', 'long-en-el-community-archive')
 CORPUS_SHA = 'e9d2707985699072e69c7b08c5a08c284ecd355bd1bdb2acf5ce3a1829868626'
 SOURCE_HASHES = {
     'enhancements.py': 'ab847a9e0b17702417d868e3e3ab05db1ae0e964d8ee3e01fb89f4a2e6ba5e51',
-    'marian_translation.py': '5de63b99bb3383a59527a7d33775a066745a1806ef973d4d8e74db28ca7aa22f',
+    'marian_translation.py': 'ccb166ba5a6361fe6c16c93d96821e58b73ca64b26b35d899e88020542118639',
 }
 PAIR = 'en-el'
 MODEL_SHA = '9e3c1f85a1c3f180544d831f626dbe03f74eeb1c78089900d0ddf21fa0c5bd8f'
