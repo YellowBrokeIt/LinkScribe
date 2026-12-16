@@ -102,7 +102,12 @@
     .library-item button {flex-shrink:0}
     .secondary-actions, .editor-actions {display:flex; flex-wrap:wrap; gap:12px; margin-top:13px; align-items:center}
     .warnings {background:#3b2a2d; border:1px solid #a77560; border-radius:9px; padding:12px; color:#ffd5b0; margin-top:15px; font-size:13px; white-space:pre-wrap; overflow-wrap:anywhere}
-    .summary-result {border-top:1px solid var(--stroke); padding-top:14px; margin-top:16px; white-space:pre-wrap; color:var(--muted); line-height:1.7}
+    .summary-result {border-top:1px solid var(--stroke); padding-top:14px; margin-top:16px; color:var(--text); line-height:1.7; min-width:0; overflow-wrap:anywhere}
+    .summary-result .summary-prose {white-space:pre-wrap}
+    .summary-result h3,.summary-result h4 {margin:12px 0 6px}
+    .summary-result ul {padding-inline-start:22px;margin:6px 0 14px}
+    .summary-chapters {display:grid;gap:8px;margin:8px 0 16px}
+    .summary-chapters .copy {max-width:100%;white-space:normal;text-align:start;overflow-wrap:anywhere}
     .highlights-result {border-top:1px solid var(--stroke);padding-top:16px;margin-top:18px;min-width:0}
     .highlight-excerpt {border-left:3px solid var(--accent);padding:0 0 0 12px;margin:18px 0;min-width:0}
     .highlight-excerpt pre {white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.65;color:var(--text)}
@@ -240,7 +245,7 @@
       <nav class="downloads" id="downloads" aria-label="Download transcript formats"></nav>
       <div class="preview-title"><span>Transcript preview</span><button class="copy" id="copy" type="button">Copy preview</button></div>
       <pre class="transcript" id="preview"></pre>
-      <div class="summary-result" id="summary-result" hidden></div>
+      <section class="summary-result" id="summary-result" aria-label="AI summary and chapters" hidden></section>
       <section class="highlights-result" id="highlights-result" aria-label="Source highlights" hidden></section>
       <p class="input-note">Transcripts are also saved to your local library. Temporary job download files expire, but your library text persists.</p>
     </section>
@@ -257,6 +262,7 @@
       <p class="input-note">Edit each timestamped segment and optional speaker label. The times remain fixed. Changing spoken text or speaker labels clears older translations, summaries and source highlights. Renaming alone preserves them.</p>
       <div class="downloads" id="editor-downloads"></div>
       <div class="warnings" id="editor-warnings" hidden></div>
+      <section class="summary-result" id="editor-summary-result" aria-label="Saved AI summary and chapters" hidden></section>
       <button class="copy" id="editor-highlights" type="button">Create source highlights</button>
       <p class="input-note" id="editor-highlights-note">Uses the saved transcript. Save your edits before creating highlights.</p>
       <section class="highlights-result" id="editor-highlights-result" aria-label="Saved source highlights" hidden></section>
@@ -338,6 +344,41 @@
    target.textContent=lines.length?"Processing warnings\n"+lines.join("\n"):"";
  }
  function sourceTime(value){const total=Math.floor(value);return String(Math.floor(total/60)).padStart(2,"0")+":"+String(total%60).padStart(2,"0");}
+ function renderSummary(target,summary,segments,onSource){
+   const present=summary&&typeof summary.summary==="string"&&Array.isArray(summary.key_points)&&Array.isArray(summary.chapters);
+   target.replaceChildren();target.hidden=!present;
+   if(!present)return;
+   const heading=document.createElement("h3");heading.textContent="AI summary · draft";
+   const note=document.createElement("p");note.className="input-note";
+   note.textContent="Saved AI output, not verified facts. Review the original transcript; unsaved edits are not reflected here.";
+   const prose=document.createElement("p");prose.className="summary-prose";prose.textContent=summary.summary;
+   const keyHeading=document.createElement("h4");keyHeading.textContent="Key points";
+   const points=document.createElement("ul");
+   for(const point of summary.key_points){const li=document.createElement("li");li.textContent=point;points.appendChild(li);}
+   const chapterHeading=document.createElement("h4");chapterHeading.textContent="Chapters";
+   target.append(heading,note,prose,keyHeading,points,chapterHeading);
+   if(summary.chapters.length===100){const cap=document.createElement("p");cap.className="input-note";cap.textContent="Chapter list is limited to 100 markers; consult the full transcript for all detail.";target.appendChild(cap);}
+   const chapters=document.createElement("div");chapters.className="summary-chapters";
+   const starts=new Map();
+   for(const [index,segment] of segments.entries())if(Number.isFinite(segment.start)&&!starts.has(segment.start))starts.set(segment.start,index);
+   for(const chapter of summary.chapters){
+     const index=starts.get(chapter.start),label=sourceTime(chapter.start)+" · "+chapter.title;
+     if(index===undefined){const missing=document.createElement("p");missing.textContent=label+" (source segment unavailable)";chapters.appendChild(missing);}
+     else addButton(chapters,label+` · View source segment ${index+1}`,()=>onSource(index,chapter.start));
+   }
+   target.appendChild(chapters);
+ }
+ function jumpEditorSource(index){
+   if(!editing||!Number.isInteger(index)||index<0||index>=editing.segments.length)return;
+   editorPage=Math.floor(index/perPage);showEditorPage();
+   const row=$("editor-rows").children[index%perPage];
+   if(row){row.scrollIntoView({behavior:"smooth",block:"center"});row.querySelector("textarea").focus({preventScroll:true});}
+ }
+ function renderEditorSummary(saved){
+   renderSummary($("editor-summary-result"),saved.summary,saved.segments,(index,start)=>{
+     if(editing?.id===saved.id&&editing.segments[index]?.start===start)jumpEditorSource(index);
+   });
+ }
  function renderHighlights(target,highlights,segments,onSource){
    target.replaceChildren();target.hidden=!highlights;
    if(!highlights)return;
@@ -394,17 +435,14 @@
    renderWarnings($("result-warnings"),job.warnings);
    $("result-actions").replaceChildren();
    if(job.library_id) addButton($("result-actions"),"Open in library / edit",()=>openEditor(job.library_id));
-   $("summary-result").hidden=true;$("summary-result").textContent="";
+   renderSummary($("summary-result"),null,[],()=>{});
    renderHighlights($("highlights-result"),null,[],()=>{});
    if((details.summary||details.highlights) && job.library_id){
      try {
        const record=await api(`/api/library/${encodeURIComponent(job.library_id)}`);
        if(resultJob!==job)return;
        renderHighlights($("highlights-result"),record.highlights,record.segments,index=>openEditor(job.library_id,index));
-       if(record.summary){const summary=record.summary;
-         $("summary-result").textContent="SUMMARY DRAFT\n"+summary.summary+"\n\nKEY POINTS\n"+summary.key_points.map(p=>"• "+p).join("\n")+"\n\nCHAPTERS\n"+(summary.chapters.length===100?"Chapter list is limited to 100 markers; consult the full transcript for all detail.\n":"")+summary.chapters.map(c=>Math.floor(c.start/60)+":"+String(Math.floor(c.start%60)).padStart(2,"0")+"  "+c.title).join("\n");
-         $("summary-result").hidden=false;
-       }
+       renderSummary($("summary-result"),record.summary,record.segments,(index,start)=>openEditor(job.library_id,index,start));
      }catch(_){}
    }
    if(resultJob!==job)return;
@@ -581,7 +619,7 @@
    $("editor-prev").disabled=editorPage===0;
    $("editor-next").disabled=last>=editing.segments.length;
  }
- async function openEditor(id,sourceIndex=0){
+ async function openEditor(id,sourceIndex=0,chapterStart=null){
    if(editorDirty&&!confirm("Discard your unsaved edits and open the saved transcript?"))return;
    const session=++editorSession,revision=editorRevision;
    try{
@@ -592,15 +630,20 @@
        return;
      }
      editing=saved;rememberEditorSource(saved);editorRevision=0;
+     const chapterBound=chapterStart===null||saved.segments[sourceIndex]?.start===chapterStart;
+     if(!chapterBound)sourceIndex=0;
      editorPage=Math.floor(Math.max(0,Math.min(sourceIndex,editing.segments.length-1))/perPage);editorDirty=false;
      $("editor-highlights").disabled=editorSaving;$("editor-save").disabled=editorSaving;
      $("edit-title").value=editing.title;
-     $("editor-message").textContent="";
+     $("editor-message").textContent=chapterBound?"":"The saved source changed; the requested chapter could not be located.";
      $("editor").hidden=false;
      renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{summary:!!editing.summary,translation:Object.keys(editing.translations||{}).length>0,highlights:!!editing.highlights});
      renderWarnings($("editor-warnings"),editing.processing_metadata?.warnings);
+     renderEditorSummary(saved);
      renderHighlights($("editor-highlights-result"),editing.highlights,saved.segments,index=>{editorPage=Math.floor(index/perPage);showEditorPage();$("editor-rows").scrollIntoView({behavior:"smooth",block:"start"});});
-     showEditorPage();$("editor").scrollIntoView({behavior:"smooth",block:"start"});
+     showEditorPage();
+     if(chapterStart!==null&&chapterBound)jumpEditorSource(sourceIndex);
+     else $("editor").scrollIntoView({behavior:"smooth",block:"start"});
    }catch(e){if(session===editorSession)showStatus("Cannot open transcript",e.message,true,false);}
  }
  $("editor-prev").addEventListener("click",()=>{if(editorPage>0){editorPage--;showEditorPage();}});
@@ -617,6 +660,7 @@
      showEditorPage();
      renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{summary:!!saved.summary,translation:Object.keys(saved.translations||{}).length>0,highlights:!!saved.highlights});
      renderWarnings($("editor-warnings"),saved.processing_metadata?.warnings);
+     renderEditorSummary(saved);
      renderHighlights($("editor-highlights-result"),saved.highlights,saved.segments,index=>{editorPage=Math.floor(index/perPage);showEditorPage();$("editor-rows").scrollIntoView({behavior:"smooth",block:"start"});});
      $("editor-message").textContent="Source highlights saved. Review them with the full transcript.";
      if(resultJob?.library_id===id)await showResults({...resultJob,extras:{...resultJob.extras,highlights:!!saved.highlights}},false);
@@ -656,6 +700,7 @@
      if(!editing||editing.id!==id||session!==editorSession)return;
      renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{summary:!!saved.summary,translation:Object.keys(saved.translations||{}).length>0,highlights:!!saved.highlights});
      renderWarnings($("editor-warnings"),saved.processing_metadata?.warnings);
+     renderEditorSummary(saved);
      renderHighlights($("editor-highlights-result"),saved.highlights,saved.segments,index=>{editorPage=Math.floor(index/perPage);showEditorPage();$("editor-rows").scrollIntoView({behavior:"smooth",block:"start"});});
      rememberEditorSource(saved);
      if(revision!==editorRevision){
@@ -681,6 +726,7 @@
        editorSession++;$("editor").hidden=true;editing=null;editorDirty=false;
        $("edit-title").value="";
        for(const key of ["editor-rows","editor-downloads","editor-highlights-result"])$(key).replaceChildren();
+       renderSummary($("editor-summary-result"),null,[],()=>{});
        for(const key of ["editor-warnings","editor-message","editor-page-label"])$(key).textContent="";
      }
      loadLibrary();loadSavedBatches();
