@@ -36,12 +36,12 @@ def test_compact_final_schema_and_public_result(monkeypatch):
     assert request["options"]["num_predict"] == 2048 and final["timeout_seconds"] == 240
     assert request["options"]["num_ctx"] == 8192
     system = request["messages"][0]["content"]
-    assert "35–45 λέξεις" in system and "8–14 λέξεις" in system
-    assert "Μην παραλείπεις ουσιώδεις όρους" in system
-    assert "λανθασμένα παραδείγματα" in system
-    assert "Οι ετικέτες ομιλητών είναι επισημάνσεις" in system
-    assert "ποσότητες, αρνήσεις και όρους αδειών" in system
-    assert system.endswith("Μόνο JSON σύμφωνα με το σχήμα.")
+    assert "35–45 words" in system and "8–14 words" in system
+    assert "Keep material qualifications" in system
+    assert "false quoted examples" in system
+    assert "Speaker labels are annotations" in system
+    assert "actors, quantities, negation, exact permission actions" in system
+    assert system.endswith("Write every output text field in Greek. Return only JSON matching the schema.")
     assert answer == {**fields, "chapters": [{"start": 0.0, "title": "Πρόγραμμα"},
                                           {"start": 10.0, "title": "Πρόγραμμα"}]}
     assert [x["phase"] for x in events if x["kind"] == "inference"] == ["map", "map", "map", "synthesis"]
@@ -83,7 +83,7 @@ def test_noncompact_long_greek_keeps_existing_result_contract(monkeypatch):
     assert run_final(monkeypatch, fields, events, compact=False)["key_points"] == fields["key_points"]
     final = next(x for x in events if x["phase"] == "synthesis")
     assert final["request"]["format"] == e._summary_result_schema()
-    assert "35–45 λέξεις" not in final["request"]["messages"][0]["content"]
+    assert "35–45 words" not in final["request"]["messages"][0]["content"]
 
 
 def test_independent_observer_detects_changed_final_contract(monkeypatch):
@@ -110,10 +110,14 @@ def test_independent_observer_detects_changed_final_contract(monkeypatch):
 def test_compact_prompt_is_smaller_and_preserves_conditional_grounding(closing, speakers):
     normal = e._greek_synthesis_prompt(has_closing_source=closing, has_speakers=speakers)
     compact = e._greek_synthesis_prompt(has_closing_source=closing, has_speakers=speakers, compact=True)
-    assert len(compact.encode()) < len(normal.encode())
-    assert ("δεν είναι νέο γεγονός" in compact) is closing
-    assert ("Οι ετικέτες ομιλητών είναι επισημάνσεις" in compact) is speakers
-    for phrase in ("όλες τις χρονολογικές σημειώσεις", "έως 8 βασικά σημεία", "Μην παραλείπεις ουσιώδεις όρους",
-                   "ποσότητες, αρνήσεις και όρους αδειών", "εκκρεμεί", "λανθασμένα παραδείγματα",
-                   "Όχι περιγραφή της εργασίας", "Όλο το περιεχόμενο στα ελληνικά"):
+    # Bound prompt bytes without discarding evidence, changing the model or
+    # relaxing the independently validated output schema.
+    assert len(compact.encode()) < len(normal.encode()) * 0.6
+    assert ("not a new event" in compact) is closing
+    assert ("Speaker labels are annotations" in compact) is speakers
+    for phrase in ("all chronological notes", "8 distinct key_points", "Keep material qualifications",
+                   "actors, quantities, negation, exact permission actions", "record, publish, use, disclose",
+                   "completed, planned or pending", "later corrections prevail", "false quoted examples",
+                   "Never invent recipients, owners, responsibilities or causal links", "No task/schema descriptions",
+                   "Write every output text field in Greek"):
         assert phrase in compact
