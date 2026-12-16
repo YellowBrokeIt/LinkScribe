@@ -573,6 +573,60 @@ def _quote_context_units(text: str, source: str):
         current, following = following, after
 
 
+# Experimental only: compare bounded context windows against the sentence
+# baseline on exposed development regressions. Default behaviour is unchanged.
+def _context_window(source: str, target: str) -> int:
+    if (source, target) != ("en", "el"):
+        return 1
+    raw = os.getenv("LINKSCRIBE_MARIAN_CONTEXT_TRIAL", "1")
+    if raw not in {"1", "2", "3"}:
+        raise TranslationError("Marian context trial must use 1, 2 or 3 sentences.")
+    return int(raw)
+
+
+def _context_trial_units(text: str, source: str, tokenizer, window: int):
+    """Coalesce at most three complete unquoted sentences within one paragraph.
+
+    Never span a segment, quote, explicit non-single-space boundary, or the
+    exact native tokenizer limit. Preserve every source character in order.
+    """
+    units = _quote_context_units(text, source)
+    if window == 1 or source != "en":
+        yield from units
+        return
+    if window not in {2, 3}:
+        raise ValueError("Invalid context window")
+    pending = ""
+    count = 0
+    inside_quote = False
+    for translate, unit, before_quote in units:
+        # Do not combine a quote introduction, quoted content, a standalone
+        # imperative repair, or a sentence with an ambiguous internal delimiter.
+        core = unit.strip()
+        eligible = (translate and not inside_quote and not before_quote
+                    and bool(core) and core.endswith(".")
+                    and not any(mark in core for mark in '\n\r"\'«»“”‘’')
+                    and not _AUDIO_MUTE_SOURCE.match(core))
+        if eligible and pending and count < window:
+            combined = pending + unit
+            if (pending.endswith(". ") and not unit[0].isspace()
+                    and len(tokenizer.encode(combined.strip(), out_type=str)) <= MAX_SOURCE_TOKENS):
+                pending = combined
+                count += 1
+                continue
+        if pending:
+            yield True, pending, False
+            pending, count = "", 0
+        if eligible:
+            pending, count = unit, 1
+        else:
+            yield translate, unit, before_quote
+        if not translate:
+            inside_quote = not inside_quote
+    if pending:
+        yield True, pending, False
+
+
 def translate_segments(segments: list[dict[str, Any]], source: str, target: str) -> list[dict[str, Any]]:
     if not isinstance(segments, list):
         raise TranslationError("A transcript must contain a list of text segments.")
@@ -586,6 +640,7 @@ def translate_segments(segments: list[dict[str, Any]], source: str, target: str)
     if source == target or not any(segment["text"].strip() for segment in segments):
         return [dict(segment) for segment in segments]
     pair = _pair(source, target)
+    window = _context_window(source, target)
     engine, source_sp, target_sp = _load_model(pair, str(cache_root()), _threads())
     parts: list[list[str | None]] = [[] for _ in segments]
     batch: list[tuple[int, int, str, str, str, bool]] = []
@@ -602,7 +657,7 @@ def translate_segments(segments: list[dict[str, Any]], source: str, target: str)
         batch.clear()
 
     for index, segment in enumerate(segments):
-        for translate, unit, before_quote in _quote_context_units(segment["text"], source):
+        for translate, unit, before_quote in _context_trial_units(segment["text"], source, source_sp, window):
             if not translate or not unit.strip():
                 parts[index].append(unit)
                 continue

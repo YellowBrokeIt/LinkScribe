@@ -19,7 +19,7 @@ CASE_IDS = ('holdout-en-el-objects-and-times', 'long-en-el-community-archive')
 CORPUS_SHA = 'e9d2707985699072e69c7b08c5a08c284ecd355bd1bdb2acf5ce3a1829868626'
 SOURCE_HASHES = {
     'enhancements.py': 'ab847a9e0b17702417d868e3e3ab05db1ae0e964d8ee3e01fb89f4a2e6ba5e51',
-    'marian_translation.py': '409c81169a7c447dd115d825d3bd11cd4287c4534e2f5da7f5d643039e616c5f',
+    'marian_translation.py': '5de63b99bb3383a59527a7d33775a066745a1806ef973d4d8e74db28ca7aa22f',
 }
 PAIR = 'en-el'
 MODEL_SHA = '9e3c1f85a1c3f180544d831f626dbe03f74eeb1c78089900d0ddf21fa0c5bd8f'
@@ -67,6 +67,7 @@ def evaluate(output):
         raise ValueError('Trial output must be outside the repository source tree.')
     before = verify_source()
     runtime = verify_runtime()
+    context_window = mt._context_window('en', 'el')
     started = time.monotonic()
     report, status = evaluator.evaluate(evaluator.DEFAULT_CORPUS, output, case_ids=CASE_IDS,
                                         fail_on_review=True)
@@ -86,6 +87,7 @@ def evaluate(output):
     report['focused_trial'] = {
         'prior_failed_run': 49752105920, 'prior_marian_run': 48935581340,
         'case_ids': list(CASE_IDS), 'source_unchanged': source_unchanged,
+        'context_window': context_window,
         'runtime_matches': runtime_matches, 'verified_runtime': runtime,
         'probe_sha256': sha(__file__), 'elapsed_seconds': round(time.monotonic() - started, 3),
         'peak_self_rss_mib': round(peak, 3), 'process_memory_budget_mib': BUDGET_MIB,
