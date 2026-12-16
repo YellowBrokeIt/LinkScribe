@@ -155,8 +155,9 @@ def test_actual_archive_color_retry_rechecks_damaged_neighbor(monkeypatch):
 
 def test_actual_archive_color_retry_preserves_admitted_neighbor(monkeypatch):
     first, second = ARCHIVE_FIRST.split('\n\n')
-    # Synthetic interview and color repairs, not a semantic-quality approval.
-    first = first.replace('επίσκεψης', 'συνέντευξης')
+    # Synthetic interview, permission and color repairs, not semantic approval.
+    first = first.replace('επίσκεψης', 'συνέντευξης').replace(
+        'η άδεια έχθηκε ότι έχει επιτραπεί', 'η άδεια είχε δοθεί ενώ είχε απλώς ζητηθεί')
     second = second.replace('επισκεψήματος', 'συνεντεύξεων')
     corrected = second.replace('κόκκινο κουτί', 'κίτρινο κουτί')
     calls = install(monkeypatch, [[first + '\n\n' + second], [corrected.replace('LA-27', '[[LSREF_A]]')]])

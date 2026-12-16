@@ -42,7 +42,8 @@ def test_omission_and_reference_share_one_bounded_paragraph_retry(monkeypatch):
 
 @pytest.mark.parametrize('reply, message', [
     ([BAD_RETRY], 'expected number'),
-    (BAD_RETRY.split('\n\n'), 'object color'),
+    (BAD_RETRY.split('\n\n'), 'requested and granted permission'),
+    ([GOOD[0], BAD_RETRY.split('\n\n')[1]], 'object color'),
     ([GOOD[0] + ' [[LSREF_A]]', GOOD[1].replace('[[LSREF_A]]', '')], 'protected reference markers'),
     ([GOOD[0], GOOD[1].replace('16:30', '16:40')], 'numeric value'),
     ([GOOD[0], GOOD[1].replace('[[LSREF_A]]', 'LA-27')], 'protected reference markers'),

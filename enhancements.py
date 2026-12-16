@@ -1930,6 +1930,8 @@ def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, 
         raise _editorial_translation_clip_error()
     _check_translation_silence_consent([item["text"] for item in segments],
                                         [item["text"] for item in results], source, target)
+    _check_translation_requested_permission([item["text"] for item in segments],
+                                            [item["text"] for item in results], source, target)
     _check_translation_equipment(segments, results, source, target)
     _check_translation_monetary_donation(segments, results, source, target)
     _check_translation_publication_postponement([item["text"] for item in segments],
@@ -2195,6 +2197,44 @@ def _check_translation_silence_consent(cores, translated, source, target):
     if _missing_silence_consent(cores, translated, source, target):
         raise EnhancementError(
             "The translation omitted the silence or nonresponse in an explicit consent prohibition. "
+            "It was not saved as a completed translation; the original transcript remains available."
+        )
+
+
+# A request for permission is not a grant. Only admit this narrow source
+# contrast when both states are stated explicitly; ordinary permission
+# discussions and translations that retain a pending-status paraphrase are
+# left to semantic review. Compare aligned paragraphs to avoid a request in
+# an unrelated paragraph masking a lost condition.
+_REQUESTED_PERMISSION_EN = re.compile(
+    r"\b(?:permission|approval|consent|authori[sz]ation)\s+"
+    r"(?:had been|has been|was)\s+(?:granted|given|approved)\s+"
+    r"(?:when|while|although|even though|but)\s+(?:it|that permission)\s+"
+    r"(?:(?:had|has)\s+(?:only|merely|just)\s+been|was\s+(?:only|merely|just))\s+"
+    r"(?:requested|sought|asked for)\b")
+_REQUEST_OR_PENDING_EL = re.compile(
+    r"\b(?:ζητ\w*|εζητ\w*|αιτ\w*|απαιτ\w*|εκκρεμ\w*|αναμεν\w*|ανεμεν\w*|"
+    r"υπο\s+(?:εξεταση|εγκριση)|προσ\s+εγκριση)\b")
+
+
+def _missing_requested_permission(cores, translated, source, target):
+    if (source, target) != ("en", "el"):
+        return False
+    for before, after in zip(cores, translated):
+        originals = re.split(r"(?:\r?\n[ \t]*){2,}", before.strip())
+        results = re.split(r"(?:\r?\n[ \t]*){2,}", after.strip())
+        pairs = zip(originals, results) if len(originals) == len(results) else [(before, after)]
+        for original, result in pairs:
+            if (_REQUESTED_PERMISSION_EN.search(_normalized_duration_text(original))
+                    and not _REQUEST_OR_PENDING_EL.search(_normalized_duration_text(result))):
+                return True
+    return False
+
+
+def _check_translation_requested_permission(cores, translated, source, target):
+    if _missing_requested_permission(cores, translated, source, target):
+        raise EnhancementError(
+            "The translation omitted the explicit distinction between requested and granted permission. "
             "It was not saved as a completed translation; the original transcript remains available."
         )
 
@@ -2701,6 +2741,11 @@ def _translation_context_guidance(segments: list[dict[str, Any]], source: str | 
                 "θα δημοσιεύσει or θα δημοσιοποιήσει with that person as publisher and the item "
                 "as object. Do not make the publisher the subject of a passive publication verb. "
                 "Keep any condition or required approval attached to the publication. "
+            )
+        if any(_REQUESTED_PERMISSION_EN.search(text) for text in normalized):
+            guidance.append(
+                "Permission status: requested (είχε ζητηθεί) is not granted (είχε δοθεί). "
+                "Translate the full contrast and its correction; do not omit the request clause. "
             )
         if any(_PUBLICATION_POSTPONE_EN.search(text) for text in normalized):
             guidance.append(
@@ -3805,7 +3850,8 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
         # without changing any of the numbers in the remaining text.
         paragraph_loss = _missing_translation_paragraphs(cores, translated, source, target)
         editorial_clip = _editorial_translation_clip(cores, translated, source, target)
-        consent_loss = _missing_silence_consent(cores, translated, source, target)
+        consent_loss = (_missing_silence_consent(cores, translated, source, target)
+                        or _missing_requested_permission(cores, translated, source, target))
         postponement_loss = _publication_postponement_conflict(cores, translated, source, target)
         paragraph_recovery = ((paragraph_loss or editorial_clip or consent_loss) and len(cores) == 1 and not retry_used
                               and not (copied or repeated or reference_hint
@@ -4366,6 +4412,7 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                 "It was not saved as a completed translation; the original transcript remains available."
             )
         _check_translation_silence_consent(cores, translated, source, target)
+        _check_translation_requested_permission(cores, translated, source, target)
         _check_translation_publication_postponement(cores, translated, source, target)
         _check_translation_equipment([{"text": part} for part in cores],
                                      [{"text": part} for part in translated], source, target)
