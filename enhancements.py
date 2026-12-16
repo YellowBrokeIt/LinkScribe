@@ -4349,6 +4349,41 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                             f"The user message contains exactly {len(cores)} source paragraphs, not JSON. "
                             "Translate each complete paragraph as a separate item in the translations array, in the same order. "
                         )
+            # Native recovery copied JSON input for the adjacent folder/color
+            # entries, and a dense clipped paragraph retry changed a past
+            # event into an intention. Trial an alternative input protocol:
+            # exact source lines, no JSON echo target, Greek prose per item.
+            # Keep all existing validation, context and the shared retry cap.
+            raw_line_retry = (
+                (source, target) == ("en", "el")
+                and all(mask is None for mask in (masked, name_mask, amount_mask, day_mask))
+                and paragraph_retry is None and duration_sentence_retry is None and isolated_paragraph is None
+                and all(_copied_translation_batch([core], [core], source, target) for core in cores)
+                and all(core.splitlines() == [core] and "[[" not in core and "]]" not in core
+                        and not _TRANSLATION_REFERENCE_CODE.search(core) for core in cores)
+                and ((folder_only and color_recovery and partial_original is not None and len(cores) > 1)
+                     or (editorial_clip and len(cores) == len(batch) == 1 and batch[0][-1]
+                         and _spent_plain_sentence_parts(cores[0], source, target) is not None))
+            )
+            if raw_line_retry:
+                retry_user = {"role": "user", "content": "\n".join(cores)}
+                task += (
+                    f"Το μήνυμα χρήστη περιέχει ακριβώς {len(cores)} γραμμές πρωτοτύπου, όχι JSON. "
+                    "Κάθε γραμμή αντιστοιχεί σε ένα στοιχείο του πίνακα translations, με την ίδια σειρά. "
+                    "Γράψε ολοκληρωμένη ελληνική πρόζα σε κάθε στοιχείο. "
+                    "Διατήρησε τον χρόνο, το υποκείμενο, την άρνηση και το αντικείμενο κάθε ενέργειας. "
+                    "Όσα έγιναν στο παρελθόν να παραμείνουν γεγονότα του παρελθόντος. "
+                )
+                greek = "Α-Ωα-ωΆΈΉΊΌΎΏάέήίόύώϊϋΐΰ"
+                # The prefix cannot consume Greek, so the first Greek letter
+                # is unambiguous. Latin names, digits and punctuation remain
+                # allowed; a Greek letter is necessary, not sufficient, for
+                # a faithful Greek translation of these prose entries.
+                raw_line_pattern = rf"^[^\r\n{greek}]*[{greek}][^\r\n]*$"
+                schema = {**schema, "properties": {"translations": {
+                    **schema["properties"]["translations"],
+                    "items": {"type": "string", "pattern": raw_line_pattern},
+                }}}
             retry_messages = [
                 {"role": "system", "content": task + "Preserve names and technical terms. "
                  + retry_context + weekday_hint + entry_hint + retry_numeric + reference_hint
@@ -4357,6 +4392,11 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
             ]
             try:
                 translated = request(retry_messages)
+                if raw_line_retry and any(not re.fullmatch(raw_line_pattern, text.strip()) for text in translated):
+                    raise EnhancementError(
+                        "The translation recovery did not return Greek prose for every source entry. "
+                        "The original transcript remains available."
+                    )
                 if reference_paragraph is not None:
                     # Restore per paragraph, before numeric/semantic admission
                     # and reassembly. A code cannot move into another paragraph.
