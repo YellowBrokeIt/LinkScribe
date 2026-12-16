@@ -4349,6 +4349,25 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                             f"The user message contains exactly {len(cores)} source paragraphs, not JSON. "
                             "Translate each complete paragraph as a separate item in the translations array, in the same order. "
                         )
+            # Actual isolated multi-entry object repair returned English prose
+            # despite the Greek prompt. Require at least one Greek letter in
+            # each complete prose reply, with the same single retry budget.
+            # Keep mixed-script names and all existing semantic validators;
+            # this is a minimum script constraint, not a fluency detector.
+            object_reply_pattern = None
+            if (partial_original is not None and (color_only or folder_only)
+                    and (source, target) == ("en", "el") and len(cores) >= 2
+                    and all(whole_segments) and paragraph_retry is None
+                    and all(mask is None for mask in (masked, name_mask, amount_mask, day_mask))
+                    and all("\n" not in core and "\r" not in core
+                            and _copied_translation_batch([core], [core], source, target)
+                            for core in cores)):
+                greek_letters = "Α-Ωα-ωΆΈΉΊΌΎΏάέήίόύώϊϋΐΰΪΫ"
+                object_reply_pattern = rf"^[^{greek_letters}\r\n]*[{greek_letters}][^\r\n]*$"
+                schema = {**schema, "properties": {"translations": {
+                    **schema["properties"]["translations"],
+                    "items": {"type": "string", "pattern": object_reply_pattern},
+                }}}
             retry_messages = [
                 {"role": "system", "content": task + "Preserve names and technical terms. "
                  + retry_context + weekday_hint + entry_hint + retry_numeric + reference_hint
@@ -4357,6 +4376,9 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
             ]
             try:
                 translated = request(retry_messages)
+                if object_reply_pattern is not None and any(
+                        not re.fullmatch(object_reply_pattern, text) for text in translated):
+                    raise _partial_copied_translation_error()
                 if reference_paragraph is not None:
                     # Restore per paragraph, before numeric/semantic admission
                     # and reassembly. A code cannot move into another paragraph.
