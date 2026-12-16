@@ -202,11 +202,19 @@ def test_retained_native_translation_presentation(tmp_path, monkeypatch, bilingu
     artifact = os.environ.get("LINKSCRIBE_TRANSLATION_ARTIFACT")
     if not artifact:
         pytest.skip("Optional retained actual native output artifact not supplied")
-    assert hashlib.sha256(Path(artifact).read_bytes()).hexdigest() == "6736925feced37e5272196649e486ec41a8df5b1a4a110f58839d7982dab9a97"
+    frozen = {
+        "6736925feced37e5272196649e486ec41a8df5b1a4a110f58839d7982dab9a97": "b656a553bed939c59d640229550f9dcf38001d48",
+        "e85c53946164b313f1d849b9ead780f1655ff6efcc75589e9229e31532aba9e0": "44194ccc3be2ed42ae7c6226f85b4595ccac4f99",
+    }
+    digest = hashlib.sha256(Path(artifact).read_bytes()).hexdigest()
+    assert digest in frozen
     with zipfile.ZipFile(artifact) as archive:
         report = json.loads(archive.read("translation-evaluation.json"))
-    assert report["source"]["git_commit"] == "b656a553bed939c59d640229550f9dcf38001d48"
+    assert report["source"]["git_commit"] == frozen[digest]
+    assert report["complete"] and report["corpus_complete"]
+    assert len(report["cases"]) == 12
     assert report["counts"] == {"pass": 8, "review": 2, "fail": 0, "error": 2, "incomplete": 0}
+    assert sum(case["translation"] is not None for case in report["cases"]) == 10
     client, page, pw = browser_page
     ids = []
     for case in report["cases"]:
@@ -257,3 +265,95 @@ def test_completed_link_result_specific_target(bilingual, browser_page, monkeypa
     page.locator("#result-actions").get_by_role("button", name="Open in library / edit").click()
     pw.expect(page.locator("#editor-translation-note")).to_be_visible()
     _visible_outputs(page, pw, library.get(record["id"]), 0)
+
+
+def test_single_target_editor_full_saved_workflow(bilingual, browser_page, tmp_path, monkeypatch):
+    """The hosted smoke's formerly failing single-target library sequence.
+
+    This independent DOM/ASGI/SQLite control uses owned stored text, not new
+    model inference, browser HTTP transport or provider access.
+    """
+    _, source, outputs = bilingual
+    client, page, pw = browser_page
+    identifier = "f" * 32
+    title = "Owned editor fixture: 35 segments"
+    source = deepcopy(source)
+    source[0]["text"] = "Owned QA fixture. Zebra docket stays searchable."
+    summary = {"summary": "Owned fixture summary; not model output.",
+               "key_points": ["Tests editor pagination and exports."],
+               "chapters": [{"start": 0, "title": "Opening"},
+                            {"start": 68, "title": "Final segment"}]}
+    library.save(identifier, "owned-ui-fixture", title, "en", "owned_ui_fixture",
+                 source, {"el": outputs["el"]}, summary)
+    prefix = f"/api/library/{identifier}/download"
+
+    def check_downloads(record):
+        nav = page.locator("#editor-downloads")
+        pw.expect(nav.locator('a[href*="/download/translation_"]')).to_have_count(4)
+        pw.expect(nav.locator('a[href$="/download/translation_srt"]')).to_have_count(0)
+        for fmt in ("txt", "srt", "vtt", "json"):
+            link = nav.get_by_role("link", name=f"↓ Greek {fmt.upper()}")
+            specific = f"{prefix}/translation_el_{fmt}"
+            pw.expect(link).to_have_attribute("href", specific)
+            actual = client.get(specific)
+            legacy = client.get(f"{prefix}/translation_{fmt}")
+            assert actual.status_code == legacy.status_code == 200
+            assert actual.content == legacy.content
+            assert actual.content == app._exports(record, include_zip=False)[f"translation_el.{fmt}"]
+        _visible_outputs(page, pw, record, 0)
+
+    page.locator("#library-search").fill("Zebra docket")
+    page.locator("#library-refresh").click()
+    pw.expect(page.locator("#library-items .library-item")).to_have_count(1)
+    page.locator("#library-items button").click()
+    pw.expect(page.locator("#editor-page-label")).to_have_text("Segments 1–30 of 35")
+    check_downloads(library.get(identifier))
+    page.locator("#editor-highlights").click()
+    pw.expect(page.locator("#editor-message")).to_contain_text("Source highlights saved")
+    original = library.get(identifier)
+    assert original["highlights"] is not None
+    page.locator("#edit-title").fill("Renamed owned fixture")
+    page.locator("#editor-save").click()
+    pw.expect(page.locator("#editor-message")).to_contain_text("were preserved")
+    renamed = library.get(identifier)
+    assert renamed == {**original, "title": "Renamed owned fixture", "updated_at": renamed["updated_at"]}
+    assert renamed["updated_at"] > original["updated_at"]
+    check_downloads(renamed)
+    pw.expect(page.locator('#editor-downloads a[href$="/download/summary_md"]')).to_have_count(1)
+    pw.expect(page.locator('#editor-downloads a[href$="/download/highlights_md"]')).to_have_count(1)
+    page.locator("#edit-title").fill("Edited owned fixture — English and Ελληνικά")
+    page.get_by_label("Text of segment 1", exact=True).fill("Edited first segment. Keep 12 records and the word ζέβρα.")
+    page.get_by_label("Speaker of segment 1", exact=True).fill("Alex")
+    page.locator("#editor-next").click()
+    pw.expect(page.locator("#editor-page-label")).to_have_text("Segments 31–35 of 35")
+    page.get_by_label("Text of segment 35", exact=True).fill("Edited final segment remains saved.")
+    page.locator("#editor-prev").click()
+    pw.expect(page.get_by_label("Text of segment 1", exact=True)).to_have_value("Edited first segment. Keep 12 records and the word ζέβρα.")
+    page.locator("#editor-save").click()
+    pw.expect(page.locator("#editor-message")).to_contain_text("Saved.")
+    pw.expect(page.locator("#editor-downloads a")).to_have_count(5)
+    pw.expect(page.locator("#editor-rows .segment-translation")).to_have_count(0)
+    for fmt in ("txt", "srt", "vtt", "json"):
+        assert client.get(f"{prefix}/translation_el_{fmt}").status_code == 404
+        assert client.get(f"{prefix}/translation_{fmt}").status_code == 404
+    edited = library.get(identifier)
+    assert edited["translations"] == {} and edited["summary"] is None and edited["highlights"] is None
+    assert edited["segments"][0]["speaker"] == "Alex"
+    assert edited["segments"][-1]["text"] == "Edited final segment remains saved."
+    assert "Edited final segment" in client.get(f"{prefix}/txt").text
+    page.locator("#editor-highlights").click()
+    pw.expect(page.locator("#editor-message")).to_contain_text("Source highlights saved")
+    from source_highlights import validate_highlights
+    final = library.get(identifier)
+    validate_highlights(final["highlights"], final["segments"])
+    archive, count = library_backup.make_backup()
+    assert count == 2
+    monkeypatch.setattr(library, "DB_FILE", tmp_path / "restored-single.sqlite3")
+    assert library_backup.restore_backup(archive)["imported"] == count
+    app.jobs.clear()
+    page.locator("#editor-close").click()
+    _open_record(page, pw, final["title"])
+    assert library.get(identifier) == final
+    pw.expect(page.locator("#editor-highlights-result")).to_be_visible()
+    pw.expect(page.locator("#editor-translation-note")).to_be_hidden()
+    pw.expect(page.locator('#editor-downloads a[href*="/download/translation_"]')).to_have_count(0)

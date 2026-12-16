@@ -573,8 +573,32 @@ def run(args) -> int:
                 page.locator("#library-items button").click()
                 expect(page.locator("#editor-page-label")).to_have_text("Segments 1–30 of 35")
                 assert page.evaluate("() => typeof window.uiFixtureExecuted") == "undefined"
-                assert page.locator('#editor-downloads a[href$="/download/translation_srt"]').count() == 1
-                assert page.locator('#editor-downloads a[href$="/download/summary_md"]').count() == 1
+                # The editor exposes an explicit language even for a single
+                # saved translation. The old one-target API remains supported.
+                def check_greek_downloads(record):
+                    assert set(record["translations"]) == {"el"}
+                    root = BASE_URL + "/api/library/" + FIXTURE_ID + "/download/"
+                    for fmt in ("txt", "srt", "vtt", "json"):
+                        code = f"translation_el_{fmt}"
+                        link = page.locator(f'#editor-downloads a[href$="/download/{code}"]')
+                        expect(link).to_have_count(1)
+                        expect(link).to_have_text(f"↓ Greek {fmt.upper()}")
+                        assert link.get_attribute("href") == f"/api/library/{FIXTURE_ID}/download/{code}"
+                        explicit = context.request.get(root + code)
+                        legacy = context.request.get(root + f"translation_{fmt}")
+                        assert explicit.status == legacy.status == 200
+                        assert explicit.body() == legacy.body()
+                        assert f'translation_el.{fmt}' in explicit.headers["content-disposition"]
+                    expect(page.locator('#editor-downloads a[href*="translation_en_"]')).to_have_count(0)
+                    expect(page.locator('#editor-downloads a[href*="/download/translation_"]')).to_have_count(4)
+                    expect(page.locator('#editor-rows .segment-translation')).to_have_count(30)
+                    expect(page.locator('#editor-rows .segment-translation p').first).to_have_text(record["translations"]["el"][0]["text"])
+                    path = download('#editor-downloads a[href$="/download/translation_el_srt"]', "saved-greek.srt")
+                    assert path.read_bytes() == context.request.get(root + "translation_el_srt").body()
+
+                initial = context.request.get(BASE_URL + "/api/library/" + FIXTURE_ID).json()
+                check_greek_downloads(initial)
+                expect(page.locator('#editor-downloads a[href$="/download/summary_md"]')).to_have_count(1)
                 page.locator("#editor-highlights").click()
                 expect(page.locator("#editor-message")).to_contain_text("Source highlights saved")
                 original = context.request.get(BASE_URL + "/api/library/" + FIXTURE_ID).json()
@@ -584,8 +608,9 @@ def run(args) -> int:
                 renamed = context.request.get(BASE_URL + "/api/library/" + FIXTURE_ID).json()
                 assert renamed == {**original, "title": "Renamed owned fixture", "updated_at": renamed["updated_at"]}
                 assert renamed["updated_at"] > original["updated_at"]
-                for extension in ("translation_srt", "summary_md", "highlights_md"):
-                    assert page.locator(f'#editor-downloads a[href$="/download/{extension}"]').count() == 1
+                check_greek_downloads(renamed)
+                for extension in ("summary_md", "highlights_md"):
+                    expect(page.locator(f'#editor-downloads a[href$="/download/{extension}"]')).to_have_count(1)
                 first_index = renamed["highlights"]["excerpts"][0]["segment_indices"][0]
                 first_page = first_index // 30 * 30 + 1
                 if first_page == 1:
@@ -613,6 +638,10 @@ def run(args) -> int:
                 page.locator("#editor-save").click()
                 expect(page.locator("#editor-message")).to_contain_text("Saved.")
                 expect(page.locator("#editor-downloads a")).to_have_count(5)
+                expect(page.locator("#editor-rows .segment-translation")).to_have_count(0)
+                for fmt in ("txt", "srt", "vtt", "json"):
+                    for code in (f"translation_el_{fmt}", f"translation_{fmt}"):
+                        assert context.request.get(BASE_URL + f"/api/library/{FIXTURE_ID}/download/{code}").status == 404
                 record = context.request.get(BASE_URL + "/api/library/" + FIXTURE_ID).json()
                 assert len(record["segments"]) == 35
                 assert record["segments"][0]["speaker"] == "Alex"
