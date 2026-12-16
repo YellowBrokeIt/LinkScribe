@@ -4,10 +4,10 @@ from copy import deepcopy
 import enhancements as ai
 import pytest
 from test_translation_near_copy import install, segments
-from test_translation_spent_interview_sentences import CORRECT, REPLIES, SOURCE
+from test_translation_spent_interview_sentences import CORRECT, FRAMING_PREFIX, SOURCE
 
-# The preceding four native inference replies in that artifact exactly match
-# the existing fixture. This new reply stopped normally, but clipped entry 1.
+# The earlier captured prefix now fails the completed-action guard. Use the
+# shared explicitly corrected prefix to isolate this real clipped reply.
 ACTUAL = [
     'Ο ομαδικός έκτος έκανε την διαίρεση του εργού της ανάλυσης.',
     'Η Μαρία θα ελέγχει την γραμματική των ονομάτων, Νίκος θα ελέγχει τις ημερομηνίες αντίστοιχα με το ημερολόγιο της καταγραφής, και η Ελένι θα συγκρίνει τα μεταφρασμένα κείμενα με το απομαγνητοφωνημένο κείμε...',
@@ -20,14 +20,14 @@ ACTUAL = [
 def test_framed_complete_sentence_cannot_end_with_clip(monkeypatch, reply):
     source = segments(SOURCE)
     original = deepcopy(source)
-    calls = install(monkeypatch, REPLIES[:4] + [reply])
+    calls = install(monkeypatch, FRAMING_PREFIX + [reply])
     with pytest.raises(ai.EnhancementError, match='clipped sentence'):
         ai.translate_segments(source, 'el', 'en')
     assert len(calls) == 5 and source == original
 
 
 def test_complete_reference_still_passes(monkeypatch):
-    calls = install(monkeypatch, REPLIES[:4] + [CORRECT])
+    calls = install(monkeypatch, FRAMING_PREFIX + [CORRECT])
     result = ai.translate_segments(segments(SOURCE), 'el', 'en')
     assert result[0]['text'].endswith(' '.join(CORRECT)) and len(calls) == 5
 
@@ -40,7 +40,7 @@ def test_spoken_ellipsis_not_eligible_for_framing():
 def test_framed_native_schema_excludes_actual_clip_before_generation(monkeypatch):
     import re
     source = segments(SOURCE)
-    calls = install(monkeypatch, REPLIES[:4] + [CORRECT])
+    calls = install(monkeypatch, FRAMING_PREFIX + [CORRECT])
     ai.translate_segments(source, 'el', 'en')
     spec = calls[-1]['response_schema']['properties']['translations']
     pattern = spec['items']['pattern']
@@ -61,7 +61,7 @@ def test_framed_native_schema_excludes_actual_clip_before_generation(monkeypatch
 def test_ignored_native_ending_schema_fails_closed(monkeypatch, bad):
     source = segments(SOURCE)
     original = deepcopy(source)
-    calls = install(monkeypatch, REPLIES[:4] + [[bad] + CORRECT[1:]])
+    calls = install(monkeypatch, FRAMING_PREFIX + [[bad] + CORRECT[1:]])
     with pytest.raises(ai.EnhancementError, match='framed declarative sentence'):
         ai.translate_segments(source, 'el', 'en')
     assert len(calls) == 5 and source == original
@@ -73,7 +73,7 @@ ACTUAL_INTERIOR_CLIP = 'Η Μαρία θα ελέγχει την ορθογρα�
 
 def test_framed_native_schema_excludes_interior_clip(monkeypatch):
     import re
-    calls = install(monkeypatch, REPLIES[:4] + [CORRECT])
+    calls = install(monkeypatch, FRAMING_PREFIX + [CORRECT])
     ai.translate_segments(segments(SOURCE), 'el', 'en')
     pattern = calls[-1]['response_schema']['properties']['translations']['items']['pattern']
     for value in [ACTUAL_INTERIOR_CLIP, 'Ο Νίκος.. έφυγε.', 'Ο Νίκος... έφυγε.', 'Ο Νίκος… έφυγε.']:
@@ -86,7 +86,7 @@ def test_runtime_ignoring_interior_clip_constraint_still_fails(monkeypatch):
     source = segments(SOURCE)
     original = deepcopy(source)
     replies = CORRECT[:1] + [ACTUAL_INTERIOR_CLIP] + CORRECT[2:]
-    calls = install(monkeypatch, REPLIES[:4] + [replies])
+    calls = install(monkeypatch, FRAMING_PREFIX + [replies])
     with pytest.raises(ai.EnhancementError):
         ai.translate_segments(source, 'el', 'en')
     assert len(calls) == 5 and source == original

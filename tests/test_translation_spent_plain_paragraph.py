@@ -12,18 +12,31 @@ CAPTURE = json.loads((FIXTURES / 'spent_plain_paragraph_timeout.json').read_text
 CASE = next(case for case in json.loads((FIXTURES / 'translation_quality_cases.json').read_text(encoding='utf-8'))['cases']
             if case['id'] == CAPTURE['case_id'])
 PARAGRAPHS = CASE['segments'][0]['text'].split('\n\n')[:6]
-REFERENCE = CASE['reference_translations'][0].split('\n\n')[5]
+REFERENCES = CASE['reference_translations'][0].split('\n\n')[:6]
+REFERENCE = REFERENCES[5]
+# Keep the raw timeout capture intact; isolate the later framing contract
+# using a reference for the earlier completed-action inversion.
+FRAMING_PREFIX = CAPTURE['replies'][:2] + [[REFERENCES[1]]] + CAPTURE['replies'][3:]
 CORRECT = REFERENCE.split('. ')
 CORRECT = [part + '.' for part in CORRECT[:-1]] + CORRECT[-1:]
 SOURCE = '\n\n'.join(PARAGRAPHS)
 
 
-def test_actual_prefix_and_single_framed_request(monkeypatch):
+def test_raw_prefix_rejects_completed_action_inversion(monkeypatch):
     source = segments(SOURCE)
     before = deepcopy(source)
-    # The first six inference replies are captured; the last is a synthetic
-    # reference. Reproduce the actual deadline if sent the old request shape.
     calls = install(monkeypatch, CAPTURE['replies'] + [CORRECT])
+    with pytest.raises(ai.EnhancementError, match='completed action into a decision'):
+        ai.translate_segments(source, 'el', 'en')
+    assert len(calls) == 3 and source == before
+
+
+def test_corrected_prefix_and_single_framed_request(monkeypatch):
+    source = segments(SOURCE)
+    before = deepcopy(source)
+    # Five captured replies and one reference replacement; the final reply
+    # is also synthetic. Reproduce the deadline for the old request shape.
+    calls = install(monkeypatch, FRAMING_PREFIX + [CORRECT])
     respond = ai._ollama
     def replay(payload):
         if len(calls) == len(CAPTURE['replies']):
@@ -53,7 +66,7 @@ def test_actual_prefix_and_single_framed_request(monkeypatch):
 def test_bad_frame_fails_without_extra_retry(monkeypatch, bad):
     source = segments(SOURCE)
     before = deepcopy(source)
-    calls = install(monkeypatch, CAPTURE['replies'] + [bad])
+    calls = install(monkeypatch, FRAMING_PREFIX + [bad])
     with pytest.raises(ai.EnhancementError):
         ai.translate_segments(source, 'el', 'en')
     assert source == before and len(calls) == len(CAPTURE['replies']) + 1
