@@ -74,7 +74,10 @@ def test_observed_late_qualification_reaches_synthesis_without_losing_notes(monk
     assert evaluator.source_requests_preserve_source(case, chunks, events)
     assert evaluator.synthesis_inputs_preserved(chunks, effective)
     assert evaluator.greek_closing_source_projection_preserved(case, chunks, effective, answer)
-    assert answer['summary'].endswith(segments[-2]['text'])
+    duplicate_context = ('\n\nΠρογενέστερο απόσπασμα πηγής (αυτούσιο, όχι περίληψη):\n'
+                         '[45.5s] [speaker="Speaker 1"] Βρήκε 24 επιπλέον αντίγραφα εικόνων '
+                         'που υπήρχαν ήδη στη συλλογή, οπότε οι διαφορετικές φωτογραφίες ήταν 72.')
+    assert answer['summary'].endswith(segments[-2]['text'] + duplicate_context)
     for changed in (answer['summary'].replace(QUALIFICATION, 'Η παρουσίαση έγινε.'),
                     answer['summary'].replace('[810.5s]', '[811.5s]')):
         assert changed != answer['summary']

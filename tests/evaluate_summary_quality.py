@@ -1684,6 +1684,38 @@ def expected_compact_source_qualification(case, chunks, synthesis, prior_summary
     return addition if len(prior_summary + addition) <= 12000 else ""
 
 
+def expected_greek_duplicate_count_excerpt(case, chunks, prior_summary):
+    """Independently bind the earlier count sentence to a whole source segment."""
+    candidates = []
+    for position, group in enumerate(chunks):
+        for part in group:
+            index = part["source_index"]
+            original = case["segments"][index]
+            speech = part["text"]
+            if (speech != original["text"] or part["start"] != original["start"]
+                    or part.get("speaker") != original.get("speaker")
+                    or sum(p["source_index"] == index for g in chunks for p in g) != 1
+                    or any(char in speech for char in '«»“”„‟"‘’')
+                    or re.search(r"\b(?:αν|εάν|ίσως|υποθετικ\w*|παράδειγμα|παραδείγματος)\b", speech, re.I)):
+                continue
+            for sentence in re.findall(r"\S.*?[.!?;…](?=\s|$)", speech, re.S):
+                match = re.fullmatch(
+                    r"(?:Βρήκε|Βρέθηκαν|Εντόπισε|Εντοπίστηκαν|Κατέγραψε|Καταγράφηκαν) "
+                    r"([1-9][0-9]{0,5}) επιπλέον αντίγραφα [^.!?;…]+?, "
+                    r"οπότε (?:οι|τα) διαφορετικ(?:ές|ά) [^.!?;…,]+? ήταν [1-9][0-9]{0,5}\.",
+                    sentence, re.I)
+                if match:
+                    candidates.append((position, part, sentence, match[1]))
+    if len(candidates) != 1:
+        return ""
+    position, part, sentence, count = candidates[0]
+    if position == len(chunks) - 1 or count in re.findall(r"\d+", prior_summary):
+        return ""
+    excerpt = expected_source_request([{**part, "text": sentence}])
+    addition = "\n\nΠρογενέστερο απόσπασμα πηγής (αυτούσιο, όχι περίληψη):\n" + excerpt
+    return addition if len(excerpt.encode("utf-8")) <= 420 and len(prior_summary + addition) <= 12000 else ""
+
+
 def greek_closing_source_projection_preserved(case, chunks, effective, summary):
     """Check separately labelled original closing and lost earlier context independently."""
     if case.get("source_language") != "el" or len(chunks) < 2 or not effective:
@@ -1712,6 +1744,7 @@ def greek_closing_source_projection_preserved(case, chunks, effective, summary):
             expected += "\n\nΤελικό απόσπασμα πηγής (αυτούσιο, όχι περίληψη):\n" + excerpt
         expected += expected_lost_greek_volunteer_excerpt(case, chunks, effective, text, expected)
         expected += expected_compact_source_qualification(case, chunks, text, expected)
+        expected += expected_greek_duplicate_count_excerpt(case, chunks, expected)
         return len(expected) <= 12000 and summary.get("summary") == expected
     except (AttributeError, IndexError, KeyError, TypeError, ValueError):
         return False
