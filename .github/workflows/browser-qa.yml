@@ -34,10 +34,22 @@ jobs:
             sleep 2
             python -m pip install --no-cache-dir -r requirements.txt playwright==1.57.0 pytest
           fi
-          python -m playwright install --with-deps chromium
+          # Playwright installs OS packages through its own apt-get subprocess.
+          # Pass a scoped config explicitly across sudo, not to the global APT config.
+          ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
+          if [[ ! -r "$ubuntu_sources" ]]; then
+            echo "Missing Ubuntu APT source list: $ubuntu_sources" >&2
+            exit 1
+          fi
+          apt_config=$(mktemp "${TMPDIR:-/tmp}/linkscribe-apt.XXXXXX")
+          trap 'rm -f -- "$pip_log" "$apt_config"' EXIT
+          printf 'Dir::Etc::sourcelist "%s";\nDir::Etc::sourceparts "-";\n' "$ubuntu_sources" > "$apt_config"
+          sudo env "APT_CONFIG=$apt_config" "$(command -v python)" -m playwright install-deps chromium
+          python -m playwright install chromium
           if ! python -c "import ctypes; ctypes.CDLL('libflite.so.1'); ctypes.CDLL('libflite_cmu_us_slt.so.1')"; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends -o Acquire::Retries=2 libflite1
+            apt_options=(-o "Dir::Etc::sourcelist=$ubuntu_sources" -o Dir::Etc::sourceparts=-)
+            sudo apt-get "${apt_options[@]}" update
+            sudo apt-get "${apt_options[@]}" install -y --no-install-recommends -o Acquire::Retries=2 libflite1
           fi
           dpkg-query -W libflite1
           LINKSCRIBE_REQUIRE_NATIVE_FLITE=1 PYTHONPATH=.:tests python -m pytest -q -rs tests/test_qa_browser_direct_flite.py
