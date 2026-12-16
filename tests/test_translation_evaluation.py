@@ -429,3 +429,51 @@ def test_invalid_corpus_is_rejected(corpus, change):
     corpus.write_text(json.dumps(data), encoding="utf-8")
     with pytest.raises((ValueError, UnicodeError)):
         quality.read_corpus(corpus)
+
+
+def test_directional_marian_preflight_requires_only_selected_pair(monkeypatch, corpus, tmp_path):
+    import marian_translation as mt
+    monkeypatch.setenv('LINKSCRIBE_TRANSLATION_BACKEND', 'marian')
+    calls = []
+    monkeypatch.setattr(mt, 'cache_status', lambda: {'pairs_cached': {'en-el': True, 'el-en': False}})
+    monkeypatch.setattr(mt, 'model_details', lambda a, b: calls.append((a, b)) or {'pair': f'{a}-{b}'})
+    monkeypatch.setattr(mt, 'release_model', lambda: calls.append('released'))
+    # Native inference is simulated only for this regression; the hosted trial
+    # below executes the production translator, not this substitute.
+    monkeypatch.setattr(enhancements, 'translate_segments', lambda segments, target, source_language:
+                        [{**seg, 'text': 'Η Μαρία αποθήκευσε 12 απομαγνητοφωνήσεις.'} for seg in segments])
+    report, status = run(corpus, tmp_path)
+    assert status == 0 and report['complete'] and report['corpus_complete']
+    assert report['runtime']['models'] == {'en-el': {'pair': 'en-el'}}
+    assert report['semantic_quality'] == 'unreviewed'
+    assert calls == [('en', 'el'), 'released']
+
+
+def test_bilingual_marian_preflight_still_requires_both_directions(monkeypatch, corpus, tmp_path):
+    import marian_translation as mt
+    monkeypatch.setenv('LINKSCRIBE_TRANSLATION_BACKEND', 'marian')
+    opposite = make_case('reverse')
+    opposite.update(source_language='el', target_language='en')
+    change_corpus(corpus, [make_case(), opposite])
+    monkeypatch.setattr(mt, 'cache_status', lambda: {'pairs_cached': {'en-el': True, 'el-en': False}})
+    monkeypatch.setattr(mt, 'model_details', lambda *_: pytest.fail('must not start with a missing selected model'))
+    report, status = run(corpus, tmp_path)
+    assert status == 1 and not report['complete'] and report['completed_cases'] == 0
+    assert 'python -m marian_translation --pair el-en' in report['error']['message']
+
+
+def test_marian_preflight_releases_model_after_identity_error(monkeypatch):
+    import marian_translation as mt
+    monkeypatch.setenv('LINKSCRIBE_TRANSLATION_BACKEND', 'marian')
+    monkeypatch.setattr(mt, 'cache_status', lambda: {'pairs_cached': {'en-el': True, 'el-en': True}})
+    calls = []
+    def details(a, b):
+        calls.append((a, b))
+        if a == 'en':
+            raise RuntimeError('invalid native model')
+        return {'pair': f'{a}-{b}'}
+    monkeypatch.setattr(mt, 'model_details', details)
+    monkeypatch.setattr(mt, 'release_model', lambda: calls.append('released'))
+    with pytest.raises(RuntimeError, match='invalid native model'):
+        quality.runtime_identity({'en-el', 'el-en'})
+    assert calls == [('el', 'en'), ('en', 'el'), 'released']

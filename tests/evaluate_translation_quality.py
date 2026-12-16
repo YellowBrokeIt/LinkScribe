@@ -141,14 +141,28 @@ def source_identity(corpus_path):
     return identity
 
 
-def runtime_identity():
+def runtime_identity(required_pairs=None):
     if enhancements.translation_backend() == "marian":
         import marian_translation
-        if not all(marian_translation.cache_status()["pairs_cached"].values()):
-            raise ValueError("Prepare both local models first: python -m marian_translation --pair both")
-        return {"backend": "marian-ctranslate2", "task": "translation",
-                "models": {pair: marian_translation.model_details(*pair.split("-"))
-                           for pair in ("en-el", "el-en")}}
+        # A directional selection needs only its actual models. A full bilingual
+        # corpus still requires both; never silently skip an unavailable case.
+        pairs = ("en-el", "el-en") if required_pairs is None else tuple(sorted(set(required_pairs)))
+        if not pairs or set(pairs) - {"en-el", "el-en"}:
+            raise ValueError("Expected at least one supported English/Greek model pair.")
+        cached = marian_translation.cache_status()["pairs_cached"]
+        missing = [pair for pair in pairs if not cached.get(pair)]
+        if missing:
+            commands = "; ".join(f"python -m marian_translation --pair {pair}" for pair in missing)
+            raise ValueError(f"Prepare the selected local models first: {commands}")
+        models = {}
+        try:
+            for pair in pairs:
+                models[pair] = marian_translation.model_details(*pair.split("-"))
+        finally:
+            # Runtime inspection actually loads a native model. Do not retain
+            # it after preflight or a partially failed identity check.
+            marian_translation.release_model()
+        return {"backend": "marian-ctranslate2", "task": "translation", "models": models}
     url, model = enhancements.ollama_settings(task="translation")
     version = enhancements.local_ollama_json("/api/version")
     tags = enhancements.local_ollama_json("/api/tags")
@@ -345,7 +359,8 @@ def evaluate(corpus_path, output, case_ids=None, splits=None, fail_on_review=Fal
     started = time.monotonic()
     interrupted = False
     try:
-        report["runtime"] = runtime_identity()
+        report["runtime"] = runtime_identity(
+            {f'{case["source_language"]}-{case["target_language"]}' for case in selected})
         checkpoint()
         for case in selected:
             result = {**copy.deepcopy(case), "automatic_status": "incomplete",

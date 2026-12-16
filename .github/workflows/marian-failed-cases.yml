@@ -1,0 +1,49 @@
+name: Focused native Marian translation regression
+on:
+  push:
+    branches: [review/linkscribe-marian-failed-cases-20261216]
+    paths:
+      - tests/probe_marian_failed_cases.py
+      - tests/test_marian_failed_cases_probe.py
+      - tests/evaluate_translation_quality.py
+      - tests/test_translation_evaluation.py
+      - .github/workflows/marian-failed-cases.yml
+permissions:
+  contents: read
+jobs:
+  marian-en-el:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      ORT_DISABLE_TELEMETRY: '1'
+      HF_HUB_DISABLE_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install exact prior Marian runtime and local test dependencies
+        run: python -m pip install 'ctranslate2==4.9.1' 'sentencepiece==0.2.1' pytest pyyaml
+      - name: Verify directional evaluator and trial contracts
+        run: PYTHONPATH=. python -m pytest -q tests/test_translation_evaluation.py tests/test_marian_failed_cases_probe.py
+      - name: Prepare only selected public English to Greek model and measure setup
+        run: |
+          set -euo pipefail
+          export LINKSCRIBE_TRANSLATION_CACHE="$RUNNER_TEMP/linkscr-marian-cache"
+          mkdir -p "$RUNNER_TEMP/linkscr-marian-trial"
+          /usr/bin/time -v python -m marian_translation --pair en-el 2>&1 | tee "$RUNNER_TEMP/linkscr-marian-trial/setup.log"
+      - name: Evaluate actual native translation on two exposed failures
+        env:
+          LINKSCRIBE_TRANSLATION_BACKEND: marian
+          LINKSCRIBE_TRANSLATION_THREADS: '4'
+        run: |
+          set -euo pipefail
+          export LINKSCRIBE_TRANSLATION_CACHE="$RUNNER_TEMP/linkscr-marian-cache"
+          PYTHONPATH=. /usr/bin/time -v python tests/probe_marian_failed_cases.py --output "$RUNNER_TEMP/linkscr-marian-trial/evaluation.json" 2>&1 | tee "$RUNNER_TEMP/linkscr-marian-trial/evaluation.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linkscribe-marian-failed-cases-${{ github.sha }}
+          path: ${{ runner.temp }}/linkscr-marian-trial/
+          if-no-files-found: warn
+          retention-days: 30
