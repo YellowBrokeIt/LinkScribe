@@ -2204,16 +2204,12 @@ def create_library_highlights(item_id: str, request: Request, expected_updated_a
         highlights = select_highlights(record["segments"], source_language=record["language"])
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None
-    revision = None
+    # Older local clients may omit the revision, but selection must still be
+    # bound to the exact snapshot read above and return its committed receipt.
     try:
-        if expected_updated_at is None:
-            # Keep the original API usable for existing local clients.
-            if not library.set_highlights(item_id, highlights):
-                raise HTTPException(404, "Transcript not found.")
-        else:
-            revision = library.set_highlights_revision(item_id, highlights, expected_updated_at=expected_updated_at)
-            if revision is None:
-                raise HTTPException(404, "Transcript not found.")
+        revision = library.set_highlights_revision(item_id, highlights, expected_updated_at=record["updated_at"])
+        if revision is None:
+            raise HTTPException(404, "Transcript not found.")
     except ValueError:
         raise HTTPException(409, "The transcript changed during selection. Reload it and try again.") from None
     # Re-read under the same lock used by editor/delete cache refreshes.
@@ -2221,7 +2217,7 @@ def create_library_highlights(item_id: str, request: Request, expected_updated_a
         saved = library.get(item_id)
         if saved is None:
             raise HTTPException(404, "Transcript not found.")
-        if saved.get("highlights") is None or (revision is not None and saved["updated_at"] != revision):
+        if saved.get("highlights") is None or saved["updated_at"] != revision:
             raise HTTPException(409, "The transcript changed during selection. Reload it and try again.")
         if item_id in jobs and jobs[item_id].status == "done":
             _complete_job(item_id, saved, stage="Source highlights saved")

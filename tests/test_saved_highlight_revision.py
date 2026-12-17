@@ -35,7 +35,8 @@ def test_expected_revision_rejects_stale_request(record, monkeypatch):
     assert library.get(ID) == before
 
 
-def test_expected_revision_rechecked_at_write(record, monkeypatch):
+@pytest.mark.parametrize("explicit", [True, False])
+def test_expected_revision_rechecked_at_write(record, monkeypatch, explicit):
     client = TestClient(app.app)
     original = app.select_highlights
     def select(*args, **kwargs):
@@ -43,7 +44,7 @@ def test_expected_revision_rechecked_at_write(record, monkeypatch):
         library.update(ID, "Renamed during selection", SOURCE)
         return value
     monkeypatch.setattr(app, "select_highlights", select)
-    response = client.post(f"/api/library/{ID}/highlights", params={"expected_updated_at": record["updated_at"]})
+    response = client.post(f"/api/library/{ID}/highlights", params={"expected_updated_at": record["updated_at"]} if explicit else {})
     assert response.status_code == 409, response.text
     assert library.get(ID)["title"] == "Renamed during selection"
     assert library.get(ID)["highlights"] is None
@@ -81,7 +82,8 @@ def test_browser_highlights_reconcile_own_revision(record, browser_page, reopen)
     assert library.get(ID)["highlights"] is None
 
 
-def test_exact_receipt_refuses_later_revision(record, monkeypatch):
+@pytest.mark.parametrize("explicit", [True, False])
+def test_exact_receipt_refuses_later_revision(record, monkeypatch, explicit):
     client = TestClient(app.app)
     original = library.set_highlights_revision
     def set_then_edit(*args, **kwargs):
@@ -89,7 +91,7 @@ def test_exact_receipt_refuses_later_revision(record, monkeypatch):
         library.update(ID, "Renamed after selection", SOURCE)
         return revision
     monkeypatch.setattr(library, "set_highlights_revision", set_then_edit)
-    response = client.post(f"/api/library/{ID}/highlights", params={"expected_updated_at": record["updated_at"]})
+    response = client.post(f"/api/library/{ID}/highlights", params={"expected_updated_at": record["updated_at"]} if explicit else {})
     assert response.status_code == 409, response.text
     saved = library.get(ID)
     assert saved["title"] == "Renamed after selection"
@@ -128,3 +130,11 @@ def test_browser_highlights_do_not_rebase_newer_saved_source(record, browser_pag
     pw.expect(page.locator("#editor-message")).to_contain_text("Saved.")
     assert library.get(ID)["segments"][0]["text"] == "Correction to the newer source."
     assert library.get(ID)["highlights"] is None
+
+
+def test_legacy_request_still_works_without_concurrent_edit(record):
+    response = TestClient(app.app).post(f"/api/library/{ID}/highlights")
+    assert response.status_code == 200, response.text
+    assert response.json() == library.get(ID)
+    assert response.json()["updated_at"] > record["updated_at"]
+    assert response.json()["highlights"] is not None

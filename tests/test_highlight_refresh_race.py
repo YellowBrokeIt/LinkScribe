@@ -17,7 +17,7 @@ import app
 def test_highlight_refresh_after_concurrent_editor_operation(monkeypatch, intervening):
     identifier = "a" * 32
     record = {"segments": [{"text": "Αρχικό κείμενο", "start": 0, "end": 2}],
-              "language": "el", "title": "Original", "highlights": None}
+              "language": "el", "title": "Original", "highlights": None, "updated_at": 1.0}
     state = {"record": record}
     job = SimpleNamespace(status="done")
     updates = []
@@ -27,10 +27,12 @@ def test_highlight_refresh_after_concurrent_editor_operation(monkeypatch, interv
         assert item_id == identifier
         return deepcopy(state["record"])
 
-    def set_highlights(item_id, value):
+    def set_highlights(item_id, value, *, expected_updated_at):
         assert item_id == identifier and value == selected
+        assert expected_updated_at == record["updated_at"]
         record["highlights"] = value
-        return True
+        record["updated_at"] = 2.0
+        return 2.0
 
     class InterleavedLock:
         def __enter__(self):
@@ -41,6 +43,7 @@ def test_highlight_refresh_after_concurrent_editor_operation(monkeypatch, interv
                 record["title"] = "Edited"
                 record["segments"][0]["text"] = "Διορθωμένο κείμενο"
                 record["highlights"] = None
+                record["updated_at"] = 3.0
                 updates.append(("Edits saved", deepcopy(record)))
             elif intervening == "delete":
                 state["record"] = None
@@ -54,7 +57,7 @@ def test_highlight_refresh_after_concurrent_editor_operation(monkeypatch, interv
     monkeypatch.setattr(app, "jobs", {identifier: job})
     monkeypatch.setattr(app, "_check_browser_origin", lambda _: None)
     monkeypatch.setattr(app.library, "get", get)
-    monkeypatch.setattr(app.library, "set_highlights", set_highlights)
+    monkeypatch.setattr(app.library, "set_highlights_revision", set_highlights)
     monkeypatch.setattr(app, "select_highlights", lambda *_, **__: selected)
     monkeypatch.setattr(app, "_complete_job", lambda _, saved, stage: updates.append((stage, deepcopy(saved))))
 
