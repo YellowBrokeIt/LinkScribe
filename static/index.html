@@ -231,6 +231,7 @@
           <div class="library-tools">
             <h3>Recent batches (available after restart)</h3>
             <div id="saved-batches" class="saved-batches" aria-live="polite">Checking saved batches...</div>
+            <p id="saved-batch-status" class="library-feedback" role="status" aria-live="polite"></p>
           </div>
           <p class="input-note">Stored in SQLite on this machine, not in your GitHub repository. Saved text remains until you delete it.</p>
         </div>
@@ -606,6 +607,7 @@
      data.set("urls",$("batch-urls").value.trim());data.set("mode",$("mode").value);endpoint="/api/batch";
    } else return;
    const batchView=++batchViewRequest;
+   $("saved-batch-status").textContent="";
    // Retire the previous result identity as well as hiding its panel. A
    // late editor receipt or result-detail read must not reopen that result
    // while the new submission is pending or after its batch completes.
@@ -653,15 +655,27 @@
  }
  async function viewSavedBatch(id){
    const view=++batchViewRequest;
-   let first=true;
+   const feedback=$("saved-batch-status");
+   feedback.textContent="Loading selected batch…";
+   $("batch-results").hidden=true;
+   let first=true, failures=0;
    while(view===batchViewRequest){
      try{
-       const batch=await api(`/api/batches/${encodeURIComponent(id)}`);
+       const batch=await readStatus(`/api/batches/${encodeURIComponent(id)}`);
        if(view!==batchViewRequest)return;
+       failures=0;
+       feedback.textContent="";
        renderBatch(batch);
        if(first){$("batch-results").scrollIntoView({behavior:"smooth",block:"start"});first=false;}
        if(batch.status!=="working"&&batch.status!=="queued")return;
-     }catch(e){if(view===batchViewRequest)$("library-feedback").textContent=e.message;return;}
+     }catch(e){
+       if(view!==batchViewRequest)return;
+       if(!e.statusRetryable||++failures>2){
+         feedback.textContent="Selected batch status unavailable: "+e.message+". The server may still be processing. Select View to check again."+(first?"":" The displayed batch information may be outdated.");
+         return;
+       }
+       feedback.textContent=`Reconnecting to selected batch (${failures}/2)…`;
+     }
      await delay(1700);
    }
  }
