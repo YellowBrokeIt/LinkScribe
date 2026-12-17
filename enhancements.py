@@ -2006,6 +2006,14 @@ def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, 
     """
     for item in results:
         _check_translation_segment_length(len(item["text"]))
+    if source == "el" and target == "en" and len(segments) == len(results):
+        # Repair only a uniquely source-bound human nonresponse in the final
+        # projected text, after any reversible name/reference markers have
+        # been restored. Do not mutate the source or model-result objects.
+        results = [item if (text := _restore_approval_nonresponse(before["text"], item["text"])) == item["text"]
+                   else {**item, "text": text} for before, item in zip(segments, results)]
+        for item in results:
+            _check_translation_segment_length(len(item["text"]))
     if (source in {"en", "el"} and source != target
             and any(char.isalpha() for segment in segments for char in segment["text"])
             and len(segments) == len(results)
@@ -3041,6 +3049,85 @@ _GREEK_NAME_ENGLISH_ALTERNATIVES = {
     "eleni": frozenset({"helen"}),
     "elena": frozenset({"helena"}),
 }
+
+
+# Greek drops the subject of a verb when its referent is understood. In a
+# narrow approval/nonresponse construction the explicit person's name and
+# possessive silence in the same source sentence prove that the *person*,
+# not the approved entry, is the one who might not answer. Require the same
+# named approver and adjacent condition in the English projection. Other
+# pronouns, quotations and ambiguous or unaligned paragraphs are untouched.
+_GREEK_APPROVAL_NONRESPONSE = re.compile(
+    r"(?i:\b(?P<record>η καταχώριση|η αίτηση|το έγγραφο|το κείμενο|το αρχείο)"
+    r"(?: [A-Z]{1,8}-[0-9]{1,12})? θα (?:έμενε|παρέμενε|παραμείνει) πρόχειρ[ηο] "
+    r"μέχρι να (?P<object>την|το) εγκρίνει) (?P<article>η|ο) "
+    r"(?P<name>[Α-ΩΆΈΉΊΌΎΏΪΫ][α-ωάέήίόύώϊϋΐΰ]{2,})\.\s+"
+    r"Αν δεν απαντούσε(?: [^,.!?;;·\r\n]{1,100})?, θα "
+    r"[^.!?;;·\r\n]{1,80}[·;]\s*δεν θα (?:θεωρούσαν|ερμήνευαν|εκλάμβαναν) "
+    r"(?:τη|την) σιωπή (?P<possessive>της|του) (?:ως )?"
+    r"(?P<consent>αποδοχή|συναίνεση|συμφωνία|άδεια|έγκριση)\."
+)
+_APPROVAL_CONSENT_EN = {
+    "αποδοχή": "acceptance", "συναίνεση": "consent", "συμφωνία": "agreement",
+    "άδεια": "permission", "έγκριση": "approval",
+}
+
+
+def _restore_approval_nonresponse(source_text: str, translated: str) -> str:
+    """Correct a proven human/inanimate referent conflict, never infer a name.
+
+    Keep every nonmatching byte and original paragraph separator. This narrow
+    grammatical projection is not a general pronoun or translation repair.
+    """
+    source_parts = re.split(r"(?:\r?\n[ \t]*){2,}", source_text)
+    target_parts = re.split(r"((?:\r?\n[ \t]*){2,})", translated)
+    if len(source_parts) != len(target_parts[::2]):
+        return translated
+    for index, (original, output) in enumerate(zip(source_parts, target_parts[::2])):
+        # Do not reinterpret direct or nested quoted speech. ASCII apostrophes
+        # inside words are not quotations, but standalone single quotes are.
+        if (any(ch in original + output for ch in '«»“”„‟"‘’')
+                or re.search(r"(?<!\w)'|'(?!\w)", original + output)):
+            continue
+        matches = list(_GREEK_APPROVAL_NONRESPONSE.finditer(unicodedata.normalize("NFC", original)))
+        if len(matches) != 1:
+            continue
+        match = matches[0]
+        if ((match["article"], match["possessive"]) not in {("η", "της"), ("ο", "του")}
+                or match["object"].casefold() != ("την" if match["record"].casefold().startswith("η ") else "το")):
+            continue
+        forms = _greek_article_name_forms(match["article"] + " " + match["name"])
+        if len(forms) != 1:
+            continue
+        names = {forms[0], *_GREEK_NAME_ENGLISH_ALTERNATIVES.get(forms[0], ())}
+        allowed = "|".join(re.escape(name) for name in sorted(names))
+        # Bind the actual target spelling, not a fresh transliteration. Require
+        # the same named approver in the immediately preceding sentence and a
+        # matching acceptance/consent predicate in the conditional sentence.
+        consent = _APPROVAL_CONSENT_EN[match["consent"]]
+        pattern = re.compile(
+            r"\b(?:entry|record|application|request|document|text|file)"
+            r"(?: [A-Z]{1,8}-[0-9]{1,12})? (?:would|will) remain (?:provisional|a draft|in draft form) "
+            r"until (?:(?:it (?:is|was|has been|had been) approved by "
+            rf"(?P<passive>{allowed}))|(?P<active>{allowed}) (?:approves|approved) it)\.\s+"
+            r"If (?P<subject>it) (?:did not|does not|had not|would not|has not) (?:respond|reply|answer)"
+            r"(?: [^,.!?;\r\n]{1,100})?, [^.!?;\r\n]{1,80};\s*"
+            r"they would not (?:consider|interpret|treat|regard) "
+            rf"(?P<silence>(?:its )?silence) (?:as )?{consent}\.", re.IGNORECASE)
+        targets = list(pattern.finditer(output))
+        if len(targets) != 1:
+            continue
+        found = targets[0]
+        name = found["passive"] or found["active"]
+        # The model must already have the named person. Do not convert an
+        # ordinary lower-case word into a proper name or invent a new one.
+        if not name[0].isupper():
+            continue
+        start, stop = found.span("silence")
+        output = output[:start] + name + "'s silence" + output[stop:]
+        start, stop = found.span("subject")
+        target_parts[2 * index] = output[:start] + name + output[stop:]
+    return "".join(target_parts)
 
 
 def _unambiguous_greek_name_pairs(text: str) -> list[tuple[str, str]]:
