@@ -1635,6 +1635,22 @@ def _color_retry_lexicon(cores, source, target):
             + "; ".join(examples) + ". ")
 
 
+def _initial_color_lexicon(cores, source, target):
+    """Guide contrasting explicit object colors before the first Greek request.
+
+    Limit to two or more unambiguous differently colored objects in one entry.
+    Reuse the bounded lexicon; do not infer missing colors or alter the source.
+    """
+    if (source, target) != ("en", "el"):
+        return ""
+    for core in cores:
+        objects = _explicit_color_objects(core, source)
+        if (len(objects) >= 2 and all(len(colors) == 1 for colors in objects.values())
+                and len(set().union(*objects.values())) >= 2):
+            return _color_retry_lexicon(cores, source, target)
+    return ""
+
+
 def _translation_color_conflicts(cores, translated, source, target):
     if {source, target} != {"en", "el"}:
         return []
@@ -3690,9 +3706,11 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
         if any(paragraph for _, _, _, _, paragraph in batch):
             entry_hint += ("Translate each input id independently and completely. Do not combine paragraphs "
                            "or move sentences, reference identifiers or quantities between entries. ")
-        # If the shared recovery was spent earlier, guide explicit color/object
-        # pairs before inference. No extra call or output substitution.
-        spent_color_hint = _color_retry_lexicon(cores, source, target) if retry_used else ""
+        # Guide contrasting explicit object colors before the first Greek
+        # request, or any eligible pairs after the shared recovery was spent.
+        # No extra call or output substitution.
+        spent_color_hint = (_color_retry_lexicon(cores, source, target) if retry_used
+                            else _initial_color_lexicon(cores, source, target))
         target_name = "Greek" if target == "el" else "English"
         messages = [
             {"role": "system", "content": (
