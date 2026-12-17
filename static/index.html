@@ -442,11 +442,14 @@
    if(editing.segments.some((s,i)=>s.text!==editorSavedSource.texts[i]&&!s.text.trim()))return "Every segment needs text.";
    return "";
  }
+ function editorNeedsSavedRefresh(){
+   return !!(editorLastSave?.pending&&editing?.id===editorLastSave.id&&editing.updated_at===editorLastSave.expected);
+ }
  function updateEditorGenerationControls(){
    for(const kind of ["en","el","summary"]){
      const exists=kind==="summary"?!!editing?.summary:!!editing?.translations?.[kind];
      const button=$("editor-generate-"+kind);
-     button.disabled=!editing||editorDirty||editorSaving||editorGenerating||editorHighlighting||exists;
+     button.disabled=!editing||editorDirty||editorSaving||editorGenerating||editorHighlighting||editorNeedsSavedRefresh()||exists;
      button.textContent=exists?(kind==="summary"?"Summary saved":kind==="en"?"English saved":"Greek saved"):(kind==="summary"?"Create AI summary & chapters":kind==="en"?"Create English output":"Create Greek output");
    }
  }
@@ -718,7 +721,7 @@
      const chapterBound=chapterStart===null||saved.segments[sourceIndex]?.start===chapterStart;
      if(!chapterBound)sourceIndex=0;
      editorPage=Math.floor(Math.max(0,Math.min(sourceIndex,editing.segments.length-1))/perPage);editorDirty=false;
-     $("editor-highlights").disabled=editorSaving||editorGenerating||editorHighlighting;$("editor-save").disabled=editorSaving||editorGenerating||editorHighlighting;updateEditorGenerationControls();
+     $("editor-highlights").disabled=editorSaving||editorGenerating||editorHighlighting||editorNeedsSavedRefresh();$("editor-save").disabled=editorSaving||editorGenerating||editorHighlighting;updateEditorGenerationControls();
      $("edit-title").value=editing.title;
      $("editor-message").textContent=chapterBound?"":"The saved source changed; the requested chapter could not be located.";
      $("editor").hidden=false;
@@ -735,7 +738,7 @@
  $("editor-next").addEventListener("click",()=>{if(editing&&(editorPage+1)*perPage<editing.segments.length){editorPage++;showEditorPage();}});
  $("editor-close").addEventListener("click",()=>{if(editorDirty&&!confirm("Discard your unsaved edits?"))return;editorSession++;$("editor").hidden=true;editing=null;editorDirty=false;});
  $("editor-highlights").addEventListener("click",async()=>{
-   if(!editing||editorDirty||editorSaving||editorGenerating||editorHighlighting)return;
+   if(!editing||editorDirty||editorSaving||editorGenerating||editorHighlighting||editorNeedsSavedRefresh())return;
    const id=editing.id,session=editorSession,revision=editorRevision,expected=editing.updated_at;
    editorHighlighting=true;$("editor-highlights").disabled=true;$("editor-save").disabled=true;updateEditorGenerationControls();
    try{
@@ -760,7 +763,7 @@
  });
  for(const kind of ["en","el","summary"]){
    $("editor-generate-"+kind).addEventListener("click",async()=>{
-     if(!editing||editorDirty||editorSaving||editorGenerating||editorHighlighting)return;
+     if(!editing||editorDirty||editorSaving||editorGenerating||editorHighlighting||editorNeedsSavedRefresh())return;
      const id=editing.id,session=editorSession,revision=editorRevision,expected=editing.updated_at;
      editorGenerating=true;updateEditorGenerationControls();
      $("editor-save").disabled=true;$("editor-highlights").disabled=true;
@@ -798,19 +801,30 @@
    if(!editing||editorSaving||editorGenerating||editorHighlighting)return;
    // Preserve untouched imported fields, even if they exceed new-input limits.
    // The server validates changed fields against the original stored source.
-   const title=editing.title;
-   const validation=editorValidationMessage();
-   if(validation){$("editor-message").textContent=validation;return;}
-   const id=editing.id,session=editorSession,revision=editorRevision,expected=editing.updated_at;
-   const body=JSON.stringify({title,expected_updated_at:expected,segments:editing.segments.map(s=>({text:s.text,speaker:s.speaker||""}))});
+   // Once the server acknowledges a write, a failed read is not a failed save.
+   // Retry only that read before submitting any newer edits against its revision.
+   const retry=editorNeedsSavedRefresh();
+   let operation=retry?editorLastSave:{id:editing.id,session:editorSession,revision:editorRevision,expected:editing.updated_at};
+   let body;
+   if(!retry){
+     const validation=editorValidationMessage();
+     if(validation){$("editor-message").textContent=validation;return;}
+     body=JSON.stringify({title:editing.title,expected_updated_at:operation.expected,segments:editing.segments.map(s=>({text:s.text,speaker:s.speaker||""}))});
+   }
+   const {id,session,revision,expected}=operation;
    editorSaving=true;$("editor-save").disabled=true;$("editor-highlights").disabled=true;updateEditorGenerationControls();
-   $("editor-message").textContent="Saving...";
+   $("editor-message").textContent=retry?"Refreshing saved version...":"Saving...";
    try{
-     const receipt=await api(`/api/library/${encodeURIComponent(id)}`,{method:"PUT",headers:{"Content-Type":"application/json"},body});
-     editorLastSave={id,expected};
+     if(!retry){
+       operation.receipt=await api(`/api/library/${encodeURIComponent(id)}`,{method:"PUT",headers:{"Content-Type":"application/json"},body});
+       operation.pending=true;editorLastSave=operation;
+     }
+     const receipt=operation.receipt;
      const saved=await api(`/api/library/${encodeURIComponent(id)}`);
+     if(saved.updated_at===expected)throw Error("The saved version has not arrived yet.");
+     operation.pending=false;
      if(saved.updated_at!==receipt.updated_at){
-       if(editing?.id===id&&session===editorSession){
+       if(editing?.id===id&&editing.updated_at===expected){
          $("editor-message").textContent="Your earlier version was saved, but the library changed again. Copy any unsaved edits before reloading the saved transcript.";
        }
        return;
@@ -854,8 +868,22 @@
      }
      editing=saved;editorDirty=false;$("edit-title").value=editing.title;showEditorPage();
      $("editor-message").textContent=receipt.source_changed ? "Saved. Older translations, summaries and source highlights were cleared; exported files now reflect your edits." : "Saved. Existing translations, summaries and source highlights were preserved.";
-   }catch(e){if(editing?.id===id&&session===editorSession)$("editor-message").textContent="Save failed: "+e.message;}
-   finally{editorSaving=false;$("editor-save").disabled=editorGenerating;$("editor-highlights").disabled=editorDirty||editorGenerating||editorHighlighting;updateEditorGenerationControls();}
+   }catch(e){
+     if(operation.receipt&&editing?.id===id&&editing.updated_at===expected){
+       operation.pending=true;
+       // Do not display invalidated derived outputs while the read is pending.
+       if(operation.receipt.source_changed){
+         editing.translations={};editing.summary=null;editing.highlights=null;
+         renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{});
+         renderEditorTranslations();renderEditorSummary(editing);
+         renderHighlights($("editor-highlights-result"),null,[],()=>{});
+       }
+       $("editor-message").textContent="Saved on disk, but the saved version could not be refreshed. Click Save changes to refresh first; newer edits are kept. "+e.message;
+     }else if(!operation.receipt&&editing?.id===id&&session===editorSession){
+       $("editor-message").textContent="Save failed: "+e.message;
+     }
+   }
+   finally{editorSaving=false;$("editor-save").disabled=editorGenerating;$("editor-highlights").disabled=editorDirty||editorGenerating||editorHighlighting||editorNeedsSavedRefresh();updateEditorGenerationControls();}
  });
  $("editor-delete").addEventListener("click",async()=>{
    if(!editing||!confirm("Permanently delete this saved transcript?"))return;
