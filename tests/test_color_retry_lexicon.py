@@ -31,9 +31,11 @@ def test_retained_actual_retry_still_rejected(monkeypatch):
     with pytest.raises(ai.EnhancementError, match='object color'):
         ai.translate_segments(segments(SOURCE), 'el', 'en')
     assert len(calls) == 2
-    assert 'Lexical anchors' not in calls[0]['messages'][0]['content']
-    assert 'blue cable = μπλε καλώδιο' in calls[1]['messages'][0]['content']
-    assert 'red folder = κόκκινος φάκελος' in calls[1]['messages'][0]['content']
+    # Contrasting explicit object colors now receive guidance on both calls.
+    # The retained wrong responses must still be rejected after the single retry.
+    for call in calls:
+        assert 'blue cable = μπλε καλώδιο' in call['messages'][0]['content']
+        assert 'red folder = κόκκινος φάκελος' in call['messages'][0]['content']
 
 
 def test_corrected_reply_and_other_entries_preserved(monkeypatch):
