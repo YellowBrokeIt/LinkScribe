@@ -90,3 +90,32 @@ def test_folder_lexical_controls(before, after, expected):
 def test_completed_action_controls(before, after, expected):
     assert bool(ai._completion_to_intention_indices([before], [after], 'en', 'el')) is expected
     assert not ai._completion_to_intention_indices([before], [after], 'el', 'en')
+
+
+def test_clipped_recovery_warns_against_completed_action_drift(monkeypatch):
+    """Both rejected replies match actual 199be79 artifact 17096291225."""
+    calls = install(monkeypatch, [[ACTION_INITIAL], [ACTION_SAVED]])
+    original = segments(ACTION_SOURCE)
+    before = deepcopy(original)
+    with pytest.raises(ai.EnhancementError, match='completed action into a decision'):
+        ai.translate_segments(original, 'el', 'en')
+    assert len(calls) == 2 and original == before
+    assert 'completed past events' not in calls[0]['messages'][0]['content']
+    assert 'completed past events' in calls[1]['messages'][0]['content']
+
+
+def test_clipped_recovery_preserves_corrected_reply_and_budget(monkeypatch):
+    calls = install(monkeypatch, [[ACTION_INITIAL], [ACTION_GOOD]])
+    original = segments(ACTION_SOURCE)
+    before = deepcopy(original)
+    assert ai.translate_segments(original, 'el', 'en') == segments(ACTION_GOOD)
+    assert len(calls) == 2 and original == before
+    assert 'completed past events' in calls[1]['messages'][0]['content']
+
+
+def test_clipped_recovery_does_not_prime_unrelated_actions(monkeypatch):
+    calls = install(monkeypatch, [['Ο καιρός είναι κα... (το κείμενο δεν έχει τελειώσει)'], ['Ο καιρός είναι καλός σήμερα.']])
+    original = segments('The weather is good today.')
+    assert ai.translate_segments(original, 'el', 'en') == segments('Ο καιρός είναι καλός σήμερα.')
+    assert len(calls) == 2
+    assert 'completed past events' not in calls[1]['messages'][0]['content']
