@@ -22,7 +22,8 @@ LABELS = [{'start': 0.1, 'end': 1.0, 'text': 'Πρώτο', 'speaker': 'Speaker 1
 @pytest.mark.parametrize('defect', ['valid', 'empty', 'backwards', 'lost-text', 'changed-text',
                                     'nested-nan', 'unicode', 'warning-string', 'warning-object',
                                     'provenance-secret', 'provenance-list', 'provenance-budget',
-                                    'malformed-segment', 'missing-provenance'])
+                                    'malformed-segment', 'missing-provenance', 'shifted-source',
+                                    'cross-source-merge', 'zero-duration', 'changed-whitespace'])
 def test_speaker_report_preserves_source_and_restore(tmp_path, monkeypatch, defect):
     monkeypatch.setattr(library, 'DB_FILE', tmp_path / 'library.sqlite3')
     monkeypatch.setattr(app, 'DATA_DIR', tmp_path / 'jobs')
@@ -44,6 +45,12 @@ def test_speaker_report_preserves_source_and_restore(tmp_path, monkeypatch, defe
     elif defect == 'provenance-budget': report['provenance']['oversized'] = 'x' * 4097
     elif defect == 'malformed-segment': report['segments'][0] = None
     elif defect == 'missing-provenance': del report['provenance']
+    elif defect == 'shifted-source': report['segments'][1].update(start=3.5, end=3.9)
+    elif defect == 'cross-source-merge':
+        report['segments'][1].update(end=6.0, text='δεύτερο. Τρίτο.')
+        report['segments'].pop()
+    elif defect == 'zero-duration': report['segments'][0]['end'] = report['segments'][0]['start']
+    elif defect == 'changed-whitespace': report['segments'][0]['text'] = 'Πρώ το'
     monkeypatch.setattr(app, 'assign_speakers', lambda *a, **kw: deepcopy(report))
     recognition = app.RecognitionResult(source, 'el', warnings=['Timing estimate.'],
                                         asr_provenance={'engine': 'synthetic'})
@@ -77,3 +84,23 @@ def test_speaker_report_preserves_source_and_restore(tmp_path, monkeypatch, defe
     monkeypatch.setattr(library, 'DB_FILE', tmp_path / 'restored.sqlite3')
     assert library_backup.restore_backup(backup)['imported'] == 1
     assert library.get(job.id) == saved
+
+
+def test_projection_admits_fixed_timing_and_existing_word_jitter(tmp_path, monkeypatch):
+    monkeypatch.setattr(library, 'DB_FILE', tmp_path / 'library.sqlite3')
+    monkeypatch.setattr(app, 'DATA_DIR', tmp_path / 'jobs')
+    monkeypatch.setattr(app, 'jobs', {})
+    monkeypatch.setattr(app, '_release_audio_models', lambda **kw: None)
+    source = deepcopy(SOURCE)
+    # The validated fixed-text pass can move an interval away from the
+    # baseline. Bind labeled groups to that pass, not the old timestamps.
+    adjusted = [{**source[0], 'start': 0.5, 'end': 3.5}, source[1]]
+    labels = [{**LABELS[0], 'start': 0.46}, {**LABELS[1], 'end': 3.54}, LABELS[2]]
+    report = {'segments': labels, 'warnings': [], 'provenance': {'backend': 'synthetic'}}
+    monkeypatch.setattr(app, 'assign_speakers', lambda *a, **kw: deepcopy(report))
+    recognition = app.RecognitionResult(source, 'el', speaker_segments=adjusted)
+    job = app._new_job('uploaded:fixture.wav', 'Adjusted Greek dialogue')
+    app._enhance_and_save(job.id, source, 'el', 'local_audio_ai', Path('fixture.wav'),
+                          True, 'none', False, recognition)
+    assert library.get(job.id)['segments'] == labels
+    assert source == SOURCE and not job.warnings

@@ -1191,6 +1191,35 @@ def _validate_generated_json(value: Any) -> None:
         raise library_backup.BackupError("Generated enhancement is not valid restorable JSON.") from exc
 
 
+def _validate_speaker_projection(source: list[dict[str, Any]], labeled: list[dict[str, Any]]) -> None:
+    """Keep every labeled group within its own recognized source interval.
+
+    The native alignment may split a source segment and strip whitespace at
+    new boundaries. It must not merge across source segments, change internal
+    text, or move speech outside the existing 50 ms word-time tolerance.
+    """
+    groups = iter(labeled)
+    for original in source:
+        text = original["text"].strip()
+        offset = 0
+        while offset < len(text):
+            group = next(groups, None)
+            if group is None:
+                raise EnhancementError("Speaker labeling lost source text; original transcript retained.")
+            spoken = group["text"].strip()
+            if not spoken or not text.startswith(spoken, offset):
+                raise EnhancementError("Speaker labeling changed source text boundaries; original transcript retained.")
+            start, end = group["start"], group["end"]
+            if not (0 <= start < end <= MAX_SECONDS + 0.1 and
+                    start >= original["start"] - 0.05 and end <= original["end"] + 0.05):
+                raise EnhancementError("Speaker labeling left source timing bounds; original transcript retained.")
+            offset += len(spoken)
+            while offset < len(text) and text[offset].isspace():
+                offset += 1
+    if next(groups, None) is not None:
+        raise EnhancementError("Speaker labeling added source groups; original transcript retained.")
+
+
 def _enhance_and_save(job_id: str, segments: list[dict[str,Any]], language: str,
                       method: str, audio: Path | None, speakers: bool, target: str, summary_enabled: bool,
                       recognition: RecognitionResult | None = None, highlights_enabled: bool = False) -> None:
@@ -1228,6 +1257,7 @@ def _enhance_and_save(job_id: str, segments: list[dict[str,Any]], language: str,
                     return (char for item in items for char in item["text"] if not char.isspace())
                 if any(a != b for a, b in zip_longest(spoken_chars(baseline), spoken_chars(labeled))):
                     raise EnhancementError("Speaker labeling changed source text; original transcript retained.")
+                _validate_speaker_projection(candidate, labeled)
                 speaker_warnings = speaker_report["warnings"]
                 provenance = speaker_report["provenance"]
                 if (not isinstance(speaker_warnings, list) or
