@@ -253,6 +253,15 @@ def test_annotated_copied_paragraph_uses_existing_raw_retry(monkeypatch, outcome
             assert len(wire.split('JSON input: ', 1)[1].encode('utf-8')) <= ai.MAX_JSON_TRANSLATION_INPUT_BYTES
             assert payload['num_predict'] == 906
             return {'translations': [part + '.' for part in expected[5][:-1].split('. ')]}
+        if len(calls) == 8:
+            # The permission-status paragraph now also uses one framed request.
+            assert outcome == 'success'
+            assert [item['id'] for item in items] == list(range(4))
+            assert [item['text'] for item in items] == [part + '.' for part in originals[6][:-1].split('. ')]
+            schema = payload['response_schema']['properties']['translations']
+            assert schema['minItems'] == schema['maxItems'] == 4
+            assert len(wire.split('JSON input: ', 1)[1].encode('utf-8')) <= ai.MAX_JSON_TRANSLATION_INPUT_BYTES
+            return {'translations': [part + '.' for part in expected[6][:-1].split('. ')]}
         assert len(items) == 1
         text = items[0]['text']
         if len(calls) == 3:

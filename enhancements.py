@@ -3576,15 +3576,28 @@ def _spent_plain_sentence_parts(core: str, source: str, target: str):
 
     Unrestricted single-string generation can run to the request deadline.
     Use one request with distinct sentence positions, retaining all context.
-    Leave quantities, opaque identifiers, quotes and ambiguous punctuation on
-    their existing path; their dedicated guards/recovery take precedence.
+    Leave quantities on their existing path except for a single explicit
+    permission-status contrast in a separate number-free sentence. Opaque
+    identifiers, quotes and ambiguous punctuation remain excluded.
     """
     if ((source, target) != ("en", "el")
-            or any(c.isnumeric() for c in core)
             or _TRANSLATION_REFERENCE_CODE.search(core)
             or "[[" in core or "]]" in core):
         return None
-    return _complete_declarative_parts(core, source, allow_english_internal_punctuation=True)
+    split = _complete_declarative_parts(core, source, allow_english_internal_punctuation=True)
+    if split is None:
+        return None
+    if any(c.isnumeric() for c in core):
+        # A native late paragraph lost the requested/granted relation even
+        # though both dates and both permission words survived. With the
+        # recovery already spent, isolate exactly one explicit contrast in
+        # a number-free sentence. Neighboring sentences retain their own
+        # numeric validation; all other numeric prose stays on its old path.
+        contrasts = [part for part in split[0]
+                     if _REQUESTED_PERMISSION_EN.search(_normalized_duration_text(part))]
+        if len(contrasts) != 1 or any(c.isnumeric() for c in contrasts[0]):
+            return None
+    return split
 
 
 def _check_duration_recovery(translated, required, target):
@@ -3814,7 +3827,13 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                  " All entries are consecutive sentences of one paragraph. Use surrounding "
                  "sentences for context, but translate each sentence completely in its own entry. "
                  "Do not move text between entries. Finish each complete declarative sentence "
-                 "with a single full stop, never an ellipsis or a clipped word."},
+                 "with a single full stop, never an ellipsis or a clipped word."
+                 + (" Keep the explicit permission contrast in its own sentence: "
+                    "use a contrast connector such as ενώ or αντί να, e.g. "
+                    "είχε δοθεί ενώ είχε μόνο ζητηθεί. Do not join the states "
+                    "with a second ότι or treat them as equivalent."
+                    if plain_frame and any(_REQUESTED_PERMISSION_EN.search(_normalized_duration_text(part))
+                                           for part in parts) else "")},
                 {"role": "user", "content": f"Translate each text into {target_name}. Keep all content, never summarize. JSON input: {_translation_json(parts)}"},
             ]
             sentence_payload = {"task": "translation", "messages": sentence_messages,
