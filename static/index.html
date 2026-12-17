@@ -352,6 +352,17 @@
    }
    return response.json();
  }
+ // Bound the entire status GET, including consumption of its response body.
+ async function readStatus(url){
+   const controller=new AbortController();
+   let timedOut=false;
+   const timer=setTimeout(()=>{timedOut=true;controller.abort();},15000);
+   try{return await api(url,{signal:controller.signal});}
+   catch(error){
+     if(!timedOut)throw error;
+     const timeout=Error("Status check timed out");timeout.statusRetryable=true;throw timeout;
+   }finally{clearTimeout(timer);}
+ }
  const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
  // Retry only transient status reads, never the submission or a known job failure.
  function retryStatus(error,failures){
@@ -503,7 +514,7 @@
    let failures=0;
    while(jobId===currentJob){
      try{
-       const job=await api(`/api/jobs/${encodeURIComponent(jobId)}`);
+       const job=await readStatus(`/api/jobs/${encodeURIComponent(jobId)}`);
        if(jobId!==currentJob)return;
        failures=0;
        if(job.status==="done"){showStatus("Transcript created","Saved to your local library.",false,false);await showResults(job);currentJob=null;setWorking(false);return;}
@@ -555,7 +566,7 @@
    let failures=0;
    while(batchId===currentBatch){
      try{
-       const batch=await api(`/api/batches/${encodeURIComponent(batchId)}`);
+       const batch=await readStatus(`/api/batches/${encodeURIComponent(batchId)}`);
        if(batchId!==currentBatch)return;
        failures=0;
        if(view===batchViewRequest)renderBatch(batch);
