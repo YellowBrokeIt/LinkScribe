@@ -586,6 +586,28 @@ def _greek_unaccented_search_key(value: str | None) -> str | None:
     return key
 
 
+def _saved_translation_matches(raw_source: bytes, raw_translations: bytes,
+                               term: str, search_key) -> int:
+    """Search only the same structurally admitted translations as the editor."""
+    from library_backup import _validate_timed_enhancements
+
+    # Most source-only records need no source JSON decoding at all.
+    if raw_translations in (None, b'{}', b'{\x00}\x00', b'\x00{\x00}'):
+        return 0
+    try:
+        segments = _decode_source_segments(raw_source)
+    except UnreadableTranscript:
+        return 0
+    try:
+        translations = _decode_optional_json(raw_translations)
+        _validate_timed_enhancements(segments, translations, None)
+    except (ValueError, TypeError, RecursionError, OverflowError):
+        translations = _recover_saved_translation(raw_translations, segments)
+    # Never match serialized keys, speaker metadata or a phrase spanning
+    # two different target languages. Do not repair or mutate the saved row.
+    return int(any(term in search_key(_plain(items)) for items in translations.values()))
+
+
 def list_page(query: str = "", limit: int = 50, *, before: tuple[float, str] | None = None) -> dict[str, Any]:
     """Seek through a stable descending order, including equal creation times."""
     limit = min(max(int(limit), 1), 100)
@@ -616,7 +638,15 @@ def list_page(query: str = "", limit: int = 50, *, before: tuple[float, str] | N
                     and any(letter in _GREEK_SEARCH_LETTERS for letter in term)):
                 search_key = _greek_unaccented_search_key
             connection.create_function("linkscribe_search_key", 1, search_key, deterministic=True)
-            clauses.append(f"(instr(linkscribe_search_key({title}), ?) > 0 OR instr(linkscribe_search_key({plain}), ?) > 0)")
+            connection.create_function("linkscribe_translation_matches", 2,
+                lambda raw_source, raw_translations: _saved_translation_matches(
+                    raw_source, raw_translations, term, search_key), deterministic=True)
+            # CASE short-circuits translation decoding when the original title
+            # or text matches, preserving the cheap original-search route.
+            clauses.append(f"(CASE WHEN instr(linkscribe_search_key({title}), ?) > 0 "
+                           f"OR instr(linkscribe_search_key({plain}), ?) > 0 THEN 1 "
+                           "ELSE linkscribe_translation_matches(CAST(segments AS BLOB), "
+                           "CAST(translations AS BLOB)) END = 1)")
             parameters.extend((term, term))
         created = _timestamp_sql("created_at")
         updated = _timestamp_sql("updated_at")
