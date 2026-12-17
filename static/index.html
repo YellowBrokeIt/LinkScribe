@@ -736,20 +736,24 @@
  for(const kind of ["en","el","summary"]){
    $("editor-generate-"+kind).addEventListener("click",async()=>{
      if(!editing||editorDirty||editorSaving||editorGenerating||editorHighlighting)return;
-     const id=editing.id,session=editorSession,revision=editorRevision;
+     const id=editing.id,session=editorSession,revision=editorRevision,expected=editing.updated_at;
      editorGenerating=true;updateEditorGenerationControls();
      $("editor-save").disabled=true;$("editor-highlights").disabled=true;
      $("editor-message").textContent="Waiting for local AI. You can continue reading or close the editor; the saved transcript stays available.";
      try{
-       const saved=await api(`/api/library/${encodeURIComponent(id)}/generate/${kind}?expected_updated_at=${encodeURIComponent(editing.updated_at)}`,{method:"POST"});
+       const saved=await api(`/api/library/${encodeURIComponent(id)}/generate/${kind}?expected_updated_at=${encodeURIComponent(expected)}`,{method:"POST"});
        if(tab==="library")loadLibrary();
        if(resultJob?.library_id===id && !$("results").hidden){
          await showResults({...resultJob,extras:{...resultJob.extras,summary:!!saved.summary,translation_language:Object.keys(saved.translations||{})[0]||"",highlights:!!saved.highlights}},false);
        }
-       if(!editing||editing.id!==id||session!==editorSession)return;
-       if(revision!==editorRevision){
+       // Reopening this same record during generation may have read the old
+       // revision. Reconcile only that exact revision, never another record or
+       // a newer saved source obtained while the response was pending.
+       if(!editing||editing.id!==id||editing.updated_at!==expected)return;
+       if(editorDirty||(session===editorSession&&revision!==editorRevision)){
          // The server accepted exactly our saved source revision. Keep any
-         // later unsaved text, and move only its saved-output/revision view.
+         // later unsaved text, including edits in a reopened editor, and move
+         // only its saved-output/revision view.
          editing.updated_at=saved.updated_at;editing.summary=saved.summary;editing.translations=saved.translations;
          editing.highlights=saved.highlights;editing.processing_metadata=saved.processing_metadata;
          rememberEditorSource(saved);renderEditorTranslations();

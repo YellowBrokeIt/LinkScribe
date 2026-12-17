@@ -287,3 +287,68 @@ def test_browser_preserves_unsaved_edit_while_generation_response_pending(saved,
     pw.expect(page.locator("#editor-message")).to_contain_text("Older translations")
     assert library.get(ID)["segments"][0]["text"] == "Newer unsaved correction."
     assert library.get(ID)["translations"] == {}
+
+
+def test_browser_reopened_record_keeps_edit_and_reconciles_pending_generation(saved, browser_page):
+    client, page, pw = browser_page
+    _open_record(page, pw, "Owned saved text")
+    # Hold the outbound request, not the response, so reopening reads the
+    # pre-generation revision from the real API and SQLite library.
+    page.evaluate("""() => {
+      const original=window.fetch;
+      window.fetch=async (path,options) => {
+        if(path.includes('/generate/')) await new Promise(resolve=>window.releaseGeneration=resolve);
+        return original(path,options);
+      };
+    }""")
+    page.locator("#editor-generate-el").click()
+    page.wait_for_function("typeof window.releaseGeneration === 'function'")
+    page.locator("#editor-close").click()
+    _open_record(page, pw, "Owned saved text")
+    text = page.locator("#editor-rows textarea").first
+    text.fill("Correction after reopening.")
+    pw.expect(page.locator("#editor-save")).to_be_disabled()
+    page.evaluate("window.releaseGeneration()")
+    pw.expect(page.locator("#editor-save")).to_be_enabled()
+    pw.expect(text).to_have_value("Correction after reopening.")
+    assert library.get(ID)["translations"] == {"el": GREEK}
+    page.locator("#editor-save").click()
+    pw.expect(page.locator("#editor-message")).to_contain_text("Older translations")
+    assert library.get(ID)["segments"][0]["text"] == "Correction after reopening."
+    assert library.get(ID)["translations"] == {}
+
+
+def test_browser_reopened_newer_source_does_not_accept_old_generation_response(saved, browser_page):
+    client, page, pw = browser_page
+    _open_record(page, pw, "Owned saved text")
+    page.evaluate("""() => {
+      const original=window.fetch;
+      window.fetch=async (path,options) => {
+        const response=await original(path,options);
+        if(path.includes('/generate/')) await new Promise(resolve=>window.releaseGeneration=resolve);
+        return response;
+      };
+    }""")
+    page.locator("#editor-generate-el").click()
+    page.wait_for_function("typeof window.releaseGeneration === 'function'")
+    assert library.get(ID)["translations"] == {"el": GREEK}
+    # Another client saved a new source after generation committed.
+    current = library.get(ID)
+    changed = deepcopy(SOURCE)
+    changed[0]["text"] = "Different saved source."
+    response = client.put(f"/api/library/{ID}", json={"title": current["title"], "segments": changed,
+                                                        "expected_updated_at": current["updated_at"]})
+    assert response.status_code == 200
+    page.locator("#editor-close").click()
+    _open_record(page, pw, "Owned saved text")
+    text = page.locator("#editor-rows textarea").first
+    pw.expect(text).to_have_value("Different saved source.")
+    text.fill("Correction to the newer source.")
+    page.evaluate("window.releaseGeneration()")
+    pw.expect(page.locator("#editor-save")).to_be_enabled()
+    pw.expect(text).to_have_value("Correction to the newer source.")
+    pw.expect(page.locator(".segment-translation")).to_have_count(0)
+    page.locator("#editor-save").click()
+    pw.expect(page.locator("#editor-message")).to_contain_text("Older translations")
+    assert library.get(ID)["segments"][0]["text"] == "Correction to the newer source."
+    assert library.get(ID)["translations"] == {}
