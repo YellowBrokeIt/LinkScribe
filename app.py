@@ -2082,9 +2082,17 @@ def get_library_item(item_id: str):
 async def edit_library_item(item_id: str, request: Request):
     _check_browser_origin(request)
     if not JOB_ID_RE.fullmatch(item_id): raise HTTPException(404,"Transcript not found.")
-    try: data=await request.json()
-    except (ValueError, RecursionError): raise HTTPException(400,"Invalid JSON.") from None
-    return await run_in_threadpool(_apply_library_edit, item_id, data)
+    return await run_in_threadpool(_decode_and_apply_library_edit, item_id, await request.body())
+
+
+def _decode_and_apply_library_edit(item_id: str, raw: bytes):
+    # Use the same strict JSON admission as saved records. Decode and validate
+    # large transcript edits in the worker, not on the ASGI event loop.
+    try:
+        data = library._decode_optional_json(raw)
+    except (ValueError, RecursionError):
+        raise HTTPException(400, "Invalid JSON.") from None
+    return _apply_library_edit(item_id, data)
 
 
 def _apply_library_edit(item_id: str, data: Any):

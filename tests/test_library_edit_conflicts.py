@@ -111,3 +111,44 @@ def test_same_clock_tick_changes_revision(site, monkeypatch):
     assert revision == math.nextafter(previous, math.inf)
     with pytest.raises(library.EditConflict):
         library.update_revision(ID, "Stale", get(ID)["segments"], expected_updated_at=previous)
+
+
+@pytest.mark.parametrize('bad_field', ['revision', 'title', 'segment_text', 'speaker', 'nan', 'overflow', 'surrogate'])
+def test_ambiguous_edit_json_never_mutates_saved_record(site, bad_field):
+    application, get, _ = site
+    original = get(ID)
+    revision = original['updated_at']
+    valid = json.dumps(body('Changed', revision), ensure_ascii=False)
+    if bad_field == 'revision':
+        # A stale token must not silently disappear behind a duplicate key.
+        valid = '{"expected_updated_at": -1, ' + valid[1:]
+    elif bad_field == 'title':
+        valid = '{"title": "Different", ' + valid[1:]
+    elif bad_field == 'segment_text':
+        valid = valid.replace('"text":', '"text": "Other", "text":')
+    elif bad_field == 'speaker':
+        valid = valid.replace('"speaker":', '"speaker": "Other", "speaker":')
+    else:
+        extra = {'nan': 'NaN', 'overflow': '1e999', 'surrogate': '"\\ud800"'}[bad_field]
+        valid = valid[:-1] + ', "ignored": ' + extra + '}'
+    with TestClient(application) as client:
+        response = client.put(URL, content=valid.encode('utf-8'),
+                              headers={'Content-Type': 'application/json'})
+    assert response.status_code == 400
+    assert get(ID) == original
+
+
+def test_edit_json_decode_runs_off_event_loop(site, monkeypatch):
+    application, get, observed = site
+    decode = library._decode_optional_json
+
+    def observe(raw):
+        if isinstance(raw, bytes) and b'expected_updated_at' in raw:
+            observed['decoder'] = threading.get_ident()
+        return decode(raw)
+
+    monkeypatch.setattr(library, '_decode_optional_json', observe)
+    with TestClient(application) as client:
+        response = client.put(URL, json=body('Valid', get(ID)['updated_at']))
+    assert response.status_code == 200
+    assert observed['decoder'] == observed['worker'] != observed['event_loop']
