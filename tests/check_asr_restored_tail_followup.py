@@ -59,6 +59,19 @@ def audit_report(report, record, *, expected_app_sha256):
         and options["hallucination_silence_threshold"] is None
         for options in (requested, effective))})
     raw = evidence.get("raw_segment_constructions", [])
+    # Diagnostic only: a fully contained segment is still required by the
+    # frozen check. A boundary-crossing match can explain a failed anchor but
+    # cannot prove word timing or change any pass/fail decision.
+    for anchor, (name, lo, hi, pattern) in zip(result["anchors"], frozen.ANCHORS):
+        anchor["boundary_crossing_matches"] = [
+            {key: item[key] for key in ("start", "end", "text")}
+            for item in raw
+            if not anchor["passed"] and anchor["name"] == name
+            and frozen.timed(item) and isinstance(item.get("text"), str)
+            and item["start"] < hi and item["end"] > lo
+            and not lo <= item["start"] <= item["end"] <= hi
+            and re.search(pattern, frozen.normalize(item["text"]))
+        ]
     checks.append({"name": "no_unrequested_word_alignment", "passed": bool(raw)
                    and all(item.get("words") is None or item.get("words") == [] for item in raw)})
     passed = all(check["passed"] for check in checks)

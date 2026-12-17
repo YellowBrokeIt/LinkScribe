@@ -90,3 +90,29 @@ def test_bounded_projection_does_not_waive_frozen_raw_timing_limit(restored_pair
         record['segments'][-1][key] = original
     evidence['bounded_segment_projection_matches_saved_text_and_times'] = False
     assert checker.audit_report(report, record, expected_app_sha256='frozen-app')['status'] == 'fail'
+
+
+def test_boundary_crossing_match_is_diagnostic_not_a_pass(restored_pair):
+    report, record = restored_pair
+    raw = report['fixtures'][0]['verification']['raw_segment_constructions']
+    # The latest actual run recognized the words in a segment that began
+    # 0.82 seconds before the frozen 510-second lower bound.
+    raw[0].update(start=509.18, end=520.18)
+    record['segments'][0].update(start=509.18, end=520.18)
+    result = checker.audit_report(report, record, expected_app_sha256='frozen-app')
+    assert result['status'] == 'fail'
+    assert {c['name'] for c in result['checks'] if not c['passed']} == {'late_dialogue_world_changed'}
+    anchor = next(a for a in result['anchors'] if a['name'] == 'world_changed')
+    assert anchor['passed'] is False
+    assert anchor['boundary_crossing_matches'] == [dict(start=509.18, end=520.18, text=raw[0]['text'])]
+    assert result['word_timing_accuracy_approved'] is False
+
+
+def test_missing_or_unrelated_crossing_text_does_not_match(restored_pair):
+    report, record = restored_pair
+    raw = report['fixtures'][0]['verification']['raw_segment_constructions']
+    raw[0].update(start=509.18, end=520.18, text='Unrelated speech.')
+    record['segments'][0].update(start=509.18, end=520.18, text='Unrelated speech.')
+    result = checker.audit_report(report, record, expected_app_sha256='frozen-app')
+    anchor = next(a for a in result['anchors'] if a['name'] == 'world_changed')
+    assert result['status'] == 'fail' and anchor['boundary_crossing_matches'] == []
