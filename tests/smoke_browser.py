@@ -205,6 +205,7 @@ def run(args) -> int:
                 scoped_checks = {
                     "processing-warnings": {"batch_processing_warnings_persist", "no_uncaught_javascript_errors"},
                     "highlight-speakers": {"highlight_speaker_presentation", "no_uncaught_javascript_errors"},
+                    "library-search": {"library_search_edit_pagination_exports", "no_uncaught_javascript_errors"},
                 }
                 if args.scope in scoped_checks and name not in scoped_checks[args.scope]:
                     return
@@ -567,6 +568,16 @@ def run(args) -> int:
                 page.locator("#library-search").fill("no-such-owned-fixture-identifier")
                 page.locator("#library-search").press("Enter")
                 expect(page.locator("#library-items")).to_have_text("No saved transcripts found yet.")
+                translation_query = "ΔΟΚΙΜΑΣΤΙΚΟ ΤΜΗΜΑ 1."
+                def translation_matches():
+                    response = context.request.get(BASE_URL + "/api/library", params={"q": translation_query})
+                    assert response.status == 200
+                    return [item["id"] for item in response.json()["items"]]
+                page.locator("#library-search").fill(translation_query)
+                page.locator("#library-search").press("Enter")
+                expect(page.locator("#library-items .library-item")).to_have_count(1)
+                expect(page.locator("#library-items .library-item")).to_contain_text("Owned editor fixture")
+                assert translation_matches() == [FIXTURE_ID]
                 page.locator("#library-search").fill("Zebra docket")
                 page.locator("#library-refresh").click()
                 expect(page.locator("#library-items .library-item")).to_have_count(1)
@@ -608,6 +619,7 @@ def run(args) -> int:
                 renamed = context.request.get(BASE_URL + "/api/library/" + FIXTURE_ID).json()
                 assert renamed == {**original, "title": "Renamed owned fixture", "updated_at": renamed["updated_at"]}
                 assert renamed["updated_at"] > original["updated_at"]
+                assert translation_matches() == [FIXTURE_ID]
                 check_greek_downloads(renamed)
                 for extension in ("summary_md", "highlights_md"):
                     expect(page.locator(f'#editor-downloads a[href$="/download/{extension}"]')).to_have_count(1)
@@ -647,6 +659,7 @@ def run(args) -> int:
                 assert record["segments"][0]["speaker"] == "Alex"
                 assert record["segments"][-1]["text"] == "Edited final segment remains saved."
                 assert record["translations"] == {} and record["summary"] is None
+                assert translation_matches() == []
                 text_path = download('#editor-downloads a[href$="/download/txt"]', "edited-library.txt")
                 assert "Edited first segment" in text_path.read_text(encoding="utf-8") and "Edited final segment" in text_path.read_text(encoding="utf-8")
                 shot("library-edited-desktop")
@@ -664,7 +677,8 @@ def run(args) -> int:
                 finally:
                     page.set_viewport_size({"width": 1440, "height": 1000})
                 return {"segments_preserved": 35, "title_only_preserved_enhancements": True, "edits_across_pages_saved": True,
-                        "derived_enhancements_invalidated": True, "mobile_layouts": mobile_sizes}
+                        "derived_enhancements_invalidated": True, "translation_search_and_invalidation": True,
+                        "mobile_layouts": mobile_sizes}
             check("library_search_edit_pagination_exports", search_edit_export)
             page.set_viewport_size({"width": 1440, "height": 1000})
 
@@ -1027,7 +1041,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--asr", choices=("real", "stub"), default="real")
-    parser.add_argument("--scope", choices=("all", "processing-warnings", "highlight-speakers"), default="all")
+    parser.add_argument("--scope", choices=("all", "processing-warnings", "highlight-speakers", "library-search"), default="all")
     parser.add_argument("--server-python", help="Optional Python executable containing the app's dependencies.")
     parser.add_argument("--browser-executable", help="Optional existing Chromium executable.")
     parser.add_argument("--serve", type=Path, help=argparse.SUPPRESS)

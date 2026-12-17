@@ -1,0 +1,15 @@
+# 2026-12-17 — Integrate and reverify bilingual library search
+
+Feature and draft PR #2 were both at e6e90932ca3e5be61986dd9f2b96098f5188df39. GitHub comparison confirms review head 23d35fe97bb65ddff1ac8bb01cca0a1b39913bc3 is four commits ahead, zero behind, with exactly four files changed. The previous five push workflows are completed; three succeeded, live providers and independent QA failed. No active feature run was displaced.
+
+Recovered artifact 17060652016; manifest matches exact feature head and inner source SHA256 b3c530b2de141969d5390eade74ec503ac588ec75cec5126af3a40c2e68d319b. Reconstructed the review changes and verified all three tested Git blob hashes against GitHub: library.py 959630324e2732f6b3e1f382a5f5436b90afa80d, static/index.html 53d6636d804d9f055f71cebab410f240a9af22e5, tests/test_library_translation_search.py 72a6930d93746daa144e7fa8bb02dd65130528d8.
+
+Fresh local run: 131 passed, 1 optional older artifact skipped, 26.46 s. Same command and actual translation artifact as the preceding review README; search replay across saved native outputs and restore, real Chromium ASGI bridge, SQLite and regression controls all included.
+
+Added the existing bilingual search suite to the hosted browser workflow, and extended the full real-network browser smoke's existing search/edit/export check to query a Greek translation without tonos, verify exact record identity, retain the match after title-only editing and remove it after source editing. All prior checks remain. Added a narrow library-search scope for local controlled-fixture diagnosis (does not exercise ASR). Python compile passed; 15 browser setup/native fixture tests passed in 2.63 s; three independent actual FastAPI API lifecycle assertions using the exact hosted Greek fixture passed. The scoped network smoke started its server but browser navigation was blocked by the local administrator (net::ERR_BLOCKED_BY_ADMINISTRATOR); result 1 fail / 1 pass, NOT a browser pass. Full hosted verification needed.
+
+Tested new blobs: tests/smoke_browser.py 2288b942f0c4ce849652426f1a3f19c05dc06041; .github/workflows/browser-qa.yml c0974e9d5583807ff93df1f2c7d9e069a31e26ab.
+
+Local search measurement: 250 generated saved records, 100 segments per record, both English and Greek saved translations, 8,314,880-byte SQLite database. Three warm/ordinary calls per query: absent Greek 0.2267/0.2045/0.2033 s; unique Greek match (one oldest record) 0.2032/0.2061/0.2020 s; common source 0.0019/0.0015/0.0014 s; common Greek 0.0418/0.0524/0.0467 s. Correct result counts 0,1,50,50 respectively. Python process maximum RSS 99,732 KiB including database setup and imports. This is a local synthetic search measurement only, not a whole-machine cap, native model measurement, or an arbitrary-large-library guarantee. Reproduction script retained alongside this record.
+
+Direct Git DNS unavailable; connector publication with expected head. No provider, native model, application version, advertised features or gate changes. Remaining language semantics, broad ASR/speaker accuracy, external provider acquisition and whole-machine resource qualification remain unresolved.
