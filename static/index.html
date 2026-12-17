@@ -300,6 +300,7 @@
  const form=$("job-form");
  let tab="link", currentJob=null, currentBatch=null, resultJob=null, editing=null, editorPage=0, editorDirty=false;
  let editorSession=0, editorRevision=0, editorSaving=false, editorSavedSource=null, editorGenerating=false, editorHighlighting=false;
+ let editorLastSave=null;
  const perPage=30;
  function chooseTab(name) {
    tab=name;
@@ -433,7 +434,7 @@
    if(highlights.warnings?.length){const warnings=document.createElement("p");warnings.className="input-note";warnings.textContent=highlights.warnings.join(" ");target.appendChild(warnings);}
  }
  function rememberEditorSource(saved){
-   editorSavedSource={title:saved.title,texts:saved.segments.map(s=>s.text)};
+   editorSavedSource={title:saved.title,texts:saved.segments.map(s=>s.text),speakers:saved.segments.map(s=>s.speaker||"")};
  }
  function editorValidationMessage(){
    if(editing.title!==editorSavedSource.title&&!editing.title.trim())return "A title is required.";
@@ -689,8 +690,14 @@
    if(editorDirty&&!confirm("Discard your unsaved edits and open the saved transcript?"))return;
    const session=++editorSession,revision=editorRevision;
    try{
-     const saved=await api(`/api/library/${encodeURIComponent(id)}`);
+     let saved=await api(`/api/library/${encodeURIComponent(id)}`);
      if(session!==editorSession)return;
+     // A GET begun before our save committed can arrive after its receipt.
+     // Re-read that known stale snapshot rather than opening obsolete text.
+     if(editorLastSave?.id===id&&saved.updated_at===editorLastSave.expected){
+       saved=await api(`/api/library/${encodeURIComponent(id)}`);
+       if(session!==editorSession)return;
+     }
      if(editing&&revision!==editorRevision){
        $("editor-message").textContent="Newer edits were kept. Save or discard them before opening another transcript.";
        return;
@@ -782,12 +789,13 @@
    const title=editing.title;
    const validation=editorValidationMessage();
    if(validation){$("editor-message").textContent=validation;return;}
-   const id=editing.id,session=editorSession,revision=editorRevision;
-   const body=JSON.stringify({title,expected_updated_at:editing.updated_at,segments:editing.segments.map(s=>({text:s.text,speaker:s.speaker||""}))});
+   const id=editing.id,session=editorSession,revision=editorRevision,expected=editing.updated_at;
+   const body=JSON.stringify({title,expected_updated_at:expected,segments:editing.segments.map(s=>({text:s.text,speaker:s.speaker||""}))});
    editorSaving=true;$("editor-save").disabled=true;$("editor-highlights").disabled=true;updateEditorGenerationControls();
    $("editor-message").textContent="Saving...";
    try{
      const receipt=await api(`/api/library/${encodeURIComponent(id)}`,{method:"PUT",headers:{"Content-Type":"application/json"},body});
+     editorLastSave={id,expected};
      const saved=await api(`/api/library/${encodeURIComponent(id)}`);
      if(saved.updated_at!==receipt.updated_at){
        if(editing?.id===id&&session===editorSession){
@@ -805,13 +813,28 @@
            translation_language:Object.keys(saved.translations||{})[0]||"",
            speakers:saved.segments.some(s=>s.speaker)}},false);
      }
-     if(!editing||editing.id!==id||session!==editorSession)return;
+     if(!editing||editing.id!==id||editing.updated_at!==expected)return;
+     const reopened=session!==editorSession;
+     // A reopened editor may still be based on the pre-save source. Keep
+     // only its actual later field edits; untouched fields must inherit the
+     // committed version rather than silently undoing the earlier save.
+     if(reopened&&editorDirty){
+       const local=editing,base=editorSavedSource;
+       editing={...saved,title:local.title===base.title?saved.title:local.title,
+         segments:saved.segments.map((segment,i)=>{
+           const next={...segment},current=local.segments[i];
+           if(current.text!==base.texts[i])next.text=current.text;
+           if((current.speaker||"")!==base.speakers[i])next.speaker=current.speaker||"";
+           return next;
+         })};
+       $("edit-title").value=editing.title;showEditorPage();
+     }
      renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{summary:!!saved.summary,translation:Object.keys(saved.translations||{}),highlights:!!saved.highlights});
      renderWarnings($("editor-warnings"),saved.processing_metadata?.warnings);
      renderEditorSummary(saved);
      renderHighlights($("editor-highlights-result"),saved.highlights,saved.segments,index=>{editorPage=Math.floor(index/perPage);showEditorPage();$("editor-rows").scrollIntoView({behavior:"smooth",block:"start"});});
      rememberEditorSource(saved);
-     if(revision!==editorRevision){
+     if(editorDirty&&(reopened||revision!==editorRevision)){
        editing.updated_at=saved.updated_at;editing.summary=saved.summary;editing.translations=saved.translations;editing.highlights=saved.highlights;editing.processing_metadata=saved.processing_metadata;
        renderEditorTranslations();
        $("editor-message").textContent="Saved the earlier version. Your newer edits are still here; save again to store them.";
