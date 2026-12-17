@@ -562,6 +562,10 @@
      data.set("urls",$("batch-urls").value.trim());data.set("mode",$("mode").value);endpoint="/api/batch";
    } else return;
    const batchView=++batchViewRequest;
+   // Retire the previous result identity as well as hiding its panel. A
+   // late editor receipt or result-detail read must not reopen that result
+   // while the new submission is pending or after its batch completes.
+   resultJob=null;
    $("results").hidden=true;$("batch-results").hidden=true;
    setWorking(true);showStatus("Queuing work","Model downloads and longer recordings may take time.");
    try{
