@@ -16,7 +16,12 @@ REFERENCES = CASE['reference_translations'][0].split('\n\n')[:6]
 REFERENCE = REFERENCES[5]
 # Keep the raw timeout capture intact; isolate the later framing contract
 # using a reference for the earlier completed-action inversion.
-FRAMING_PREFIX = CAPTURE['replies'][:2] + [[REFERENCES[1]]] + CAPTURE['replies'][3:]
+def _sentence_replies(text):
+    parts = text.split('. ')
+    return [part + '.' for part in parts[:-1]] + parts[-1:]
+
+
+FRAMING_PREFIX = CAPTURE['replies'][:2] + [_sentence_replies(REFERENCES[1])] + CAPTURE['replies'][3:]
 CORRECT = REFERENCE.split('. ')
 CORRECT = [part + '.' for part in CORRECT[:-1]] + CORRECT[-1:]
 SOURCE = '\n\n'.join(PARAGRAPHS)
@@ -25,7 +30,7 @@ SOURCE = '\n\n'.join(PARAGRAPHS)
 def test_raw_prefix_rejects_completed_action_inversion(monkeypatch):
     source = segments(SOURCE)
     before = deepcopy(source)
-    calls = install(monkeypatch, CAPTURE['replies'] + [CORRECT])
+    calls = install(monkeypatch, CAPTURE['replies'][:2] + [_sentence_replies(CAPTURE['replies'][2][0])])
     with pytest.raises(ai.EnhancementError, match='completed action into a decision'):
         ai.translate_segments(source, 'el', 'en')
     assert len(calls) == 3 and source == before

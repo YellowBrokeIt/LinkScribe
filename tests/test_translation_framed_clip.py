@@ -52,9 +52,11 @@ def test_framed_native_schema_excludes_actual_clip_before_generation(monkeypatch
     for value in ['Η ομάδα έφυγε.', 'Ο κ. Νίκος έφυγε.', 'Ο Α. έφυγε.']:
         assert re.fullmatch(pattern, value)
     assert 'single full stop' in calls[-1]['messages'][0]['content']
-    # The grammar is not applied to preceding unrelated requests.
-    assert all('pattern' not in call['response_schema']['properties']['translations']['items']
-               for call in calls[:-1])
+    # The preceding clipped-paragraph recovery is independently framed;
+    # unrelated initial requests still have no sentence-ending grammar.
+    assert 'pattern' in calls[2]['response_schema']['properties']['translations']['items']
+    assert all('pattern' not in calls[i]['response_schema']['properties']['translations']['items']
+               for i in (0, 1, 3))
 
 
 @pytest.mark.parametrize('bad', ['Η ομάδα έφυγε', 'Η ομάδα έφυγε..', 'Η ομάδα\nέφυγε.', 'Η ομάδα έφυγε .'])
