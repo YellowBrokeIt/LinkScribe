@@ -415,16 +415,25 @@ def save(identifier: str, source: str, title: str, language: str, method: str,
 
 def set_highlights(identifier: str, highlights: dict[str, Any]) -> bool:
     """Bind derived excerpts to the current source atomically, preserving edits."""
+    return set_highlights_revision(identifier, highlights) is not None
+
+
+def set_highlights_revision(identifier: str, highlights: dict[str, Any],
+                            *, expected_updated_at: float | None = None) -> float | None:
+    """Return the exact committed revision; optionally require the caller's revision."""
     with _transaction() as connection:
         connection.execute("BEGIN IMMEDIATE")
         row = _select_mutation_source(connection, identifier)
         if row is None:
-            return False
+            return None
+        if expected_updated_at is not None and (
+                not math.isfinite(expected_updated_at) or row["updated_at"] != expected_updated_at):
+            raise EditConflict("The saved transcript changed. Reload it before selecting highlights.")
         validate_highlights(highlights, _decode_source_segments(row["segments"]))
+        revision = _next_revision(row["updated_at"])
         connection.execute("UPDATE transcripts SET highlights=?, updated_at=? WHERE id=?",
-                           (json.dumps(highlights, ensure_ascii=False, allow_nan=False),
-                            _next_revision(row["updated_at"]), identifier))
-    return True
+                           (json.dumps(highlights, ensure_ascii=False, allow_nan=False), revision, identifier))
+    return revision
 
 
 def _generation_target(connection, identifier, kind, expected_updated_at):

@@ -2190,20 +2190,30 @@ async def generate_library_enhancement(item_id: str, kind: str, expected_updated
 
 
 @app.post("/api/library/{item_id}/highlights")
-def create_library_highlights(item_id: str, request: Request):
+def create_library_highlights(item_id: str, request: Request, expected_updated_at: float | None = None):
     _check_browser_origin(request)
     if not JOB_ID_RE.fullmatch(item_id):
         raise HTTPException(404, "Transcript not found.")
     record = library.get(item_id)
     if record is None:
         raise HTTPException(404, "Transcript not found.")
+    if expected_updated_at is not None and (
+            not math.isfinite(expected_updated_at) or record["updated_at"] != expected_updated_at):
+        raise HTTPException(409, "The saved transcript changed. Reload it before selecting highlights.")
     try:
         highlights = select_highlights(record["segments"], source_language=record["language"])
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None
+    revision = None
     try:
-        if not library.set_highlights(item_id, highlights):
-            raise HTTPException(404, "Transcript not found.")
+        if expected_updated_at is None:
+            # Keep the original API usable for existing local clients.
+            if not library.set_highlights(item_id, highlights):
+                raise HTTPException(404, "Transcript not found.")
+        else:
+            revision = library.set_highlights_revision(item_id, highlights, expected_updated_at=expected_updated_at)
+            if revision is None:
+                raise HTTPException(404, "Transcript not found.")
     except ValueError:
         raise HTTPException(409, "The transcript changed during selection. Reload it and try again.") from None
     # Re-read under the same lock used by editor/delete cache refreshes.
@@ -2211,7 +2221,7 @@ def create_library_highlights(item_id: str, request: Request):
         saved = library.get(item_id)
         if saved is None:
             raise HTTPException(404, "Transcript not found.")
-        if saved.get("highlights") is None:
+        if saved.get("highlights") is None or (revision is not None and saved["updated_at"] != revision):
             raise HTTPException(409, "The transcript changed during selection. Reload it and try again.")
         if item_id in jobs and jobs[item_id].status == "done":
             _complete_job(item_id, saved, stage="Source highlights saved")
