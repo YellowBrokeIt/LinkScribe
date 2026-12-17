@@ -299,6 +299,7 @@
  const views = {link:$("view-link"),upload:$("view-upload"),batch:$("view-batch"),library:$("view-library")};
  const form=$("job-form");
  let tab="link", currentJob=null, currentBatch=null, resultJob=null, editing=null, editorPage=0, editorDirty=false;
+ let batchViewRequest=0;
  let editorSession=0, editorRevision=0, editorSaving=false, editorSavedSource=null, editorGenerating=false, editorHighlighting=false;
  let editorLastSave=null;
  const perPage=30;
@@ -521,25 +522,26 @@
      }
    }
  }
- async function trackBatch(batchId){
+ async function trackBatch(batchId,view){
    while(batchId===currentBatch){
      try{
        const batch=await api(`/api/batches/${encodeURIComponent(batchId)}`);
-       renderBatch(batch);
+       if(batchId!==currentBatch)return;
+       if(view===batchViewRequest)renderBatch(batch);
        if(batch.status==="done"||batch.status==="error"){
          const allFailed=batch.status==="done"&&batch.total>0&&batch.failed===batch.total;
          showStatus(batch.status==="error"?"Batch failed":allFailed?"No successful batch items":"Batch complete",batch.stage,batch.status==="error"||allFailed,false);
-         setWorking(false);return;
+         currentBatch=null;setWorking(false);return;
        }
        showStatus("Batch in progress",batch.stage);
-     }catch(e){showStatus("Connection interrupted",e.message,true,false);setWorking(false);return;}
+     }catch(e){if(batchId!==currentBatch)return;currentBatch=null;showStatus("Connection interrupted",e.message,true,false);setWorking(false);return;}
      await delay(1700);
    }
  }
  $("copy").addEventListener("click",async()=>{try{await navigator.clipboard.writeText($("preview").textContent);$("copy").textContent="Copied!";setTimeout(()=>$("copy").textContent="Copy preview",1500);}catch(_){$("copy").textContent="Select and copy the text";}});
  form.addEventListener("submit",async event=>{
    event.preventDefault();
-   if(tab==="library")return;
+   if(tab==="library"||$("submit").disabled)return;
    if(!$("consent").checked){showStatus("Permission required","Confirm you may process this media.",true,false);return;}
    const data=new FormData();data.set("language",$("language").value);data.set("model",$("model").value);
    data.set("consent","true");data.set("speakers",String($("speakers").checked));data.set("summary",String($("summary").checked));data.set("highlights",String($("highlights").checked));
@@ -556,11 +558,12 @@
      if(!$("batch-urls").value.trim()){showStatus("Links required","Enter 1–20 links, one per line.",true,false);return;}
      data.set("urls",$("batch-urls").value.trim());data.set("mode",$("mode").value);endpoint="/api/batch";
    } else return;
+   const batchView=++batchViewRequest;
    $("results").hidden=true;$("batch-results").hidden=true;
    setWorking(true);showStatus("Queuing work","Model downloads and longer recordings may take time.");
    try{
      const result=await api(endpoint,{method:"POST",body:data});
-     if(submittedTab==="batch") {currentBatch=result.id;await trackBatch(result.id);}
+     if(submittedTab==="batch") {currentBatch=result.id;await trackBatch(result.id,batchView);}
      else {currentJob=result.id;await trackJob(result.id);}
    }catch(e){showStatus("Could not start",e.message,true,false);setWorking(false);}
  });
@@ -597,6 +600,20 @@
      else {container.textContent="Could not load library: "+e.message;$("library-page-message").textContent="";}
    }finally{if(request===libraryRequest)more.disabled=false;}
  }
+ async function viewSavedBatch(id){
+   const view=++batchViewRequest;
+   let first=true;
+   while(view===batchViewRequest){
+     try{
+       const batch=await api(`/api/batches/${encodeURIComponent(id)}`);
+       if(view!==batchViewRequest)return;
+       renderBatch(batch);
+       if(first){$("batch-results").scrollIntoView({behavior:"smooth",block:"start"});first=false;}
+       if(batch.status!=="working"&&batch.status!=="queued")return;
+     }catch(e){if(view===batchViewRequest)$("library-feedback").textContent=e.message;return;}
+     await delay(1700);
+   }
+ }
  async function loadSavedBatches(){
    const target=$("saved-batches");
    try{
@@ -606,12 +623,7 @@
      for(const item of response.items.slice(0,20)){
        const box=document.createElement("div");box.className="batch-item";
        const title=document.createElement("span");title.textContent=`${item.completed}/${item.total} processed · ${item.failed} failed · ${item.with_warnings||0} completed with warnings · ${item.status}`;
-       const button=addButton(box,"View",async()=>{
-         try{const batch=await api(`/api/batches/${encodeURIComponent(item.id)}`);renderBatch(batch);
-           if(batch.status==="working"||batch.status==="queued"){currentBatch=batch.id;trackBatch(batch.id);}
-           $("batch-results").scrollIntoView({behavior:"smooth",block:"start"});}
-         catch(e){$("library-feedback").textContent=e.message;}
-       });
+       const button=addButton(box,"View",()=>viewSavedBatch(item.id));
        box.insertBefore(title,button);target.appendChild(box);
      }
    }catch(e){target.textContent="Could not read batch history: "+e.message;}
