@@ -14,9 +14,14 @@ def view_page():
     html = (Path(__file__).resolve().parents[1] / 'static/index.html').read_text(encoding='utf-8')
     setup = """<script>
     window.pending = [];
+    window.historyPending = [];
+    window.holdHistory = false;
+    window.historyItems = null;
     const jsonResponse = data => new Response(JSON.stringify(data), {headers:{'Content-Type':'application/json'}});
     window.fetch = async (path, options={}) => {
       if(path.startsWith('/api/library?')) return jsonResponse({items:[]});
+      if(path==='/api/batches' && window.holdHistory) return new Promise(resolve=>window.historyPending.push(resolve));
+      if(path==='/api/batches' && window.historyItems) return jsonResponse({items:window.historyItems});
       if(path==='/api/batches') return jsonResponse({items:[
         {id:'older',completed:0,total:1,failed:0,status:'working'},
         {id:'newer',completed:1,total:1,failed:0,status:'done'}]});
@@ -110,3 +115,67 @@ def test_new_submission_invalidates_inflight_history_selection(view_page):
     page.wait_for_timeout(100)
     pw.expect(page.locator('#batch-progress')).to_contain_text('New submission finished')
     pw.expect(page.locator('#batch-download a')).to_have_attribute('href', '/api/batches/active/download')
+
+
+def _history_refresh(page):
+    page.locator('#tab-library').click()
+
+
+def _history_reply(page, index, *, completed=1, error=False):
+    page.evaluate("""({index,completed,error})=>{
+      const resolve=window.historyPending[index];
+      if(error) resolve(new Response(JSON.stringify({detail:'Old request failed'}),{status:503,headers:{'Content-Type':'application/json'}}));
+      else resolve(jsonResponse({items:[{id:'active',completed,total:1,failed:0,status:completed?'done':'working'}]}));
+    }""", dict(index=index, completed=completed, error=error))
+
+
+@pytest.mark.parametrize('old_error', [False, True])
+def test_latest_history_list_response_wins(view_page, old_error):
+    page, pw = view_page
+    page.evaluate('window.holdHistory=true')
+    _history_refresh(page)
+    page.wait_for_function('window.historyPending.length === 1')
+    _history_refresh(page)
+    page.wait_for_function('window.historyPending.length === 2')
+    _history_reply(page, 1)
+    pw.expect(page.locator('#saved-batches')).to_contain_text('1/1 processed')
+    _history_reply(page, 0, completed=0, error=old_error)
+    page.wait_for_timeout(100)
+    pw.expect(page.locator('#saved-batches')).to_contain_text('1/1 processed')
+    pw.expect(page.locator('#saved-batches button')).to_have_count(1)
+
+
+def test_active_completion_refreshes_visible_history_without_replacing_selection(view_page):
+    page, pw = view_page
+    page.locator('#tab-batch').click()
+    page.locator('#batch-urls').fill('https://vimeo.com/123456789')
+    page.locator('#consent').check()
+    page.locator('#submit').click()
+    pending(page, 'active')
+    page.locator('#tab-library').click()
+    choose_history(page, 1)
+    pending(page, 'newer')
+    reply(page, 'newer', 'done', 'Selected previous batch')
+    pw.expect(page.locator('#batch-progress')).to_contain_text('Selected previous batch')
+    page.evaluate("window.historyItems=[{id:'active',completed:1,total:1,failed:0,status:'done'}]")
+    reply(page, 'active', 'done', 'Active finished')
+    pw.expect(page.locator('#submit')).to_be_enabled()
+    pw.expect(page.locator('#saved-batches button')).to_have_count(1)
+    pw.expect(page.locator('#saved-batches')).to_contain_text('1/1 processed')
+    pw.expect(page.locator('#batch-progress')).to_contain_text('Selected previous batch')
+    pw.expect(page.locator('#batch-download a')).to_have_attribute('href', '/api/batches/newer/download')
+
+
+def test_latest_history_error_is_not_hidden_by_old_success(view_page):
+    page, pw = view_page
+    page.evaluate('window.holdHistory=true')
+    _history_refresh(page)
+    page.wait_for_function('window.historyPending.length === 1')
+    _history_refresh(page)
+    page.wait_for_function('window.historyPending.length === 2')
+    _history_reply(page, 1, error=True)
+    pw.expect(page.locator('#saved-batches')).to_contain_text('Could not read batch history')
+    _history_reply(page, 0)
+    page.wait_for_timeout(100)
+    pw.expect(page.locator('#saved-batches')).to_contain_text('Could not read batch history')
+    pw.expect(page.locator('#saved-batches button')).to_have_count(0)

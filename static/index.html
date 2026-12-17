@@ -299,7 +299,7 @@
  const views = {link:$("view-link"),upload:$("view-upload"),batch:$("view-batch"),library:$("view-library")};
  const form=$("job-form");
  let tab="link", currentJob=null, currentBatch=null, resultJob=null, editing=null, editorPage=0, editorDirty=false;
- let batchViewRequest=0;
+ let batchViewRequest=0, batchHistoryRequest=0;
  let editorSession=0, editorRevision=0, editorSaving=false, editorSavedSource=null, editorGenerating=false, editorHighlighting=false;
  let editorLastSave=null;
  const perPage=30;
@@ -534,7 +534,9 @@
        if(batch.status==="done"||batch.status==="error"){
          const allFailed=batch.status==="done"&&batch.total>0&&batch.failed===batch.total;
          showStatus(batch.status==="error"?"Batch failed":allFailed?"No successful batch items":"Batch complete",batch.stage,batch.status==="error"||allFailed,false);
-         currentBatch=null;setWorking(false);return;
+         currentBatch=null;setWorking(false);
+         if(tab==="library")loadSavedBatches();
+         return;
        }
        showStatus("Batch in progress",batch.stage);
      }catch(e){if(batchId!==currentBatch)return;currentBatch=null;showStatus("Connection interrupted",e.message,true,false);setWorking(false);return;}
@@ -622,9 +624,11 @@
    }
  }
  async function loadSavedBatches(){
+   const request=++batchHistoryRequest;
    const target=$("saved-batches");
    try{
      const response=await api("/api/batches");
+     if(request!==batchHistoryRequest)return;
      target.replaceChildren();
      if(!response.items.length){target.textContent="No previous batches yet.";return;}
      for(const item of response.items.slice(0,20)){
@@ -633,7 +637,7 @@
        const button=addButton(box,"View",()=>viewSavedBatch(item.id));
        box.insertBefore(title,button);target.appendChild(box);
      }
-   }catch(e){target.textContent="Could not read batch history: "+e.message;}
+   }catch(e){if(request===batchHistoryRequest)target.textContent="Could not read batch history: "+e.message;}
  }
  $("library-restore-btn").addEventListener("click",async()=>{
    const file=$("library-restore-file").files[0];
