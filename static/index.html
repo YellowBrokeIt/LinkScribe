@@ -341,8 +341,28 @@
  }
  function setWorking(flag){$("submit").disabled=flag;}
  async function readError(response){try{const data=await response.json();return typeof data.detail==="string"?data.detail:`HTTP ${response.status}`;}catch(_){return `HTTP ${response.status}`;}}
- async function api(url,options){const response=await fetch(url,{cache:"no-store",...options});if(!response.ok)throw Error(await readError(response));return response.json();}
+ async function api(url,options){
+   let response;
+   try{response=await fetch(url,{cache:"no-store",...options});}
+   catch(e){if(e instanceof TypeError)e.statusRetryable=true;throw e;}
+   if(!response.ok){
+     const error=Error(await readError(response));
+     error.statusRetryable=response.status===408||(response.status>=500&&response.status<=599);
+     throw error;
+   }
+   return response.json();
+ }
  const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+ // Retry only transient status reads, never the submission or a known job failure.
+ function retryStatus(error,failures){
+   if(!error.statusRetryable||failures>2)return false;
+   showStatus("Reconnecting to status",`Retrying status check (${failures}/2). The submitted work is not being restarted.`,false,true);
+   return true;
+ }
+ function showStatusUnavailable(error,kind){
+   showStatus("Status unavailable",`${error.message}. The server may still be processing; check ${kind==="batch"?"batch history":"the saved transcript library"} before starting again.`,true,false);
+   setWorking(false);
+ }
  function addDownload(nav,root,code,label){const a=document.createElement("a");a.href=root+"/download/"+code;a.textContent=label;nav.appendChild(a);}
  function renderDownloads(nav,root,record) {
    nav.replaceChildren();
@@ -480,13 +500,19 @@
    root.hidden=false;if(scroll)root.scrollIntoView({behavior:"smooth",block:"start"});
  }
  async function trackJob(jobId){
+   let failures=0;
    while(jobId===currentJob){
      try{
        const job=await api(`/api/jobs/${encodeURIComponent(jobId)}`);
-       if(job.status==="done"){showStatus("Transcript created","Saved to your local library.",false,false);await showResults(job);setWorking(false);return;}
-       if(job.status==="error"){showStatus("Unable to transcribe",job.error,true,false);setWorking(false);return;}
+       if(jobId!==currentJob)return;
+       failures=0;
+       if(job.status==="done"){showStatus("Transcript created","Saved to your local library.",false,false);await showResults(job);currentJob=null;setWorking(false);return;}
+       if(job.status==="error"){showStatus("Unable to transcribe",job.error,true,false);currentJob=null;setWorking(false);return;}
        showStatus("Processing your recording",job.stage||"Working...");
-     }catch(e){showStatus("Connection interrupted",e.message,true,false);setWorking(false);return;}
+     }catch(e){
+       if(jobId!==currentJob)return;
+       if(!retryStatus(e,++failures)){currentJob=null;showStatusUnavailable(e,"job");return;}
+     }
      await delay(1600);
    }
  }
@@ -526,10 +552,12 @@
    }
  }
  async function trackBatch(batchId,view){
+   let failures=0;
    while(batchId===currentBatch){
      try{
        const batch=await api(`/api/batches/${encodeURIComponent(batchId)}`);
        if(batchId!==currentBatch)return;
+       failures=0;
        if(view===batchViewRequest)renderBatch(batch);
        if(batch.status==="done"||batch.status==="error"){
          const allFailed=batch.status==="done"&&batch.total>0&&batch.failed===batch.total;
@@ -539,7 +567,10 @@
          return;
        }
        showStatus("Batch in progress",batch.stage);
-     }catch(e){if(batchId!==currentBatch)return;currentBatch=null;showStatus("Connection interrupted",e.message,true,false);setWorking(false);return;}
+     }catch(e){
+       if(batchId!==currentBatch)return;
+       if(!retryStatus(e,++failures)){currentBatch=null;showStatusUnavailable(e,"batch");return;}
+     }
      await delay(1700);
    }
  }
