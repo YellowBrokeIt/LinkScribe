@@ -4137,7 +4137,13 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
             if folder_recovery:
                 task += ("A folder for documents or files is a φάκελος (inflect as needed), "
                          "not a φακός (lens). Preserve which object each action concerns. ")
-            if completion_recovery:
+            # A clipped first reply can hide tense drift until the only retry.
+            # Guide explicit source past actions on that retry even when the
+            # incomplete reply cannot be aligned for the existing guard.
+            if completion_recovery or (editorial_clip and (source, target) == ("en", "el")
+                    and any(_COMPLETED_ACTION_EN.match(sentence)
+                            for core in cores
+                            for sentence in re.split(r"(?<=[.!?])\s+", core.strip()))):
                 task += ("Preserve actions stated as completed past events. Do not convert an "
                          "action that happened into a decision or intention to perform it. ")
             masked = _protect_translation_reference_codes(cores, whole_segments) if reference_hint else None
