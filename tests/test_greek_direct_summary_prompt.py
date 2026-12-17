@@ -91,7 +91,6 @@ def test_soft_word_budget_does_not_invite_filling_each_slot(length):
     assert e._greek_direct_indexed_schema(count)['properties']['sentences']['items']['maxLength'] == 240
 
 
-
 def test_quoted_direct_summary_rejects_actual_oversize_and_preserves_input(monkeypatch):
     corpus = json.loads((Path(__file__).parent / 'fixtures/summary_quality_cases.json').read_text(encoding='utf-8'))
     source = deepcopy(next(c for c in corpus['cases'] if c['id'] == 'summary-el-quotation-and-correction')['segments'])
