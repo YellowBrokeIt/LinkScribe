@@ -427,6 +427,78 @@ def set_highlights(identifier: str, highlights: dict[str, Any]) -> bool:
     return True
 
 
+def _generation_target(connection, identifier, kind, expected_updated_at):
+    """Strictly read the source and only the target column that may be changed."""
+    from library_backup import _validate_timed_enhancements
+
+    if kind not in {"en", "el", "summary"}:
+        raise ValueError("Unsupported saved enhancement.")
+    row = _select_mutation_source(connection, identifier)
+    if row is None:
+        return None
+    if (type(expected_updated_at) not in (int, float)
+            or not math.isfinite(expected_updated_at)
+            or row["updated_at"] != expected_updated_at):
+        raise EditConflict("The saved transcript changed. Reload it before generating output.")
+    segments = _decode_source_segments(row["segments"])
+    column = "summary" if kind == "summary" else "translations"
+    raw = connection.execute(f"SELECT CAST({column} AS BLOB) FROM transcripts WHERE id=?",
+                             (identifier,)).fetchone()[0]
+    try:
+        existing = _decode_optional_json(raw) if raw is not None else None
+        if kind == "summary":
+            _validate_timed_enhancements(segments, {}, existing)
+        else:
+            _validate_timed_enhancements(segments, existing, None)
+    except (ValueError, TypeError, RecursionError, OverflowError) as exc:
+        raise EditConflict("Stored enhancement data is damaged; no stored data was changed.") from exc
+    if (existing not in (None, {}) if kind == "summary" else kind in existing):
+        raise EditConflict("This enhancement already exists; the saved result was retained.")
+    return row, segments, column, existing
+
+
+def generation_source(identifier: str, kind: str, *, expected_updated_at: float):
+    """Admit missing output before a model request, without rewriting anything."""
+    with _transaction() as connection:
+        connection.execute("BEGIN")
+        target = _generation_target(connection, identifier, kind, expected_updated_at)
+        if target is None:
+            return None
+        row, segments, _, _ = target
+        return segments, _read_core_text(row["language"], row["_language_encoding"], "language")
+
+
+def add_generated_enhancement(identifier: str, kind: str, value: Any,
+                              *, expected_updated_at: float) -> float | None:
+    """Append a missing result to exactly the saved revision used for inference.
+
+    Never merge into the lossy interactive recovery view: damaged raw output
+    must remain untouched. Existing summaries/targets are not overwritten.
+    """
+    from library_backup import _validate_timed_enhancements, BackupError
+
+    with _transaction() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        target = _generation_target(connection, identifier, kind, expected_updated_at)
+        if target is None:
+            return None
+        row, segments, column, existing = target
+        if kind == "summary":
+            if not isinstance(value, dict) or not value:
+                raise BackupError("No summary was returned.")
+            combined = value
+            _validate_timed_enhancements(segments, {}, combined)
+        else:
+            combined = {**existing, kind: value}
+            _validate_timed_enhancements(segments, combined, None)
+        encoded = json.dumps(combined, ensure_ascii=False, allow_nan=False)
+        _decode_optional_json(encoded)
+        revision = _next_revision(row["updated_at"])
+        connection.execute(f"UPDATE transcripts SET {column}=?, updated_at=? WHERE id=?",
+                           (encoded, revision, identifier))
+        return revision
+
+
 def _core_projection() -> str:
     return ",".join(f"CAST({f} AS BLOB) AS {f},{_core_encoding_sql(f)} AS _{f}_encoding"
                     for f in _CORE_TEXT_FIELDS)

@@ -268,6 +268,12 @@
       <div class="downloads" id="editor-downloads"></div>
       <div class="warnings" id="editor-warnings" hidden></div>
       <section class="summary-result" id="editor-summary-result" aria-label="Saved AI summary and chapters" hidden></section>
+      <div class="editor-actions" aria-label="Generate missing local AI output">
+        <button class="copy" id="editor-generate-en" type="button">Create English output</button>
+        <button class="copy" id="editor-generate-el" type="button">Create Greek output</button>
+        <button class="copy" id="editor-generate-summary" type="button">Create AI summary &amp; chapters</button>
+      </div>
+      <p class="input-note" id="editor-generation-note">Generate missing output from the saved text without downloading or transcribing the recording again. Local AI may take several minutes or longer; review the results. Existing output is not replaced.</p>
       <button class="copy" id="editor-highlights" type="button">Create source highlights</button>
       <p class="input-note" id="editor-highlights-note">Uses the saved transcript. Save your edits before creating highlights.</p>
       <section class="highlights-result" id="editor-highlights-result" aria-label="Saved source highlights" hidden></section>
@@ -293,7 +299,7 @@
  const views = {link:$("view-link"),upload:$("view-upload"),batch:$("view-batch"),library:$("view-library")};
  const form=$("job-form");
  let tab="link", currentJob=null, currentBatch=null, resultJob=null, editing=null, editorPage=0, editorDirty=false;
- let editorSession=0, editorRevision=0, editorSaving=false, editorSavedSource=null;
+ let editorSession=0, editorRevision=0, editorSaving=false, editorSavedSource=null, editorGenerating=false, editorHighlighting=false;
  const perPage=30;
  function chooseTab(name) {
    tab=name;
@@ -434,7 +440,15 @@
    if(editing.segments.some((s,i)=>s.text!==editorSavedSource.texts[i]&&!s.text.trim()))return "Every segment needs text.";
    return "";
  }
- function markEditorDirty(){editorDirty=true;editorRevision++;$("editor-highlights").disabled=true;}
+ function updateEditorGenerationControls(){
+   for(const kind of ["en","el","summary"]){
+     const exists=kind==="summary"?!!editing?.summary:!!editing?.translations?.[kind];
+     const button=$("editor-generate-"+kind);
+     button.disabled=!editing||editorDirty||editorSaving||editorGenerating||editorHighlighting||exists;
+     button.textContent=exists?(kind==="summary"?"Summary saved":kind==="en"?"English saved":"Greek saved"):(kind==="summary"?"Create AI summary & chapters":kind==="en"?"Create English output":"Create Greek output");
+   }
+ }
+ function markEditorDirty(){editorDirty=true;editorRevision++;$("editor-highlights").disabled=true;updateEditorGenerationControls();}
  $("edit-title").addEventListener("input",()=>{if(editing){editing.title=$("edit-title").value;markEditorDirty();}});
  async function showResults(job, scroll=true) {
    resultJob=job;
@@ -685,7 +699,7 @@
      const chapterBound=chapterStart===null||saved.segments[sourceIndex]?.start===chapterStart;
      if(!chapterBound)sourceIndex=0;
      editorPage=Math.floor(Math.max(0,Math.min(sourceIndex,editing.segments.length-1))/perPage);editorDirty=false;
-     $("editor-highlights").disabled=editorSaving;$("editor-save").disabled=editorSaving;
+     $("editor-highlights").disabled=editorSaving||editorGenerating||editorHighlighting;$("editor-save").disabled=editorSaving||editorGenerating;updateEditorGenerationControls();
      $("edit-title").value=editing.title;
      $("editor-message").textContent=chapterBound?"":"The saved source changed; the requested chapter could not be located.";
      $("editor").hidden=false;
@@ -702,8 +716,8 @@
  $("editor-next").addEventListener("click",()=>{if(editing&&(editorPage+1)*perPage<editing.segments.length){editorPage++;showEditorPage();}});
  $("editor-close").addEventListener("click",()=>{if(editorDirty&&!confirm("Discard your unsaved edits?"))return;editorSession++;$("editor").hidden=true;editing=null;editorDirty=false;});
  $("editor-highlights").addEventListener("click",async()=>{
-   if(!editing||editorDirty||editorSaving)return;
-   const id=editing.id,session=editorSession,revision=editorRevision;$("editor-highlights").disabled=true;
+   if(!editing||editorDirty||editorSaving||editorGenerating||editorHighlighting)return;
+   const id=editing.id,session=editorSession,revision=editorRevision;editorHighlighting=true;$("editor-highlights").disabled=true;updateEditorGenerationControls();
    try{
      const saved=await api(`/api/library/${encodeURIComponent(id)}/highlights`,{method:"POST"});
      if(!editing||editing.id!==id||session!==editorSession)return;
@@ -717,10 +731,42 @@
      $("editor-message").textContent="Source highlights saved. Review them with the full transcript.";
      if(resultJob?.library_id===id)await showResults({...resultJob,extras:{...resultJob.extras,highlights:!!saved.highlights}},false);
    }catch(e){if(editing?.id===id&&session===editorSession)$("editor-message").textContent="Could not create highlights: "+e.message;}
-   finally{if(editing?.id===id&&session===editorSession)$("editor-highlights").disabled=editorDirty||editorSaving;}
+   finally{editorHighlighting=false;$("editor-highlights").disabled=editorDirty||editorSaving||editorGenerating;updateEditorGenerationControls();}
  });
+ for(const kind of ["en","el","summary"]){
+   $("editor-generate-"+kind).addEventListener("click",async()=>{
+     if(!editing||editorDirty||editorSaving||editorGenerating||editorHighlighting)return;
+     const id=editing.id,session=editorSession,revision=editorRevision;
+     editorGenerating=true;updateEditorGenerationControls();
+     $("editor-save").disabled=true;$("editor-highlights").disabled=true;
+     $("editor-message").textContent="Waiting for local AI. You can continue reading or close the editor; the saved transcript stays available.";
+     try{
+       const saved=await api(`/api/library/${encodeURIComponent(id)}/generate/${kind}?expected_updated_at=${encodeURIComponent(editing.updated_at)}`,{method:"POST"});
+       if(tab==="library")loadLibrary();
+       if(resultJob?.library_id===id && !$("results").hidden){
+         await showResults({...resultJob,extras:{...resultJob.extras,summary:!!saved.summary,translation_language:Object.keys(saved.translations||{})[0]||"",highlights:!!saved.highlights}},false);
+       }
+       if(!editing||editing.id!==id||session!==editorSession)return;
+       if(revision!==editorRevision){
+         // The server accepted exactly our saved source revision. Keep any
+         // later unsaved text, and move only its saved-output/revision view.
+         editing.updated_at=saved.updated_at;editing.summary=saved.summary;editing.translations=saved.translations;
+         editing.highlights=saved.highlights;editing.processing_metadata=saved.processing_metadata;
+         rememberEditorSource(saved);renderEditorTranslations();
+         $("editor-message").textContent="Output saved for the earlier source. Your newer unsaved edits are still here; saving source changes will clear that output.";
+       }else{
+         editing=saved;rememberEditorSource(saved);$("edit-title").value=editing.title;showEditorPage();
+         $("editor-message").textContent="Local output saved. Check it against the original transcript.";
+       }
+       renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{summary:!!saved.summary,translation:Object.keys(saved.translations||{}),highlights:!!saved.highlights});
+       renderWarnings($("editor-warnings"),saved.processing_metadata?.warnings);
+       renderEditorSummary(saved);
+     }catch(e){if(editing?.id===id&&session===editorSession)$("editor-message").textContent="Local output not created: "+e.message;}
+     finally{editorGenerating=false;$("editor-save").disabled=editorSaving;$("editor-highlights").disabled=editorDirty||editorSaving||editorHighlighting;updateEditorGenerationControls();}
+   });
+ }
  $("editor-save").addEventListener("click",async()=>{
-   if(!editing||editorSaving)return;
+   if(!editing||editorSaving||editorGenerating)return;
    // Preserve untouched imported fields, even if they exceed new-input limits.
    // The server validates changed fields against the original stored source.
    const title=editing.title;
@@ -728,7 +774,7 @@
    if(validation){$("editor-message").textContent=validation;return;}
    const id=editing.id,session=editorSession,revision=editorRevision;
    const body=JSON.stringify({title,expected_updated_at:editing.updated_at,segments:editing.segments.map(s=>({text:s.text,speaker:s.speaker||""}))});
-   editorSaving=true;$("editor-save").disabled=true;$("editor-highlights").disabled=true;
+   editorSaving=true;$("editor-save").disabled=true;$("editor-highlights").disabled=true;updateEditorGenerationControls();
    $("editor-message").textContent="Saving...";
    try{
      const receipt=await api(`/api/library/${encodeURIComponent(id)}`,{method:"PUT",headers:{"Content-Type":"application/json"},body});
@@ -764,7 +810,7 @@
      editing=saved;editorDirty=false;$("edit-title").value=editing.title;showEditorPage();
      $("editor-message").textContent=receipt.source_changed ? "Saved. Older translations, summaries and source highlights were cleared; exported files now reflect your edits." : "Saved. Existing translations, summaries and source highlights were preserved.";
    }catch(e){if(editing?.id===id&&session===editorSession)$("editor-message").textContent="Save failed: "+e.message;}
-   finally{editorSaving=false;$("editor-save").disabled=false;$("editor-highlights").disabled=editorDirty;}
+   finally{editorSaving=false;$("editor-save").disabled=editorGenerating;$("editor-highlights").disabled=editorDirty||editorGenerating||editorHighlighting;updateEditorGenerationControls();}
  });
  $("editor-delete").addEventListener("click",async()=>{
    if(!editing||!confirm("Permanently delete this saved transcript?"))return;

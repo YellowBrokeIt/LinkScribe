@@ -4,6 +4,7 @@ Run with: python -m uvicorn app:app --host 127.0.0.1 --port 8765
 """
 from __future__ import annotations
 
+import asyncio
 import html
 import json
 import io
@@ -159,6 +160,9 @@ async def _unreadable_transcript(_request: Request, exc: library.UnreadableTrans
 
 pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="linkscr")
 lock = threading.RLock()
+# At most one extra saved-text request may be queued on the existing single
+# inference worker. No parallel audio/text model execution or unbounded queue.
+_saved_generation_slot = threading.BoundedSemaphore(1)
 
 
 @dataclass
@@ -2109,6 +2113,81 @@ def _apply_library_edit(item_id: str, data: Any):
     message = ("Edits saved. Previous translations, summaries and source highlights were cleared because the transcript changed."
                if source_changed else "Edits saved. Existing translations, summaries and source highlights were preserved.")
     return {"ok":True,"id":item_id,"updated_at":revision,"source_changed":source_changed,"message":message}
+
+def _generation_source(item_id: str, kind: str, expected: float):
+    try:
+        source = library.generation_source(item_id, kind, expected_updated_at=expected)
+    except library.EditConflict as exc:
+        raise HTTPException(409, str(exc)) from None
+    if source is None:
+        raise HTTPException(404, "Transcript not found.")
+    return source
+
+
+def _generate_saved_enhancement(item_id: str, kind: str, expected: float):
+    # Re-read after the request reaches the single inference worker, so a
+    # queued request whose source was edited never spends model time.
+    segments, language = _generation_source(item_id, kind, expected)
+    try:
+        if kind == "summary":
+            _release_audio_models()
+            value = summarize_segments(segments, source_language=language)
+            if not value:
+                raise library_backup.BackupError("No summary was returned.")
+            library_backup._validate_timed_enhancements(segments, {}, value)
+            _validate_generated_json(value)
+        else:
+            if language == kind:
+                value = [dict(segment) for segment in segments]
+            else:
+                _release_audio_models()
+                value = translate_segments(segments, kind, source_language=language)
+            library_backup._validate_timed_enhancements(segments, {kind: value}, None)
+            for segment in value:
+                _validate_generated_json(segment)
+        revision = library.add_generated_enhancement(item_id, kind, value, expected_updated_at=expected)
+    except library.EditConflict as exc:
+        raise HTTPException(409, str(exc)) from None
+    except (EnhancementError, library_backup.BackupError) as exc:
+        raise HTTPException(422, str(exc)) from None
+    except library.UnreadableTranscript:
+        raise
+    except Exception as exc:
+        print(f"[LinkScribe] Saved enhancement failed ({type(exc).__name__}) for {item_id}")
+        raise HTTPException(500, "Local generation failed; the saved transcript was retained.") from None
+    if revision is None:
+        raise HTTPException(404, "Transcript not found.")
+    with lock:
+        saved = library.get(item_id)
+        if saved is None:
+            raise HTTPException(404, "Transcript not found.")
+        if saved["updated_at"] != revision:
+            raise HTTPException(409, "Output was saved, but the transcript changed again. Reload it.")
+        if item_id in jobs and jobs[item_id].status == "done":
+            _complete_job(item_id, saved, stage="Saved local enhancement")
+    return saved
+
+
+@app.post("/api/library/{item_id}/generate/{kind}")
+async def generate_library_enhancement(item_id: str, kind: str, expected_updated_at: float, request: Request):
+    _check_browser_origin(request)
+    if not JOB_ID_RE.fullmatch(item_id):
+        raise HTTPException(404, "Transcript not found.")
+    if kind not in {"en", "el", "summary"}:
+        raise HTTPException(400, "Unsupported saved enhancement.")
+    await run_in_threadpool(_generation_source, item_id, kind, expected_updated_at)
+    if not _saved_generation_slot.acquire(blocking=False):
+        raise HTTPException(429, "A saved transcript is already queued for local generation. Try again when it finishes.")
+    try:
+        future = pool.submit(_generate_saved_enhancement, item_id, kind, expected_updated_at)
+    except Exception:
+        _saved_generation_slot.release()
+        raise HTTPException(503, "The local worker is unavailable. Try again.") from None
+    # A disconnected browser may cancel a queued future; release its slot even
+    # if it never runs. A running model still owns the slot until it finishes.
+    future.add_done_callback(lambda _: _saved_generation_slot.release())
+    return await asyncio.wrap_future(future)
+
 
 @app.post("/api/library/{item_id}/highlights")
 def create_library_highlights(item_id: str, request: Request):
