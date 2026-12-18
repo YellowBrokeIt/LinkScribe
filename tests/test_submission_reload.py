@@ -30,9 +30,14 @@ def test_reload_submission(mode, phase):
       window.fetch=async(path,options={})=>{
         if(options.method==='POST'){
           s.posts.push(path);
+          s.key=options.headers['X-LinkScribe-Submission-Key'];
           if(!s.after&&config.phase==='pending')return new Promise(()=>{});
           if(s.after)return reply({detail:'Invalid owned media'},422);
           return reply({id:'owned-id'});
+        }
+        if(path.startsWith('/api/submissions/')){
+          s.reads.push(path);
+          return reply({detail:'Receipt not found'},404);
         }
         const expected=config.mode==='batch'?'/api/batches/owned-id':'/api/jobs/owned-id';
         if(path!==expected)throw Error('Unexpected request '+path);
@@ -67,7 +72,9 @@ def test_reload_submission(mode, phase):
         page.wait_for_function("ownedSubmissionState.posts.length===1")
         if phase != "pending":
             page.wait_for_function("ownedSubmissionState.reads.length===1")
-        expected = {"state": "unconfirmed"} if phase == "pending" else {"state": "accepted", "tab": mode, "id": "owned-id"}
+        key = page.evaluate("ownedSubmissionState.key")
+        assert len(key) == 32 and all(ch in "0123456789abcdef" for ch in key)
+        expected = {"state": "unconfirmed", "tab": mode, "key": key} if phase == "pending" else {"state": "accepted", "tab": mode, "id": "owned-id"}
         assert page.evaluate("JSON.parse(ownedSubmissionState.value)") == expected
         assert page.locator("#submit").is_disabled()
         # Execute a fresh production IIFE with the same storage adapter. This
@@ -87,7 +94,7 @@ def test_reload_submission(mode, phase):
                 pw.expect(page.locator("#preview")).to_have_text("Owned transcript")
         else:
             pw.expect(page.locator("#status-title")).to_have_text("Submission not confirmed" if phase == "pending" else "Status unavailable")
-            assert page.evaluate("ownedSubmissionState.reads") == ([] if phase == "pending" else [path, path])
+            assert page.evaluate("ownedSubmissionState.reads") == ([f"/api/submissions/{key}"] if phase == "pending" else [path, path])
             assert page.evaluate("JSON.parse(ownedSubmissionState.value)") == expected
             fill(page)
             page.once("dialog", lambda d: d.dismiss())

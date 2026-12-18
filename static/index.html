@@ -238,6 +238,7 @@
         <div id="status-box" class="status" role="status" aria-live="polite" hidden>
           <div class="statushead"><span class="spin" id="status-spinner"></span><span id="status-title">Working...</span></div>
           <p id="status-detail"></p>
+          <button type="button" class="copy" id="recover-submission" hidden>Check submitted work again</button>
         </div>
       </div>
     </section>
@@ -302,6 +303,10 @@
  let tab="link", currentJob=null, currentBatch=null, resultJob=null, editing=null, editorPage=0, editorDirty=false;
  const submissionStorageKey="linkscribe.submission.v1";
  function validSubmissionId(id){return typeof id==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(id);}
+ function validSubmissionKey(key){return typeof key==="string"&&/^[a-f0-9]{32}$/.test(key);}
+ function newSubmissionKey(){
+   return Array.from(crypto.getRandomValues(new Uint8Array(16)),byte=>byte.toString(16).padStart(2,"0")).join("");
+ }
  function readSubmissionReceipt(){
    try{
      const raw=sessionStorage.getItem(submissionStorageKey);
@@ -309,6 +314,7 @@
      let receipt;
      try{receipt=JSON.parse(raw);}catch(_){return {state:"unconfirmed"};}
      if(receipt?.state==="accepted"&&["link","upload","batch"].includes(receipt.tab)&&validSubmissionId(receipt.id))return {state:"accepted",tab:receipt.tab,id:receipt.id};
+     if(receipt?.state==="unconfirmed"&&["link","upload","batch"].includes(receipt.tab)&&validSubmissionKey(receipt.key))return {state:"unconfirmed",tab:receipt.tab,key:receipt.key};
      return {state:"unconfirmed"};
    }catch(_){return null;}
  }
@@ -364,7 +370,10 @@
    $("status-detail").textContent=detail;
    $("status-spinner").hidden=!spinning;
  }
- function setWorking(flag){$("submit").disabled=flag;}
+ function setWorking(flag){
+   $("submit").disabled=flag;
+   $("recover-submission").hidden=flag||submissionReceipt?.state!=="unconfirmed"||!validSubmissionKey(submissionReceipt.key);
+ }
  async function readError(response){try{const data=await response.json();return typeof data.detail==="string"?data.detail:`HTTP ${response.status}`;}catch(_){return `HTTP ${response.status}`;}}
  async function api(url,options){
    let response;
@@ -666,6 +675,8 @@
    } else return;
    const previousReceipt=submissionReceipt;
    if(previousReceipt&&!confirm("The previous submission may already be processing. Check your saved library or batch history first. Start another submission anyway?"))return;
+   let key;
+   try{key=newSubmissionKey();}catch(_){showStatus("Could not start","Secure submission identifiers are unavailable in this browser.",true,false);return;}
    const batchView=++batchViewRequest;
    $("saved-batch-status").textContent="";
    // Retire the previous result identity as well as hiding its panel. A
@@ -676,15 +687,17 @@
    setWorking(true);showStatus("Queuing work","Model downloads and longer recordings may take time.");
    // Save only acknowledgement state (never a link, file, consent or settings)
    // before sending: reload/navigation can interrupt even the response headers.
-   saveSubmissionReceipt({state:"unconfirmed"});
+   const pending={state:"unconfirmed",tab:submittedTab,key};
+   saveSubmissionReceipt(pending);
    let result;
    try{
-     result=await api(endpoint,{method:"POST",body:data});
+     result=await api(endpoint,{method:"POST",headers:{"X-LinkScribe-Submission-Key":key},body:data});
      if(!result||!validSubmissionId(result.id))throw Error("Invalid submission acknowledgement");
    }catch(e){
-     const rejected=Number.isInteger(e.httpStatus)&&e.httpStatus>=400&&e.httpStatus<500&&e.httpStatus!==408;
+     const rejected=Number.isInteger(e.httpStatus)&&e.httpStatus>=400&&e.httpStatus<500&&e.httpStatus!==408&&e.httpStatus!==409;
      if(rejected){saveSubmissionReceipt(previousReceipt);showStatus("Could not start",e.message,true,false);}
      else {
+       if(await recoverSubmission(pending,batchView))return;
        showStatus("Submission not confirmed",e.message+". The server may already be processing. Check the saved library or batch history before starting again.",true,false);
      }
      setWorking(false);return;
@@ -693,6 +706,19 @@
    saveSubmissionReceipt(receipt);
    await monitorSubmission(receipt,batchView);
  });
+ // A missing receipt is not proof of rejection: the original request may
+ // still be uploading or reserving work. Never automatically repeat a POST.
+ async function recoverSubmission(pending,batchView){
+   let result;
+   try{result=await readStatus("/api/submissions/"+encodeURIComponent(pending.key));}
+   catch(_){return false;}
+   if(submissionReceipt!==pending||result?.kind!==pending.tab||!validSubmissionKey(result.id))return false;
+   const receipt={state:"accepted",tab:pending.tab,id:result.id};
+   saveSubmissionReceipt(receipt);
+   showStatus("Reconnecting to submitted work","Checking the existing job without restarting it.");
+   await monitorSubmission(receipt,batchView);
+   return true;
+ }
  async function monitorSubmission(receipt,batchView){
    try{
      if(receipt.tab==="batch") {currentBatch=receipt.id;await trackBatch(receipt.id,batchView);}
@@ -702,17 +728,26 @@
      showStatusUnavailable(e,receipt.tab==="batch"?"batch":"job");
    }
  }
- function restoreSubmission(){
+ async function restoreSubmission(){
    if(!submissionReceipt)return;
-   if(submissionReceipt.state!=="accepted"){
+   const receipt=submissionReceipt;
+   if(receipt.state==="unconfirmed"&&validSubmissionKey(receipt.key)){
+     chooseTab(receipt.tab);
+     setWorking(true);
+     showStatus("Reconnecting to submitted work","Checking the server's submission receipt without restarting work.");
+     if(await recoverSubmission(receipt,++batchViewRequest))return;
+     showStatus("Submission not confirmed","The previous page may have submitted work. Check again or consult the saved library or batch history before starting again.",true,false);
+     setWorking(false);
+     return;
+   }
+   if(receipt.state!=="accepted"){
      showStatus("Submission not confirmed","The previous page may have submitted work. Check the saved library or batch history before starting again.",true,false);
      return;
    }
-   const receipt=submissionReceipt;
    chooseTab(receipt.tab);
    setWorking(true);
    showStatus("Reconnecting to submitted work","Checking the existing job without restarting it.");
-   void monitorSubmission(receipt,++batchViewRequest);
+   await monitorSubmission(receipt,++batchViewRequest);
  }
  let libraryQuery="", libraryCursor=null, libraryRequest=0;
  function loadLibrary(){return loadLibraryPage(false);}
@@ -1065,7 +1100,8 @@
    }
    catch(e){if(editing?.id===id&&session===editorSession)$("editor-message").textContent="Delete failed: "+e.message;}
  });
- restoreSubmission();
+ $("recover-submission").addEventListener("click",()=>{if(!$("submit").disabled&&submissionReceipt?.state==="unconfirmed")void restoreSubmission();});
+ void restoreSubmission();
 })();
 </script>
 </body>

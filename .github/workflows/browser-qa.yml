@@ -75,6 +75,8 @@ jobs:
         run: node tests/test_editor_read_deadline.cjs
       - name: Verify completed job recovery from durable library
         run: node tests/test_saved_job_recovery.cjs
+      - name: Verify durable browser submission receipt recovery
+        run: node tests/test_durable_browser_receipt.cjs
       - name: Exercise the actual application in Chromium
         env:
           PYTHONPATH: .

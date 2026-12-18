@@ -7,6 +7,8 @@ function harness(source, responses, initialTab='link') {
   $('consent').checked=true;$('url').value='https://example.test/video';$('batch-urls').value='https://example.test/video';$('file').files=[{name:'a.wav'}];
   const form={addEventListener:(type,fn)=>{if(type==='submit')handler=fn;}};
   const fetch=async (url,options)=>{calls.push({url,method:options.method});if(!responses.length)throw Error('Unexpected request');return await responses.shift()();};
+  const crypto={getRandomValues:bytes=>bytes.fill(17)};
+  const readStatus=async()=>{throw Object.assign(Error('no receipt'),{httpStatus:404});};
   const confirm=message=>{confirmations.push(message);return allow;};
   class FormData {set(){}}
   const showStatus=(title,detail)=>statuses.push({title,detail});
@@ -15,7 +17,7 @@ function harness(source, responses, initialTab='link') {
   const trackJob=async id=>{tracking.push(['job',id]);setWorking(false);};
   const trackBatch=async id=>{tracking.push(['batch',id]);setWorking(false);};
   const code=extract(' let tab=',' let editorSession=')+'\n'+extract(' async function readError(',' // Bound the entire status GET')+'\n'+extract(' form.addEventListener("submit"',' let libraryQuery=')+'\nreturn {select:value=>{tab=value;}};';
-  const controller=new Function('$','form','fetch','confirm','FormData','showStatus','setWorking','showStatusUnavailable','trackJob','trackBatch',code)($,form,fetch,confirm,FormData,showStatus,setWorking,showStatusUnavailable,trackJob,trackBatch);
+  const controller=new Function('$','form','fetch','confirm','FormData','showStatus','setWorking','showStatusUnavailable','trackJob','trackBatch','crypto','readStatus',code)($,form,fetch,confirm,FormData,showStatus,setWorking,showStatusUnavailable,trackJob,trackBatch,crypto,readStatus);
   controller.select(initialTab);
   return {submit:()=>handler({preventDefault(){}}),calls,tracking,statuses,confirmations,select:controller.select,allow:()=>{allow=true;},working:()=>$('submit').disabled};
 }
