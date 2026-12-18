@@ -67,6 +67,8 @@ jobs:
         run: node tests/test_saved_batch_polling.cjs
       - name: Verify interrupted HTTP response body recovery
         run: node --test tests/test_status_body.cjs
+      - name: Verify uncertain submission acknowledgement
+        run: node tests/test_submission_ack.cjs
       - name: Exercise the actual application in Chromium
         env:
           PYTHONPATH: .

@@ -300,6 +300,7 @@
  const views = {link:$("view-link"),upload:$("view-upload"),batch:$("view-batch"),library:$("view-library")};
  const form=$("job-form");
  let tab="link", currentJob=null, currentBatch=null, resultJob=null, editing=null, editorPage=0, editorDirty=false;
+ let submissionUnconfirmed=false;
  let batchViewRequest=0, batchHistoryRequest=0;
  let editorSession=0, editorRevision=0, editorSaving=false, editorSavedSource=null, editorGenerating=false, editorHighlighting=false;
  let editorLastSave=null;
@@ -348,6 +349,7 @@
    catch(e){if(e instanceof TypeError)e.statusRetryable=true;throw e;}
    if(!response.ok){
      const error=Error(await readError(response));
+     error.httpStatus=response.status;
      error.statusRetryable=response.status===408||(response.status>=500&&response.status<=599);
      throw error;
    }
@@ -607,6 +609,8 @@
      if(!$("batch-urls").value.trim()){showStatus("Links required","Enter 1–20 links, one per line.",true,false);return;}
      data.set("urls",$("batch-urls").value.trim());data.set("mode",$("mode").value);endpoint="/api/batch";
    } else return;
+   if(submissionUnconfirmed&&!confirm("The previous submission may already be processing. Check your saved library or batch history first. Start another submission anyway?"))return;
+   submissionUnconfirmed=false;
    const batchView=++batchViewRequest;
    $("saved-batch-status").textContent="";
    // Retire the previous result identity as well as hiding its panel. A
@@ -615,11 +619,26 @@
    resultJob=null;
    $("results").hidden=true;$("batch-results").hidden=true;
    setWorking(true);showStatus("Queuing work","Model downloads and longer recordings may take time.");
+   let result;
    try{
-     const result=await api(endpoint,{method:"POST",body:data});
+     result=await api(endpoint,{method:"POST",body:data});
+     if(!result||typeof result.id!=="string"||!result.id.trim())throw Error("Invalid submission acknowledgement");
+   }catch(e){
+     const rejected=Number.isInteger(e.httpStatus)&&e.httpStatus>=400&&e.httpStatus<500&&e.httpStatus!==408;
+     if(rejected)showStatus("Could not start",e.message,true,false);
+     else {
+       submissionUnconfirmed=true;
+       showStatus("Submission not confirmed",e.message+". The server may already be processing. Check the saved library or batch history before starting again.",true,false);
+     }
+     setWorking(false);return;
+   }
+   try{
      if(submittedTab==="batch") {currentBatch=result.id;await trackBatch(result.id,batchView);}
      else {currentJob=result.id;await trackJob(result.id);}
-   }catch(e){showStatus("Could not start",e.message,true,false);setWorking(false);}
+   }catch(e){
+     currentJob=null;currentBatch=null;
+     showStatusUnavailable(e,submittedTab==="batch"?"batch":"job");
+   }
  });
  let libraryQuery="", libraryCursor=null, libraryRequest=0;
  function loadLibrary(){return loadLibraryPage(false);}
