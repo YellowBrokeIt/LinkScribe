@@ -15,7 +15,7 @@ def test_status_deadline(mode, stalls):
 
     html = (Path(__file__).resolve().parents[1] / "static/index.html").read_text(encoding="utf-8")
     setup = """<script>
-    window.statusReads=0; window.submissions=[]; window.stalls=[]; window.aborted=0; window.deadlineTimers=0;
+    window.statusReads=0; window.submissions=[]; window.stalls=[]; window.aborted=0; window.deadlineTimers=0; window.uploadAcks=0;
     const realTimer=window.setTimeout.bind(window), realClear=window.clearTimeout.bind(window);
     const deadlines=new Set(); window.pendingDeadlines=()=>deadlines.size;
     window.setTimeout=(fn,ms,...args)=>{
@@ -25,6 +25,25 @@ def test_status_deadline(mode, stalls):
     };
     window.clearTimeout=id=>{deadlines.delete(id);realClear(id);};
     const reply=data=>new Response(JSON.stringify(data),{headers:{'Content-Type':'application/json'}});
+    // Upload uses XMLHttpRequest in production. Keep the acknowledgement
+    // controlled here, but exercise the actual upload adapter and its events.
+    window.XMLHttpRequest=class extends EventTarget {
+      constructor(){super();this.upload=new EventTarget();this.readyState=0;this.status=0;this.headers={};}
+      open(method,path){if(method!=='POST'||path!=='/api/upload')throw Error('Unexpected XHR');this.path=path;this.readyState=1;}
+      setRequestHeader(name,value){this.headers[name]=value;}
+      send(body){
+        if(!(body instanceof FormData)||!(body.get('file') instanceof File)||!this.headers['X-LinkScribe-Submission-Key'])throw Error('Invalid upload');
+        window.submissions.push(this.path);
+        realTimer(()=>{
+          this.upload.dispatchEvent(new ProgressEvent('progress',{loaded:7,total:7,lengthComputable:true}));
+          this.upload.dispatchEvent(new ProgressEvent('load'));
+          this.readyState=2;this.status=200;this.dispatchEvent(new Event('readystatechange'));
+          this.readyState=4;this.responseText=JSON.stringify({id:'active'});window.uploadAcks++;
+          this.dispatchEvent(new Event('readystatechange'));this.dispatchEvent(new Event('load'));
+        },0);
+      }
+      abort(){this.dispatchEvent(new Event('abort'));}
+    };
     window.fetch=async(path,options={})=>{
       if(options.method==='POST'){
         window.submissions.push(path);return reply({id:'active'});
@@ -73,6 +92,9 @@ def test_status_deadline(mode, stalls):
             pw.expect(page.locator("#preview")).to_have_text("Owned transcript")
         reads = 3 if exhausted else 2
         assert page.evaluate("window.submissions") == [f"/api/{mode}"]
-        assert page.evaluate("[window.statusReads,window.aborted,window.deadlineTimers,window.pendingDeadlines()]") == [reads,len(stalls),reads,0]
+        assert page.evaluate("window.uploadAcks") == (1 if mode == "upload" else 0)
+        # The submission itself also has a 15-second acknowledgement deadline.
+        # All status deadlines and that additional timer must be cleared.
+        assert page.evaluate("[window.statusReads,window.aborted,window.deadlineTimers,window.pendingDeadlines()]") == [reads,len(stalls),reads+1,0]
         assert not errors
         browser.close()
