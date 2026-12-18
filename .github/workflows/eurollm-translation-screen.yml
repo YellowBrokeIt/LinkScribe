@@ -1,0 +1,95 @@
+name: Focused native EuroLLM translation screen
+
+on:
+  push:
+    branches: [review/linkscribe-status-deadline-fixture-20261218]
+    paths:
+      - '.github/workflows/eurollm-translation-screen.yml'
+      - 'tests/probe_eurollm_translation.py'
+      - 'tests/test_eurollm_translation_probe.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: eurollm-screen-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  native-screen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      OLLAMA_HOST: 127.0.0.1:11434
+      OLLAMA_NO_CLOUD: '1'
+      OLLAMA_NUM_PARALLEL: '1'
+      OLLAMA_MAX_LOADED_MODELS: '1'
+      OLLAMA_CONTEXT_LENGTH: '4096'
+      OLLAMA_KEEP_ALIVE: 1m
+      LINKSCRIBE_TRANSLATION_MODEL: linkscribe-eurollm:q8
+      LINKSCRIBE_TRANSLATION_BACKEND: ollama
+      LINKSCRIBE_OLLAMA_THREADS: '4'
+      LINKSCRIBE_OLLAMA_RETAIN_MODELS: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Run controlled evidence contract tests
+        run: |
+          python -m pip install pytest 'psutil>=5.9,<8'
+          PYTHONPATH=. python -m pytest -q tests/test_eurollm_translation_probe.py tests/test_translation_evaluation.py tests/test_workflow_memory.py
+      - name: Download exact public weights and tested runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/linkscribe-eurollm"
+          mkdir -p "$work/runtime" "$work/evidence"
+          curl --fail --location --retry 2 --max-time 300 --output "$work/ollama.tar.zst" \
+            https://github.com/ollama/ollama/releases/download/v0.40.12/ollama-linux-amd64.tar.zst
+          printf '%s  %s\n' f8adcb7e08d272283a4bd3abc18cf581afe37e64b2aee04fda4f407f215485ba "$work/ollama.tar.zst" | sha256sum --check
+          tar --zstd -xf "$work/ollama.tar.zst" -C "$work/runtime" \
+            --exclude='lib/ollama/cuda_v12' --exclude='lib/ollama/cuda_v13' --exclude='lib/ollama/vulkan'
+          curl --fail --location --retry 2 --max-time 600 --max-filesize 1763775616 --output "$work/model.gguf" \
+            https://huggingface.co/QuantFactory/EuroLLM-1.7B-Instruct-GGUF/resolve/1e6a4278bdf71c468033052ec4f1094cfd3ddca2/EuroLLM-1.7B-Instruct.Q8_0.gguf
+          test "$(stat -c %s "$work/model.gguf")" = 1763775616
+          printf '%s  %s\n' c3672eb97ff1eeac40f8cb227802467f7ba99264b7df0cf0a86995a4f3faf0ac "$work/model.gguf" | sha256sum --check | tee "$work/evidence/weights-check.txt"
+      - name: Import, inspect native template and run actual bilingual screen
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/linkscribe-eurollm"
+          export OLLAMA_MODELS="$work/models"
+          ollama="$work/runtime/bin/ollama"
+          "$ollama" serve > "$work/server.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 60); do
+            if curl --fail --silent --max-time 2 http://127.0.0.1:11434/api/version > "$work/evidence/version.json"; then break; fi
+            sleep 1
+          done
+          kill -0 "$pid"
+          test -s "$work/evidence/version.json"
+          printf 'FROM %s\nPARAMETER num_ctx 4096\n' "$work/model.gguf" > "$work/Modelfile"
+          "$ollama" create linkscribe-eurollm:q8 -f "$work/Modelfile" > "$work/evidence/import.log" 2>&1
+          "$ollama" show linkscribe-eurollm:q8 --modelfile > "$work/evidence/imported-modelfile.txt"
+          "$ollama" show linkscribe-eurollm:q8 > "$work/evidence/model-info.txt"
+          PYTHONPATH=. python tests/probe_eurollm_translation.py --ollama-pid "$pid" \
+            --output "$work/evidence/translation.json" --memory-output "$work/evidence/memory.json"
+      - name: Retain diagnostics even on failure
+        if: always()
+        shell: bash
+        run: |
+          work="$RUNNER_TEMP/linkscribe-eurollm"
+          mkdir -p "$work/evidence"
+          if [[ -f "$work/server.log" ]]; then tail -c 2097152 "$work/server.log" > "$work/evidence/server.log"; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linkscribe-eurollm-screen-${{ github.sha }}
+          path: ${{ runner.temp }}/linkscribe-eurollm/evidence/
+          if-no-files-found: warn
+          retention-days: 30
