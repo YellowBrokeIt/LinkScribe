@@ -27,6 +27,8 @@ def test_reload_submission(mode, phase):
         removeItem:key=>{if(key!==config.key)throw Error('wrong storage key');s.value=null;}
       }});
       const reply=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json'}});
+      // This controlled bridge intercepts Fetch, not native XHR.
+      window.XMLHttpRequest=undefined;
       window.fetch=async(path,options={})=>{
         if(options.method==='POST'){
           s.posts.push(path);

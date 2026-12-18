@@ -79,6 +79,8 @@ jobs:
         run: node tests/test_durable_browser_receipt.cjs
       - name: Verify submission acknowledgement deadlines over HTTP
         run: node tests/test_submission_deadline.cjs
+      - name: Verify upload progress watchdog
+        run: node tests/test_upload_progress_watchdog.cjs
       - name: Exercise the actual application in Chromium
         env:
           PYTHONPATH: .

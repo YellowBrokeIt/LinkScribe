@@ -69,7 +69,9 @@ def test_manual_reconnect(mode, lost_ack, monkeypatch, tmp_path):
               setItem:(_,v)=>{window.qaReceipt=v;},
               removeItem:()=>{window.qaReceipt=null;}
             }});
-            window.fetch=async(path,options={})=>{
+            // This controlled bridge intercepts Fetch, not native XHR.
+      window.XMLHttpRequest=undefined;
+      window.fetch=async(path,options={})=>{
               const fields=[];
               if(options.body instanceof FormData){
                 for(const [name,value] of options.body){

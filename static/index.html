@@ -398,7 +398,66 @@
  // Once upload response headers arrive, its small acknowledgement body is bounded too.
  // A timeout is uncertain, not a rejection: the caller retains the key and reads
  // the durable receipt, never automatically repeats a POST.
+ // XHR exposes actual upload progress; Fetch does not expose multipart send progress.
+ // Only advancing bytes extend the idle allowance, never repeated zero-byte events.
+ // A completed send gets a separate header allowance; headers start the existing
+ // short, absolute response-body deadline. All timeout outcomes remain uncertain.
+ function submitUploadRequest(url,options){
+   return new Promise((resolve,reject)=>{
+     const xhr=new XMLHttpRequest();
+     let timer,finished=false,phase="upload",loaded=0;
+     function finish(error,value){
+       if(finished)return;
+       finished=true;clearTimeout(timer);
+       if(error)reject(error);else resolve(value);
+     }
+     function arm(ms,message){
+       clearTimeout(timer);
+       timer=setTimeout(()=>{
+         if(finished)return;
+         finish(Error(message));
+         xhr.abort();
+       },ms);
+     }
+     const idle=()=>arm(120000,"Upload progress timed out");
+     xhr.upload.addEventListener("progress",event=>{
+       if(finished||phase!=="upload"||!Number.isFinite(event.loaded)||event.loaded<=loaded)return;
+       loaded=event.loaded;idle();
+     });
+     xhr.upload.addEventListener("load",()=>{
+       if(finished||phase!=="upload")return;
+       phase="headers";arm(120000,"Upload acknowledgement headers timed out");
+     });
+     xhr.addEventListener("readystatechange",()=>{
+       if(finished||phase==="body"||xhr.readyState<2||xhr.status===0)return;
+       phase="body";arm(15000,"Submission acknowledgement timed out");
+     });
+     xhr.addEventListener("load",()=>{
+       if(finished)return;
+       if(xhr.status===0){finish(Error("Upload connection lost"));return;}
+       let data;
+       try{data=JSON.parse(xhr.responseText);}
+       catch(error){if(xhr.status>=200&&xhr.status<300){finish(error);return;}}
+       if(xhr.status<200||xhr.status>=300){
+         const error=Error(typeof data?.detail==="string"?data.detail:`HTTP ${xhr.status}`);
+         error.httpStatus=xhr.status;
+         error.statusRetryable=xhr.status===408||(xhr.status>=500&&xhr.status<=599);
+         finish(error);return;
+       }
+       finish(null,data);
+     });
+     for(const event of ["error","abort","timeout"]){
+       xhr.addEventListener(event,()=>finish(Error("Upload connection interrupted")));
+     }
+     try{
+       xhr.open(options.method||"POST",url,true);
+       for(const [name,value] of Object.entries(options.headers||{}))xhr.setRequestHeader(name,value);
+       idle();xhr.send(options.body);
+     }catch(error){finish(error);}
+   });
+ }
  async function submitRequest(url,options,slowUpload){
+   if(slowUpload&&typeof XMLHttpRequest!=="undefined")return submitUploadRequest(url,options);
    const controller=new AbortController();
    let timer,timedOut=false;
    function arm(){
