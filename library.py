@@ -92,6 +92,15 @@ def reserve_submission(request_key: str, kind: str, job_id: str,
     return cursor.rowcount == 1
 
 
+def release_submission(request_key: str, kind: str, job_id: str) -> bool:
+    """Remove only the exact receipt for a conclusively rejected dispatch."""
+    with _transaction() as connection:
+        _submission_table(connection)
+        cursor = connection.execute("""DELETE FROM submission_receipts
+            WHERE request_key=? AND kind=? AND job_id=?""", (request_key, kind, job_id))
+        return cursor.rowcount == 1
+
+
 def get_submission(request_key: str) -> dict[str, str] | None:
     with _transaction() as connection:
         _submission_table(connection)

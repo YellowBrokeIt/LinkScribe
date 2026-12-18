@@ -373,17 +373,50 @@ def _start_receipted_job(job: Job, worker, *args: Any, key: str | None, kind: st
             jobs.pop(job.id, None)
         shutil.rmtree(job.workdir, ignore_errors=True)
         raise
-    return _start_job(job, worker, *args)
+    try:
+        return _start_job(job, worker, *args)
+    except _DispatchRejected:
+        # Only a dispatch whose callback is fenced out can relinquish its
+        # receipt. A failure to remove it remains an uncertain submission.
+        if key is not None:
+            try:
+                library.release_submission(key, kind, job.id)
+            except (OSError, sqlite3.Error) as exc:
+                print(f"[LinkScribe] Rejected submission receipt cleanup failed: {type(exc).__name__}")
+        raise
+
+
+class _DispatchRejected(HTTPException):
+    """The callback did not start and can no longer run."""
 
 
 def _start_job(job: Job, worker, *args: Any) -> dict[str, str]:
+    started = False
+    cancelled = False
+
+    def dispatch(job_id, callback, *worker_args):
+        nonlocal started
+        with lock:
+            if cancelled:
+                return
+            started = True
+        _guarded_worker(job_id, callback, *worker_args)
+
     try:
-        pool.submit(_guarded_worker, job.id, worker, *args)
+        pool.submit(dispatch, job.id, worker, *args)
     except RuntimeError:
         with lock:
-            jobs.pop(job.id, None)
+            # Executor.submit can fail after putting a callback in its queue
+            # (for example if starting a worker thread fails). Cancel that
+            # callback before removing its job. A callback that already started
+            # owns the job and its receipt, even when acknowledgement fails.
+            if started:
+                raise HTTPException(503, "Processing dispatch could not be confirmed. Check the existing submission.") from None
+            cancelled = True
+            if jobs.get(job.id) is job:
+                jobs.pop(job.id)
         shutil.rmtree(job.workdir, ignore_errors=True)
-        raise HTTPException(503, "The processing service is shutting down.") from None
+        raise _DispatchRejected(503, "The processing service is shutting down.") from None
     return {"id": job.id}
 
 
