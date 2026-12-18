@@ -71,6 +71,8 @@ jobs:
         run: node tests/test_submission_ack.cjs
       - name: Verify completed result detail deadline
         run: node --test tests/test_result_detail_deadline.cjs
+      - name: Verify editor read deadlines and acknowledged save recovery
+        run: node tests/test_editor_read_deadline.cjs
       - name: Exercise the actual application in Chromium
         env:
           PYTHONPATH: .

@@ -835,12 +835,12 @@
    if(editorDirty&&!confirm("Discard your unsaved edits and open the saved transcript?"))return;
    const session=++editorSession,revision=editorRevision;
    try{
-     let saved=await api(`/api/library/${encodeURIComponent(id)}`);
+     let saved=await readStatus(`/api/library/${encodeURIComponent(id)}`);
      if(session!==editorSession)return;
      // A GET begun before our save committed can arrive after its receipt.
      // Re-read that known stale snapshot rather than opening obsolete text.
      if(editorLastSave?.id===id&&saved.updated_at===editorLastSave.expected){
-       saved=await api(`/api/library/${encodeURIComponent(id)}`);
+       saved=await readStatus(`/api/library/${encodeURIComponent(id)}`);
        if(session!==editorSession)return;
      }
      if(editing&&revision!==editorRevision){
@@ -950,7 +950,7 @@
        operation.pending=true;editorLastSave=operation;
      }
      const receipt=operation.receipt;
-     const saved=await api(`/api/library/${encodeURIComponent(id)}`);
+     const saved=await readStatus(`/api/library/${encodeURIComponent(id)}`);
      if(saved.updated_at===expected)throw Error("The saved version has not arrived yet.");
      operation.pending=false;
      if(saved.updated_at!==receipt.updated_at){
