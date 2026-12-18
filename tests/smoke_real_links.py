@@ -382,6 +382,47 @@ def transcription_evidence(events):
             "post_vad_duration_seconds": info["duration_after_vad"]}
 
 
+def saved_recognition_evidence(events, record):
+    """Verify retry separately from ordinary single-pass provider evidence."""
+    starts = [i for i, item in enumerate(events) if item["kind"] == "recognition_start"]
+    metadata = record.get("processing_metadata") or {}
+    retried = metadata.get("asr", {}).get("timestamp_retry") is True
+    if not retried:
+        return {**transcription_evidence(events), "recognition_recovered": False}
+    assert len(starts) == 2, "Recovery must have exactly two recognition attempts."
+    first, second = events[starts[0]:starts[1]], events[starts[1]:]
+    terminals = [[e for e in attempt if e["kind"] in ("recognition_failed", "recognition_done")]
+                 for attempt in (first, second)]
+    assert all(len(items) == 1 for items in terminals)
+    failed, done = terminals[0][0], terminals[1][0]
+    assert failed["kind"] == "recognition_failed"
+    assert failed["errors"][0]["type"] == "ASRStartOutsideRecording"
+    assert done["kind"] == "recognition_done"
+    assert done["segment_count"] == len(record["segments"])
+    assert all(first[0][key] == second[0][key] for key in ("audio_sha256", "model", "requested_language"))
+    assert len([e for e in events if e["kind"] == "acquisition_done"]) == 1
+    original, recovered = transcription_evidence(first), transcription_evidence(second)
+    # Fresh decoding creates another array object; require identical PCM, not
+    # identical memory addresses across attempts. Each attempt separately
+    # verifies that its own exact array reached the native recognizer.
+    pcm = lambda evidence: {k: v for k, v in evidence["decoded_array"].items() if k != "array_identity"}
+    assert pcm(original) == pcm(recovered)
+    assert original["decoded_duration_seconds"] == recovered["decoded_duration_seconds"]
+    assert original["normal_explicit_transcribe_kwargs"] == recovered["normal_explicit_transcribe_kwargs"]
+    requests = [e for e in events if e["kind"] == "transcribe_request"]
+    assert len(requests) == 2 and requests[0]["resolved_options"] == requests[1]["resolved_options"]
+    effective = original["normal_transcribe_info"]["transcription_options"]
+    assert effective and effective == recovered["normal_transcribe_info"]["transcription_options"]
+    duration = original["decoded_duration_seconds"]
+    assert 0 < duration <= 900
+    assert any(type(s["start"]) in (int, float) and type(s["end"]) in (int, float)
+               and math.isfinite(s["start"]) and math.isfinite(s["end"])
+               and duration <= s["start"] < s["end"] and s["text"].strip()
+               for s in original["raw_segment_constructions"]), "Missing actual invalid EOF interval."
+    assert any("retried once" in warning for warning in metadata.get("warnings", []))
+    return {**recovered, "recognition_recovered": True, "rejected_first_attempt": original}
+
+
 def expected_saved_segments(raw, duration):
     """Independent projection of ordinary ASR evidence onto physical media bounds."""
     assert type(duration) in (int, float) and math.isfinite(duration) and duration > 0
@@ -847,7 +888,7 @@ def run(args):
         assert not list((data_root / "jobs" / identifier).glob("audio.*")), "Downloaded audio was not cleaned."
         evidence = events_for(identifier)
         assert any(e["kind"] == "acquisition_done" and e["audio_streams"] > 0 for e in evidence), evidence
-        observations = transcription_evidence(evidence)
+        observations = saved_recognition_evidence(evidence, record)
         assert any(e["kind"] == "recognition_done" and e["segment_count"] == len(segments) for e in evidence), evidence
         raw = observations["raw_segment_constructions"]
         constructed = expected_saved_segments(raw, observations["decoded_duration_seconds"])
@@ -885,7 +926,7 @@ def run(args):
                 if final["status"] != "done":
                     raise RuntimeError(final.get("error") or "Actual provider job failed.")
                 item["verification"] = verify_saved(posted["id"], fixture["url"], fixture["title_contains"])
-                item["status"] = "pass"
+                item["status"] = "recovered" if item["verification"]["recognition_recovered"] else "pass"
             except TimeoutError:
                 item["status"] = "incomplete"
                 raise
@@ -918,7 +959,7 @@ def run(args):
                     semantic_quality="unreviewed")
             checkpoint()
 
-        passed = next((item for item in report["fixtures"] if item["status"] == "pass"), None)
+        passed = next((item for item in report["fixtures"] if item["status"] in {"pass", "recovered"}), None)
         failed = next((item for item in report["fixtures"] if item["status"] == "fail" and item.get("final_job", {}).get("status") == "error"), None)
         batch = report["mixed_batch"]
         if passed and failed:
@@ -940,7 +981,7 @@ def run(args):
                 (output / "downloads" / "mixed-batch.zip").write_bytes(batch_archive)
                 manifest = json.loads(zip_members(batch_archive)["batch-report.json"])
                 assert manifest["failed"] == 1 and len(manifest["items"]) == 2, manifest
-                batch.update(status="pass", manifest=manifest)
+                batch.update(status="recovered" if batch["successful_job"]["recognition_recovered"] else "pass", manifest=manifest)
             except TimeoutError:
                 batch["status"] = "incomplete"
                 raise
@@ -1063,7 +1104,7 @@ def run(args):
         report["all_selected_providers_passed"] = all(item["status"] == "pass" for item in report["fixtures"])
         passed = (report["complete"] and report["all_selected_providers_passed"] and report["source_files_unchanged"]
                   and (not inference_observed or report["asr_model_identity_complete"])
-                  and report["restart"]["status"] == "pass" and report["mixed_batch"]["status"] != "fail"
+                  and report["restart"]["status"] == "pass" and report["mixed_batch"]["status"] not in {"fail", "recovered"}
                   and report["tail_diagnostic"]["status"] in {"not_requested", "not_exercised", "completed"}
                   and report["nonspeech"]["status"] in {"not_requested", "pass"})
         if args.require_mixed_batch:
