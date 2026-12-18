@@ -72,6 +72,31 @@ def _transaction():
         connection.close()
 
 
+def _submission_table(connection):
+    connection.execute("""CREATE TABLE IF NOT EXISTS submission_receipts (
+        request_key TEXT PRIMARY KEY,
+        kind TEXT NOT NULL CHECK(kind IN ('link','upload','batch')),
+        job_id TEXT NOT NULL
+    )""")
+
+
+def reserve_submission(request_key: str, kind: str, job_id: str) -> bool:
+    """Record an opaque client receipt before dispatch; never replace a receipt."""
+    with _transaction() as connection:
+        _submission_table(connection)
+        cursor = connection.execute("""INSERT INTO submission_receipts(request_key,kind,job_id)
+            VALUES(?,?,?) ON CONFLICT(request_key) DO NOTHING""", (request_key, kind, job_id))
+        return cursor.rowcount == 1
+
+
+def get_submission(request_key: str) -> dict[str, str] | None:
+    with _transaction() as connection:
+        _submission_table(connection)
+        row = connection.execute("SELECT kind,job_id FROM submission_receipts WHERE request_key=?",
+                                 (request_key,)).fetchone()
+        return {"kind": row[0], "id": row[1]} if row else None
+
+
 def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     """Reject ambiguous keys instead of silently retaining the last value."""
     result = {}

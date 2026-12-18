@@ -335,6 +335,36 @@ def _validate_common(language: str, model: str, consent: bool) -> None:
         raise HTTPException(400, "Unsupported local model size.")
 
 
+def _submission_key(request: Request) -> str | None:
+    key = request.headers.get("x-linkscribe-submission-key")
+    if key is not None and not JOB_ID_RE.fullmatch(key):
+        raise HTTPException(400, "Invalid submission receipt key.")
+    return key
+
+
+def _record_submission(key: str | None, kind: str, identifier: str) -> None:
+    if key is None:
+        return
+    try:
+        reserved = library.reserve_submission(key, kind, identifier)
+    except (OSError, sqlite3.Error) as exc:
+        print(f"[LinkScribe] Submission receipt storage failed: {type(exc).__name__}")
+        raise HTTPException(503, "Submission receipt storage is unavailable.") from None
+    if not reserved:
+        raise HTTPException(409, "This submission key already has a receipt. Recover the existing submission.")
+
+
+def _start_receipted_job(job: Job, worker, *args: Any, key: str | None, kind: str) -> dict[str, str]:
+    try:
+        _record_submission(key, kind, job.id)
+    except HTTPException:
+        with lock:
+            jobs.pop(job.id, None)
+        shutil.rmtree(job.workdir, ignore_errors=True)
+        raise
+    return _start_job(job, worker, *args)
+
+
 def _start_job(job: Job, worker, *args: Any) -> dict[str, str]:
     try:
         pool.submit(_guarded_worker, job.id, worker, *args)
@@ -1766,12 +1796,13 @@ def submit_link(request: Request, url: str = Form(...), mode: str = Form("smart"
     try: source = parse_source(url)
     except ValueError as exc: raise HTTPException(400,str(exc)) from None
     _validate_enhancements(mode, source.provider, speakers, target_language)
+    key = _submission_key(request)
     try:
         job = _new_job(source=source.url, title=f"{source.provider.title()} {source.video_id}")
     except OSError as exc:
         print(f"[LinkScribe] Link reservation failed: {type(exc).__name__}")
         raise HTTPException(503, "Processing storage is unavailable.") from None
-    return _start_job(job, _process_link, source, mode, language, model, speakers, target_language, summary, highlights)
+    return _start_receipted_job(job, _process_link, source, mode, language, model, speakers, target_language, summary, highlights, key=key, kind="link")
 
 
 @app.post("/api/upload")
@@ -1785,6 +1816,7 @@ def submit_upload(request: Request, file: UploadFile = File(...),
     try:
         try:
             _check_browser_origin(request)
+            key = _submission_key(request)
             _validate_common(language, model, consent)
             if target_language not in {"none","en","el"}:
                 raise HTTPException(400,"Unsupported translation language.")
@@ -1821,7 +1853,7 @@ def submit_upload(request: Request, file: UploadFile = File(...),
             print(f"[LinkScribe] Upload preparation failed: {type(exc).__name__}")
             raise HTTPException(503, "Processing storage is unavailable.") from None
         raise
-    return _start_job(job,_process_upload,target,language,model,speakers,target_language,summary,highlights)
+    return _start_receipted_job(job,_process_upload,target,language,model,speakers,target_language,summary,highlights,key=key,kind="upload")
 
 
 @app.post("/api/batch")
@@ -1840,6 +1872,7 @@ def submit_batch(request: Request, urls: str = Form(...), mode: str = Form("smar
     if len({(source.provider, source.video_id) for source in items}) != len(items):
         raise HTTPException(400,"Remove duplicate video links from the batch.")
     for source in items: _validate_enhancements(mode,source.provider,speakers,target_language)
+    key = _submission_key(request)
     _cleanup_expired()
     batch = None
     journal_created = False
@@ -1857,12 +1890,13 @@ def submit_batch(request: Request, urls: str = Form(...), mode: str = Form("smar
                 batch.job_ids.append(child.id)
         options = {"mode": mode, "language": language, "model": model,
                    "speakers": speakers, "target": target_language, "summary": summary, "highlights": highlights}
+        _record_submission(key, "batch", batch_id)
         batch_store.create(batch_id, [{"id": jobs[job_id].id,
                         "source": jobs[job_id].source, "title": jobs[job_id].title}
                         for job_id in batch.job_ids], options)
         journal_created = True
         pool.submit(_guarded_batch,batch_id,items,mode,language,model,speakers,target_language,summary,highlights)
-    except (RuntimeError, OSError, sqlite3.Error, ValueError) as exc:
+    except (RuntimeError, OSError, sqlite3.Error, ValueError, HTTPException) as exc:
         if batch is not None:
             with lock:
                 batches.pop(batch.id,None)
@@ -1874,6 +1908,8 @@ def submit_batch(request: Request, urls: str = Form(...), mode: str = Form("smar
             try: batch_store.mark_batch(batch_id, "error")
             except Exception as journal_exc:
                 print(f"[LinkScribe] Unable to mark batch {batch_id} error: {type(journal_exc).__name__}")
+        if isinstance(exc, HTTPException):
+            raise
         print(f"[LinkScribe] Batch submission failed: {type(exc).__name__}")
         raise HTTPException(503,"Processing service is unavailable.") from None
     return {"id":batch_id,"count":len(items)}
@@ -1992,6 +2028,23 @@ def batch_download(batch_id: str):
     except BaseException:
         stream.close()
         raise
+
+
+@app.get("/api/submissions/{request_key}")
+def submission_receipt(request_key: str):
+    if not JOB_ID_RE.fullmatch(request_key):
+        raise HTTPException(404, "Submission receipt not found.")
+    try:
+        receipt = library.get_submission(request_key)
+    except (OSError, sqlite3.Error) as exc:
+        print(f"[LinkScribe] Submission receipt read failed: {type(exc).__name__}")
+        raise HTTPException(503, "Submission receipt storage is unavailable.") from None
+    if receipt is None:
+        raise HTTPException(404, "Submission receipt not found.")
+    if (receipt["kind"] not in {"link", "upload", "batch"}
+            or not isinstance(receipt["id"], str) or not JOB_ID_RE.fullmatch(receipt["id"])):
+        raise HTTPException(503, "Saved submission receipt could not be read.")
+    return JSONResponse(content=receipt, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/jobs/{job_id}")
