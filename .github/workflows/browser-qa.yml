@@ -69,6 +69,8 @@ jobs:
         run: node --test tests/test_status_body.cjs
       - name: Verify uncertain submission acknowledgement
         run: node tests/test_submission_ack.cjs
+      - name: Verify completed result detail deadline
+        run: node --test tests/test_result_detail_deadline.cjs
       - name: Exercise the actual application in Chromium
         env:
           PYTHONPATH: .

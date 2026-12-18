@@ -525,17 +525,21 @@
    if(job.library_id) addButton($("result-actions"),"Open in library / edit",()=>openEditor(job.library_id));
    renderSummary($("summary-result"),null,[],()=>{});
    renderHighlights($("highlights-result"),null,[],()=>{});
+   root.hidden=false;if(scroll)root.scrollIntoView({behavior:"smooth",block:"start"});
    if((details.summary||details.highlights||details.translation_language) && job.library_id){
      try {
-       const record=await api(`/api/library/${encodeURIComponent(job.library_id)}`);
+       const record=await readStatus(`/api/library/${encodeURIComponent(job.library_id)}`);
        if(resultJob!==job)return;
        renderDownloads($("downloads"),`/api/jobs/${encodeURIComponent(job.id)}`,{summary:!!record.summary,translation:Object.keys(record.translations||{}),highlights:!!record.highlights});
        renderHighlights($("highlights-result"),record.highlights,record.segments,index=>openEditor(job.library_id,index));
        renderSummary($("summary-result"),record.summary,record.segments,(index,start)=>openEditor(job.library_id,index,start));
-     }catch(_){}
+     }catch(_){
+       if(resultJob!==job)return;
+       const note=document.createElement("p");note.className="input-note";
+       note.textContent="Saved details unavailable in this preview. Open the transcript in the library to try again.";
+       $("result-actions").appendChild(note);
+     }
    }
-   if(resultJob!==job)return;
-   root.hidden=false;if(scroll)root.scrollIntoView({behavior:"smooth",block:"start"});
  }
  async function trackJob(jobId){
    let failures=0;
