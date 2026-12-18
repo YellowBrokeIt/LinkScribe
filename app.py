@@ -66,6 +66,7 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 MAX_BYTES = 150 * 1024 * 1024             # 150 MB per uploaded/downloaded input
 MAX_SECONDS = 2 * 60 * 60                 # 2 hours per recording
 ASR_NO_SPEECH_THRESHOLD = 0.6            # faster-whisper's existing default
+ASR_TIMESTAMP_RETRY_MAX_SECONDS = 15 * 60  # at most one extra short/medium recording pass
 JOB_TTL = 60 * 60                        # completed jobs retained locally for 1 hour
 MAX_ACTIVE = 8
 MAX_BATCH_SIZE = 20                          # queued + processing
@@ -216,6 +217,14 @@ batches: dict[str, Batch] = {}
 
 class ReadableError(Exception):
     """Error that can be safely displayed in the browser."""
+
+
+class ASRStartOutsideRecording(ReadableError):
+    """Finite, positive model interval starting at or beyond decoded EOF."""
+
+    def __init__(self, duration: float):
+        super().__init__("The speech model returned timestamps outside this recording or an invalid interval.")
+        self.duration = duration
 
 
 class SubtitleTimingError(ReadableError):
@@ -769,8 +778,10 @@ def _bounded_asr_interval(start: Any, end: Any, duration: float) -> tuple[float,
     except (ValueError, OverflowError) as exc:
         raise ReadableError("The speech model returned invalid timestamps for this recording.") from exc
     if (not math.isfinite(start) or not math.isfinite(end) or
-            start < 0 or start >= duration or end <= start):
+            start < 0 or end <= start):
         raise ReadableError("The speech model returned timestamps outside this recording or an invalid interval.")
+    if start >= duration:
+        raise ASRStartOutsideRecording(duration)
     return start, min(end, duration)
 
 
@@ -839,7 +850,8 @@ def _append_optional_warning(metadata: dict[str, Any], warnings: list[str],
     warnings.append(detail)
 
 
-def _recognize(path: Path, language: str, model: str, *, speaker_timing: bool = False) -> RecognitionResult:
+def _recognize(path: Path, language: str, model: str, *, speaker_timing: bool = False,
+               timestamp_retry: bool = False) -> RecognitionResult:
     try:
         audio = _decode_bounded_audio(str(path), sampling_rate=16000)
     except ReadableError:
@@ -854,6 +866,7 @@ def _recognize(path: Path, language: str, model: str, *, speaker_timing: bool = 
         raise ReadableError("No spoken words were detected in this recording.")
     duration = len(audio) / 16000
     engine = _whisper_model(model)
+    segments = None
     try:
         segments, info = engine.transcribe(
             audio,
@@ -911,11 +924,20 @@ def _recognize(path: Path, language: str, model: str, *, speaker_timing: bool = 
         _preserve_native_order(output, native_intervals)
         # In particular, release the original full frontend before recomputing
         # optional timing features on the same complete decoded array.
-        del segments
     except ReadableError:
         raise
     except Exception as exc:
         raise ReadableError("The speech model could not decode this file. Try another recording or a smaller model.") from exc
+    finally:
+        # Release native generator/feature state before an optional retry or
+        # word alignment. Do not mask the original validation failure.
+        close = getattr(segments, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:
+                print("[LinkScribe] Speech segment iterator could not be closed.")
+        del close, segments
     if not output:
         raise ReadableError("No spoken words were detected in this recording.")
     if all_marked_no_speech:
@@ -941,6 +963,9 @@ def _recognize(path: Path, language: str, model: str, *, speaker_timing: bool = 
     result = RecognitionResult(output, detected_language,
                                asr_provenance={"engine": "faster-whisper", "model": model,
                                                "word_timestamps": False})
+    if timestamp_retry:
+        result.asr_provenance["timestamp_retry"] = True
+        result.warnings.append("Speech recognition was retried once after an out-of-recording timestamp. Review the recovered transcript for accuracy.")
     if speaker_timing:
         try:
             timing = asr_timing.align_fixed_segments(engine, audio, result.language,
@@ -964,7 +989,7 @@ def _recognize(path: Path, language: str, model: str, *, speaker_timing: bool = 
                 raise asr_timing.TimingUnavailable("Invalid optional timing metadata")
             _validate_warning_budget(
                 {"asr": {**result.asr_provenance, "speaker_timing": timing.provenance}},
-                timing.warnings, 7,
+                result.warnings + timing.warnings, 7,
             )
             if any(not isinstance(warning, str) for warning in timing.warnings):
                 raise asr_timing.TimingUnavailable("Invalid optional timing warnings")
@@ -974,9 +999,24 @@ def _recognize(path: Path, language: str, model: str, *, speaker_timing: bool = 
             print(f"[LinkScribe] Optional word timing unavailable ({type(exc).__name__})")
             timing = asr_timing.unavailable(output)
         result.speaker_segments = timing.segments
-        result.warnings = timing.warnings
+        result.warnings.extend(timing.warnings)
         result.asr_provenance["speaker_timing"] = timing.provenance
     return result
+
+
+def _recognize_job_audio(job_id: str, path: Path, language: str, model: str, *,
+                         speaker_timing: bool = False) -> RecognitionResult:
+    """Recover a transient native EOF failure once, never a partial transcript."""
+    try:
+        return _recognize(path, language, model, speaker_timing=speaker_timing)
+    except ASRStartOutsideRecording as exc:
+        if exc.duration > ASR_TIMESTAMP_RETRY_MAX_SECONDS:
+            raise
+    # Outside the exception handler: do not retain its traceback, decoded PCM,
+    # native iterator or partial transcript during the next recognition pass.
+    # Reuse the same acquired file and cached model; never reacquire a source.
+    _set(job_id, stage="Retrying speech recognition after an invalid timestamp...")
+    return _recognize(path, language, model, speaker_timing=speaker_timing, timestamp_retry=True)
 
 
 def _millisecond_timecode(ms: int, subtitle_format: str) -> str:
@@ -1449,7 +1489,7 @@ def _process_link(job_id: str, source: Source, mode: str, language: str, model: 
         _set(job_id, stage="Fetching the video's audio...")
         audio, title = _download_source_audio(job_id, source)
         _set(job_id, title=title, stage="Recognizing speech locally...")
-        recognition = _recognize(audio, language, model, speaker_timing=speakers)
+        recognition = _recognize_job_audio(job_id, audio, language, model, speaker_timing=speakers)
         segments, used_language = recognition.segments, recognition.language
     _enhance_and_save(job_id, segments, used_language, method, audio, speakers, target, summary_enabled,
                       recognition=recognition, highlights_enabled=highlights_enabled)
@@ -1461,7 +1501,7 @@ def _process_upload(job_id: str, file_path: Path, language: str, model: str,
     _set(job_id, stage="Checking media file...")
     _check_uploaded_duration(file_path)
     _set(job_id, stage="Recognizing speech locally...")
-    recognition = _recognize(file_path, language, model, speaker_timing=speakers)
+    recognition = _recognize_job_audio(job_id, file_path, language, model, speaker_timing=speakers)
     _enhance_and_save(job_id, recognition.segments, recognition.language, "local_audio_ai", file_path,
                       speakers, target, summary_enabled, recognition=recognition, highlights_enabled=highlights_enabled)
 
