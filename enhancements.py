@@ -4027,7 +4027,18 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                  and not _PRINTED_SOURCE.search(_normalized_duration_text(cores[0]))
                  and not _TRANSLATION_REFERENCE_CODE.search(cores[0])
                  and "[[" not in cores[0] and "]]" not in cores[0] else None)
-        if surplus or ((frame_colors or clipped_frame) and frame is not None):
+        # A dense paragraph containing a permission-status contrast was
+        # returned with both states joined by a second complementizer. Its
+        # ordinary JSON retry then copied English and introduced a time.
+        # Reuse the conservative sentence frame and the one shared retry;
+        # exclude ambiguous punctuation, references and numeric contrasts.
+        permission_frame = (_spent_plain_sentence_parts(cores[0], source, target)
+                            if dense_recovery and frame is None and not surplus
+                            and _missing_requested_permission(cores, translated, source, target)
+                            else None)
+        if permission_frame is not None:
+            frame = permission_frame
+        if surplus or ((frame_colors or clipped_frame or permission_frame is not None) and frame is not None):
             retry_used = True
             retry_messages = [
                 {"role": "system", "content": (
@@ -4083,8 +4094,11 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                         "Preserve every numeric value in its own sentence, names, roles, negation and conditions. "
                         + ("Preserve completed past actions as past actions, not decisions or intentions. "
                            if clipped_frame else "")
-                        + "Recorded interviews are ηχογραφημένες συνεντεύξεις; recordings of speech are ηχογραφήσεις. "
-                        "Preserve the distinction between audio, written materials and the people speaking. "
+                        + ("Keep the explicit permission contrast within its own sentence: "
+                           "είχε δοθεί ενώ είχε μόνο ζητηθεί. Do not equate the states or join them with a second ότι. "
+                           if permission_frame is not None else
+                           "Recorded interviews are ηχογραφημένες συνεντεύξεις; recordings of speech are ηχογραφήσεις. "
+                           "Preserve the distinction between audio, written materials and the people speaking. ")
                         + framed_context + weekday_hint
                         + _color_retry_lexicon(parts, source, target) + numeric_guidance
                         + "Return only a JSON translations array of strings in source order. "
@@ -4106,6 +4120,9 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                     raise EnhancementError("The translation recovery did not return complete sentences.")
                 for reply in replies:
                     _validate_translation_text(reply)
+                if permission_frame is not None:
+                    for part, reply in zip(parts, replies):
+                        _translation_result([{"text": part}], [{"text": reply}], source, target)
                 _translation_result([{"text": part} for part in parts],
                                     [{"text": reply} for reply in replies], source, target)
                 joined = replies[0].strip()
