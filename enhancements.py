@@ -1236,6 +1236,29 @@ def _copied_translation_batch(cores: list[str], translated: list[str],
     return any(_short_copied_clause(core, source) for core in cores)
 
 
+def _check_labelled_source_copy(original: str, translated: str,
+                                source: str | None, target: str) -> None:
+    """Reject copied prose disguised by an added language label.
+
+    Compare only the body after an explicit English/Greek label. Do not strip
+    labels from saved text or reject genuinely translated labelled quotations.
+    Reuse existing conservative prose checks, not a new language classifier.
+    """
+    if {source, target} != {"en", "el"}:
+        return
+    match = re.match(r"\s*(?:English|Greek)\s*:\s*(.+)", translated,
+                     flags=re.IGNORECASE | re.DOTALL)
+    if match is None:
+        return
+    body = match.group(1)
+    if (_copied_translation_batch([original], [body], source, target)
+            or _near_copied_translation(original, body, source, target)):
+        raise EnhancementError(
+            "The translation returned source-language prose with an added language label. "
+            "It was not saved as a completed translation; the original transcript remains available."
+        )
+
+
 def _partial_copied_translation_indices(cores, translated, source, target):
     """Find unchanged source-language prose amid otherwise changed entries.
 
@@ -2020,6 +2043,8 @@ def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, 
             and all(" ".join(before["text"].split()) == " ".join(after["text"].split())
                     for before, after in zip(segments, results))):
         raise _unchanged_translation_error(target)
+    for before, after in zip(segments, results):
+        _check_labelled_source_copy(before["text"], after["text"], source, target)
     if _partial_copied_translation_indices([item["text"] for item in segments],
                                            [item["text"] for item in results], source, target):
         raise _partial_copied_translation_error()
@@ -3809,8 +3834,9 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                 trailing = fragment[len(fragment.rstrip()):]
                 core_end = len(fragment) - len(trailing) if trailing else len(fragment)
                 core = fragment[len(leading):core_end]
-                length = _append_translation_part(
-                    parts, length, leading + _translate_plain_fragment(core, source, target, profile) + trailing)
+                translated = _translate_plain_fragment(core, source, target, profile)
+                _check_labelled_source_copy(core, translated, source, target)
+                length = _append_translation_part(parts, length, leading + translated + trailing)
             results.append({**segment, "text": "".join(parts) if parts else segment["text"]})
         return _translation_result(segments, results, source, target)
     translations: list[list[str]] = [[] for _segment in segments]
@@ -4755,6 +4781,7 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
         _check_translation_recording_print([{"text": part} for part in cores],
                                            [{"text": part} for part in translated], source, target)
         for (index, leading, core, trailing, paragraph), text in zip(batch, translated):
+            _check_labelled_source_copy(core, text, source, target)
             if paragraph:
                 _check_translation_numbers([{"text": core}], [{"text": text}], source, target)
                 _check_translation_reference_codes([{"text": core}], [{"text": text}], source, target)
