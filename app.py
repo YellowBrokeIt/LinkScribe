@@ -339,6 +339,17 @@ def _submission_key(request: Request) -> str | None:
     key = request.headers.get("x-linkscribe-submission-key")
     if key is not None and not JOB_ID_RE.fullmatch(key):
         raise HTTPException(400, "Invalid submission receipt key.")
+    if key is not None:
+        # A committed receipt takes priority over queue capacity and media
+        # allocation. A missing receipt is only advisory; the atomic INSERT
+        # still protects against competing requests after this read.
+        try:
+            existing = library.get_submission(key)
+        except (OSError, sqlite3.Error) as exc:
+            print(f"[LinkScribe] Submission receipt read failed: {type(exc).__name__}")
+            raise HTTPException(503, "Submission receipt storage is unavailable.") from None
+        if existing is not None:
+            raise HTTPException(409, "This submission key already has a receipt. Recover the existing submission.")
     return key
 
 
