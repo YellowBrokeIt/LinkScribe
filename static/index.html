@@ -375,10 +375,11 @@
    $("recover-submission").hidden=flag||submissionReceipt?.state!=="unconfirmed"||!validSubmissionKey(submissionReceipt.key);
  }
  async function readError(response){try{const data=await response.json();return typeof data.detail==="string"?data.detail:`HTTP ${response.status}`;}catch(_){return `HTTP ${response.status}`;}}
- async function api(url,options){
+ async function api(url,options,onHeaders){
    let response;
    try{response=await fetch(url,{cache:"no-store",...options});}
    catch(e){if(e instanceof TypeError)e.statusRetryable=true;throw e;}
+   if(onHeaders)onHeaders();
    if(!response.ok){
      const error=Error(await readError(response));
      error.httpStatus=response.status;
@@ -388,6 +389,29 @@
    try{return await response.json();}
    catch(e){if(e instanceof TypeError)e.statusRetryable=true;throw e;}
  }
+ // Small link/batch requests have a bounded acknowledgement; a permitted large
+ // upload must not be aborted merely because sending the media takes longer.
+ // Once upload response headers arrive, its small acknowledgement body is bounded too.
+ // A timeout is uncertain, not a rejection: the caller retains the key and reads
+ // the durable receipt, never automatically repeats a POST.
+ async function submitRequest(url,options,slowUpload){
+   const controller=new AbortController();
+   let timer,timedOut=false;
+   function arm(){
+     if(timer!==undefined)return;
+     timer=setTimeout(()=>{timedOut=true;controller.abort();},15000);
+   }
+   if(!slowUpload)arm();
+   try{
+     const result=await api(url,{...options,signal:controller.signal},arm);
+     if(timedOut)throw Error("Submission acknowledgement timed out");
+     return result;
+   }catch(error){
+     if(timedOut)throw Error("Submission acknowledgement timed out");
+     throw error;
+   }finally{if(timer!==undefined)clearTimeout(timer);}
+ }
+
  // Bound the entire status GET, including consumption of its response body.
  async function readStatus(url){
    const controller=new AbortController();
@@ -691,7 +715,7 @@
    saveSubmissionReceipt(pending);
    let result;
    try{
-     result=await api(endpoint,{method:"POST",headers:{"X-LinkScribe-Submission-Key":key},body:data});
+     result=await submitRequest(endpoint,{method:"POST",headers:{"X-LinkScribe-Submission-Key":key},body:data},submittedTab==="upload");
      if(!result||!validSubmissionId(result.id))throw Error("Invalid submission acknowledgement");
    }catch(e){
      const rejected=Number.isInteger(e.httpStatus)&&e.httpStatus>=400&&e.httpStatus<500&&e.httpStatus!==408&&e.httpStatus!==409;
