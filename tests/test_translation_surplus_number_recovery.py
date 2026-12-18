@@ -182,8 +182,14 @@ def test_actual_recovery_deadline_uses_bounded_request(monkeypatch):
         observed_requests.append(deepcopy(payload))
         digest = fingerprint(payload)
         if len(observed_requests) == 1:
-            # Exact first request from artifact 16883789904.
-            assert digest == 'a8694fff88203505eef284aefe96642d6fdf98d66d839eff169b0b5b8c5170b2'
+            # Preserve the exact historical fingerprint after removing only
+            # the explicitly added consent-relation guidance. This is a replay
+            # of the old response, not fresh inference with the changed prompt.
+            prior = deepcopy(payload)
+            hint = 'In this relation, treated as means θεωρείται or εκλαμβάνεται, not αντισταθεί (resist). '
+            assert prior['messages'][0]['content'].count(hint) == 1
+            prior['messages'][0]['content'] = prior['messages'][0]['content'].replace(hint, '')
+            assert fingerprint(prior) == 'a8694fff88203505eef284aefe96642d6fdf98d66d839eff169b0b5b8c5170b2'
             return {'done': True, 'done_reason': 'stop', 'message': {
                 'role': 'assistant', 'content': json.dumps({'translations': [OBSERVED]})}}
         assert len(observed_requests) == 2

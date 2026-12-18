@@ -12,6 +12,10 @@ FIXTURES = Path(__file__).parent / 'fixtures'
 CAPTURE = json.loads((FIXTURES / 'dense_clipped_copy_20261217.json').read_text(encoding='utf-8'))
 CASE = next(c for c in json.loads((FIXTURES / 'translation_quality_cases.json').read_text(encoding='utf-8'))['cases'] if c['id'] == CAPTURE['case_id'])
 SOURCE = '\n\n'.join(CASE['segments'][0]['text'].split('\n\n')[:3])
+# The captured first paragraph now fails the consent-relation guard. Keep
+# the actual capture unchanged; use a reference prefix only for later controls.
+FIRST_REFERENCE = CASE['reference_translations'][0].split('\n\n')[0]
+ADMITTED_PREFIX = [[FIRST_REFERENCE], CAPTURE['replies'][1]]
 CORE = SOURCE.split('\n\n')[1]
 REFERENCE = CASE['reference_translations'][0].split('\n\n')[1]
 THIRD_REFERENCE = CASE['reference_translations'][0].split('\n\n')[2]
@@ -19,19 +23,19 @@ PARTS = REFERENCE.split('. ')
 PARTS = [p + '.' for p in PARTS[:-1]] + PARTS[-1:]
 
 
-def test_actual_clipped_recovery_cannot_save_copied_prefix(monkeypatch):
+def test_clipped_recovery_cannot_save_copied_prefix(monkeypatch):
     source = segments(SOURCE)
     before = deepcopy(source)
-    calls = install(monkeypatch, CAPTURE['replies'] + [[THIRD_REFERENCE]])
+    calls = install(monkeypatch, ADMITTED_PREFIX + CAPTURE['replies'][2:] + [[THIRD_REFERENCE]])
     with pytest.raises(ai.EnhancementError):
         ai.translate_segments(source, 'el', 'en')
     assert source == before and len(calls) == 3
 
 
-def test_actual_clip_uses_one_sentence_bound_recovery(monkeypatch):
+def test_clip_uses_one_sentence_bound_recovery(monkeypatch):
     source = segments(SOURCE)
     before = deepcopy(source)
-    calls = install(monkeypatch, CAPTURE['replies'][:2] + [PARTS, [THIRD_REFERENCE]])
+    calls = install(monkeypatch, ADMITTED_PREFIX + [PARTS, [THIRD_REFERENCE]])
     result = ai.translate_segments(source, 'el', 'en')
     assert result[0]['text'].split('\n\n')[1] == REFERENCE
     assert source == before and len(calls) == 4
@@ -44,6 +48,16 @@ def test_actual_clip_uses_one_sentence_bound_recovery(monkeypatch):
     assert calls[2]['num_predict'] <= 2048
 
 
+def test_original_capture_stops_at_earlier_consent_failure(monkeypatch):
+    source = segments(SOURCE)
+    before = deepcopy(source)
+    calls = install(monkeypatch, CAPTURE['replies'])
+    with pytest.raises(ai.EnhancementError):
+        ai.translate_segments(source, 'el', 'en')
+    assert source == before and len(calls) == 2
+    assert json.loads(calls[0]['messages'][1]['content'].split('JSON input: ', 1)[1]) == json.loads(calls[1]['messages'][1]['content'].split('JSON input: ', 1)[1])
+
+
 def test_short_truncated_copy_detected_independently():
     assert ai._near_copied_translation(CORE, CAPTURE['replies'][2][0], 'en', 'el')
     with pytest.raises(ai.EnhancementError, match='substantially unchanged'):
@@ -53,7 +67,7 @@ def test_short_truncated_copy_detected_independently():
 @pytest.mark.parametrize('bad', [PARTS[:1], PARTS[:3] + [CORE.split('. ')[-1]],
                                   PARTS[:3] + ['Το κείμ... (παράλειψη).']])
 def test_bad_sentence_recovery_rejected_without_new_call(monkeypatch, bad):
-    calls = install(monkeypatch, CAPTURE['replies'][:2] + [bad, [THIRD_REFERENCE]])
+    calls = install(monkeypatch, ADMITTED_PREFIX + [bad, [THIRD_REFERENCE]])
     with pytest.raises(ai.EnhancementError):
         ai.translate_segments(segments(SOURCE), 'el', 'en')
     assert len(calls) == 3

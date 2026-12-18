@@ -2319,8 +2319,18 @@ _SILENCE_CONTRAST_AMBIGUITY = {
 }
 
 
+# A real Greek output retained both silence and permission but replaced the
+# interpretation relation with "resist". Recognize that explicit conflict in
+# a single clause, not every possible omission or legitimate paraphrase.
+_SILENCE_RESISTANCE_EL = re.compile(
+    r"\bσιωπ\w*\b[^.!?;·\n]{0,80}\bαντιστα(?:θ\w*|σ\w*)\b\s+ωσ\s+"
+    r"(?:αδεια\w*|συναιν\w*|συγκαταθ\w*|εγκρι\w*|αποδοχ\w*|συμφων\w*)\b"
+)
+_SILENCE_RESISTANCE_EN = re.compile(r"\b(?:resist\w*|oppos\w*)\b")
+
+
 def _missing_silence_consent(cores, translated, source, target):
-    """Detect loss of the silence concept, not full consent semantics."""
+    """Detect loss of silence or an explicit conflicting interpretation verb."""
     if {source, target} != {"en", "el"}:
         return False
     for before, after in zip(cores, translated):
@@ -2333,6 +2343,11 @@ def _missing_silence_consent(cores, translated, source, target):
             if (_SILENCE_CONSENT_ASSERTION[source].search(normalized_source)
                     and not _SILENCE_CONCEPT[target].search(normalized_result)):
                 return True
+            if ((source, target) == ("en", "el")
+                    and _SILENCE_CONSENT_ASSERTION[source].search(normalized_source)
+                    and not _SILENCE_RESISTANCE_EN.search(normalized_source)
+                    and _SILENCE_RESISTANCE_EL.search(normalized_result)):
+                return True
             if (_SILENCE_CONSENT_CONTRAST[source].search(normalized_source)
                     and not _SILENCE_CONTRAST_AMBIGUITY[source].search(normalized_source)
                     and _SILENCE_CONTRAST_CONFLICT[target].search(normalized_result)):
@@ -2343,7 +2358,7 @@ def _missing_silence_consent(cores, translated, source, target):
 def _check_translation_silence_consent(cores, translated, source, target):
     if _missing_silence_consent(cores, translated, source, target):
         raise EnhancementError(
-            "The translation omitted the silence or nonresponse in an explicit consent prohibition. "
+            "The translation omitted the silence or nonresponse, or changed its meaning, in an explicit consent prohibition. "
             "It was not saved as a completed translation; the original transcript remains available."
         )
 
@@ -2883,6 +2898,11 @@ def _translation_context_guidance(segments: list[dict[str, Any]], source: str | 
             "permission (άδεια) or consent (συναίνεση) when the source explicitly denies it. "
             "Keep the complete negated assertion, including the silence and the permission it concerns. "
         )
+        if (source, target) == ("en", "el") and any(
+                _SILENCE_CONSENT_ASSERTION[source].search(text) for text in normalized):
+            guidance.append(
+                "In this relation, treated as means θεωρείται or εκλαμβάνεται, not αντισταθεί (resist). "
+            )
     if any(_READ_ALOUD[source].search(text) for text in normalized):
         guidance.append(
             "Reading-aloud distinction: reading text aloud (διαβάζω φωναχτά / μεγαλόφωνα) "

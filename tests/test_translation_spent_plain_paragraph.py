@@ -21,16 +21,29 @@ def _sentence_replies(text):
     return [part + '.' for part in parts[:-1]] + parts[-1:]
 
 
-FRAMING_PREFIX = CAPTURE['replies'][:2] + [_sentence_replies(REFERENCES[1])] + CAPTURE['replies'][3:]
+# The newly rejected first paragraph is replaced only in the synthetic
+# controls that isolate later framing; raw capture is unchanged.
+ADMITTED_PREFIX = [[REFERENCES[0]], CAPTURE['replies'][1]]
+FRAMING_PREFIX = ADMITTED_PREFIX + [_sentence_replies(REFERENCES[1])] + CAPTURE['replies'][3:]
 CORRECT = REFERENCE.split('. ')
 CORRECT = [part + '.' for part in CORRECT[:-1]] + CORRECT[-1:]
 SOURCE = '\n\n'.join(PARAGRAPHS)
 
 
-def test_raw_prefix_rejects_completed_action_inversion(monkeypatch):
+def test_raw_prefix_stops_before_later_timeout(monkeypatch):
     source = segments(SOURCE)
     before = deepcopy(source)
-    calls = install(monkeypatch, CAPTURE['replies'][:2] + [_sentence_replies(CAPTURE['replies'][2][0])])
+    calls = install(monkeypatch, CAPTURE['replies'])
+    with pytest.raises(ai.EnhancementError):
+        ai.translate_segments(source, 'el', 'en')
+    assert len(calls) == 2 and source == before
+    assert calls[0]['messages'][1] == calls[1]['messages'][1]
+
+
+def test_admitted_prefix_rejects_completed_action_inversion(monkeypatch):
+    source = segments(SOURCE)
+    before = deepcopy(source)
+    calls = install(monkeypatch, ADMITTED_PREFIX + [_sentence_replies(CAPTURE['replies'][2][0])])
     with pytest.raises(ai.EnhancementError, match='completed action into a decision'):
         ai.translate_segments(source, 'el', 'en')
     assert len(calls) == 3 and source == before
@@ -39,8 +52,8 @@ def test_raw_prefix_rejects_completed_action_inversion(monkeypatch):
 def test_corrected_prefix_and_single_framed_request(monkeypatch):
     source = segments(SOURCE)
     before = deepcopy(source)
-    # Five captured replies and one reference replacement; the final reply
-    # is also synthetic. Reproduce the deadline for the old request shape.
+    # Two earlier replies are reference replacements; the final reply is
+    # also synthetic. Reproduce the deadline for the old request shape.
     calls = install(monkeypatch, FRAMING_PREFIX + [CORRECT])
     respond = ai._ollama
     def replay(payload):
