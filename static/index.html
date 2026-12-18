@@ -372,7 +372,11 @@
  }
  function setWorking(flag){
    $("submit").disabled=flag;
-   $("recover-submission").hidden=flag||submissionReceipt?.state!=="unconfirmed"||!validSubmissionKey(submissionReceipt.key);
+   $("recover-submission").hidden=flag||!canReconnectSubmission();
+ }
+ function canReconnectSubmission(){
+   return submissionReceipt?.state==="accepted"?validSubmissionId(submissionReceipt.id):
+     submissionReceipt?.state==="unconfirmed"&&validSubmissionKey(submissionReceipt.key);
  }
  async function readError(response){try{const data=await response.json();return typeof data.detail==="string"?data.detail:`HTTP ${response.status}`;}catch(_){return `HTTP ${response.status}`;}}
  async function api(url,options,onHeaders){
@@ -1124,7 +1128,7 @@
    }
    catch(e){if(editing?.id===id&&session===editorSession)$("editor-message").textContent="Delete failed: "+e.message;}
  });
- $("recover-submission").addEventListener("click",()=>{if(!$("submit").disabled&&submissionReceipt?.state==="unconfirmed")void restoreSubmission();});
+ $("recover-submission").addEventListener("click",()=>{if(!$("submit").disabled&&canReconnectSubmission())void restoreSubmission();});
  void restoreSubmission();
 })();
 </script>
