@@ -65,3 +65,55 @@ def test_wrong_model_and_existing_evidence_are_rejected(tmp_path, monkeypatch, c
     with pytest.raises(ValueError, match='new evidence'):
         p.run(42, output, memory)
     assert output.read_text() == 'keep'
+
+
+@pytest.mark.parametrize('source,target,text,reply', [
+    ('en', 'el', 'Good morning', 'Καλημέρα'),
+    ('el', 'en', 'Καλημέρα', 'Good morning'),
+])
+def test_plain_protocol_uses_real_translation_path(monkeypatch, controlled, source, target, text, reply):
+    ai = p.enhancements
+    calls = []
+    def respond(path, payload, timeout):
+        if ai.is_ollama_control_request(payload):
+            return {'done': True, 'done_reason': 'unload'}
+        calls.append(payload)
+        return {'done': True, 'message': {'content': reply}}
+    monkeypatch.setattr(ai, 'local_ollama_json', respond)
+    original = ai.translation_profile
+    original_fragment = ai._translate_plain_fragment
+    record = {'text': '  ' + text + '\n', 'start': 1.0, 'end': 2.0, 'speaker': 'Speaker 1'}
+    with p.native_context('plain'):
+        assert ai.translate_segments([record], target, source) == [{**record, 'text': '  ' + reply + '\n'}]
+        assert ai.translation_profile() == 'eurollm-plain'
+    assert ai.translation_profile is original
+    assert ai._translate_plain_fragment is original_fragment
+    assert len(calls) == 1
+    request = calls[0]
+    assert 'format' not in request and request['options']['num_ctx'] == 4096
+    names = {'en': 'English', 'el': 'Greek'}
+    assert request['messages'] == [{'role': 'system', 'content': ''}, {'role': 'user',
+        'content': f'Translate the following {names[source]} source text to {names[target]}:\n'
+                   f'{names[source]}: {text}\n{names[target]}: '}]
+
+
+@pytest.mark.parametrize('reply', ['Greek: Καλημέρα', '<|im_start|>assistant', ' ', 'Good morning'])
+def test_plain_protocol_rejects_bad_reply_and_restores_profile(monkeypatch, controlled, reply):
+    ai = p.enhancements
+    monkeypatch.setattr(ai, '_ollama', lambda payload: reply)
+    original = ai.translation_profile
+    with pytest.raises(ai.EnhancementError):
+        with p.native_context('plain'):
+            ai.translate_segments([{'text': 'Good morning'}], 'el', 'en')
+    assert ai.translation_profile is original
+
+
+def test_plain_trial_records_protocol_and_runtime_identity(tmp_path, monkeypatch, controlled):
+    monkeypatch.setattr(p, 'runtime_identity', lambda: {'profile': p.enhancements.translation_profile()})
+    output, memory = tmp_path / 'translation.json', tmp_path / 'memory.json'
+    assert p.run(42, output, memory, 'plain') == 0
+    result = json.loads(memory.read_text())
+    assert result['protocol'] == 'plain'
+    assert result['model_before'] == result['model_after'] == {'profile': 'eurollm-plain'}
+    assert result['source_unchanged'] and result['semantic_quality'] == 'unreviewed'
+    assert p.enhancements.translation_profile() == 'json'

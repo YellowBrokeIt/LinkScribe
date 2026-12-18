@@ -1,4 +1,4 @@
-name: Focused native EuroLLM translation screen
+name: Focused native EuroLLM plain translation screen
 
 on:
   push:
@@ -78,7 +78,7 @@ jobs:
           "$ollama" show linkscribe-eurollm:q8 --modelfile > "$work/evidence/imported-modelfile.txt"
           "$ollama" show linkscribe-eurollm:q8 > "$work/evidence/model-info.txt"
           PYTHONPATH=. python tests/probe_eurollm_translation.py --ollama-pid "$pid" \
-            --output "$work/evidence/translation.json" --memory-output "$work/evidence/memory.json"
+            --protocol plain --output "$work/evidence/translation.json" --memory-output "$work/evidence/memory.json"
       - name: Retain diagnostics even on failure
         if: always()
         shell: bash
