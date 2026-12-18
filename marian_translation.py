@@ -528,6 +528,17 @@ def translate_segments(segments: list[dict[str, Any]], source: str, target: str)
     engine, source_sp, target_sp = _load_model(pair, str(cache_root()), _threads())
     parts: list[list[str | None]] = [[] for _ in segments]
     batch: list[tuple[int, int, str, str, str]] = []
+    lengths = [0] * len(segments)
+
+    def admit(index: int, part: str) -> str:
+        # Match the saved transcript character limit, including literal text
+        # and restored whitespace. Stop before accumulating oversized output.
+        lengths[index] += len(part)
+        if lengths[index] > 25000:
+            raise TranslationError(
+                "The translation exceeds the saved transcript segment limit. "
+                "It was not saved as a completed translation; the original transcript remains available.")
+        return part
 
     def finish():
         if not batch:
@@ -536,17 +547,17 @@ def translate_segments(segments: list[dict[str, Any]], source: str, target: str)
         for (index, position, before, original, after), text in zip(batch, translated):
             text = _repair_audio_mute(original, text, source, target)
             text = _repair_aris_subject(original, text, source, target)
-            parts[index][position] = before + text + after
+            parts[index][position] = admit(index, before + text + after)
         batch.clear()
 
     for index, segment in enumerate(segments):
         for translate, unit in _text_units(segment["text"], source):
             if not translate or not unit.strip():
-                parts[index].append(unit)
+                parts[index].append(admit(index, unit))
                 continue
             for fragment in _fragments(unit, source_sp):
                 if not fragment.strip():
-                    parts[index].append(fragment)
+                    parts[index].append(admit(index, fragment))
                     continue
                 before = fragment[:len(fragment) - len(fragment.lstrip())]
                 after = fragment[len(fragment.rstrip()):]
