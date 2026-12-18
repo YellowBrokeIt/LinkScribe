@@ -300,7 +300,30 @@
  const views = {link:$("view-link"),upload:$("view-upload"),batch:$("view-batch"),library:$("view-library")};
  const form=$("job-form");
  let tab="link", currentJob=null, currentBatch=null, resultJob=null, editing=null, editorPage=0, editorDirty=false;
- let submissionUnconfirmed=false;
+ const submissionStorageKey="linkscribe.submission.v1";
+ function validSubmissionId(id){return typeof id==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(id);}
+ function readSubmissionReceipt(){
+   try{
+     const raw=sessionStorage.getItem(submissionStorageKey);
+     if(raw===null)return null;
+     let receipt;
+     try{receipt=JSON.parse(raw);}catch(_){return {state:"unconfirmed"};}
+     if(receipt?.state==="accepted"&&["link","upload","batch"].includes(receipt.tab)&&validSubmissionId(receipt.id))return {state:"accepted",tab:receipt.tab,id:receipt.id};
+     return {state:"unconfirmed"};
+   }catch(_){return null;}
+ }
+ let submissionReceipt=readSubmissionReceipt();
+ function saveSubmissionReceipt(receipt){
+   submissionReceipt=receipt;
+   try{
+     if(receipt===null)sessionStorage.removeItem(submissionStorageKey);
+     else sessionStorage.setItem(submissionStorageKey,JSON.stringify(receipt));
+   }catch(_){/* Keep in-page protection if browser storage is unavailable. */}
+ }
+ function clearSubmissionReceipt(id,kind){
+   if(submissionReceipt?.state==="accepted"&&submissionReceipt.id===id&&
+      (submissionReceipt.tab==="batch"?"batch":"job")===kind)saveSubmissionReceipt(null);
+ }
  let batchViewRequest=0, batchHistoryRequest=0;
  let editorSession=0, editorRevision=0, editorSaving=false, editorSavedSource=null, editorGenerating=false, editorHighlighting=false;
  let editorLastSave=null;
@@ -521,8 +544,8 @@
        const job=await readStatus(`/api/jobs/${encodeURIComponent(jobId)}`);
        if(jobId!==currentJob)return;
        failures=0;
-       if(job.status==="done"){showStatus("Transcript created","Saved to your local library.",false,false);await showResults(job);currentJob=null;setWorking(false);return;}
-       if(job.status==="error"){showStatus("Unable to transcribe",job.error,true,false);currentJob=null;setWorking(false);return;}
+       if(job.status==="done"){showStatus("Transcript created","Saved to your local library.",false,false);await showResults(job);clearSubmissionReceipt(jobId,"job");currentJob=null;setWorking(false);return;}
+       if(job.status==="error"){showStatus("Unable to transcribe",job.error,true,false);clearSubmissionReceipt(jobId,"job");currentJob=null;setWorking(false);return;}
        showStatus("Processing your recording",job.stage||"Working...");
      }catch(e){
        if(jobId!==currentJob)return;
@@ -577,7 +600,7 @@
        if(batch.status==="done"||batch.status==="error"){
          const allFailed=batch.status==="done"&&batch.total>0&&batch.failed===batch.total;
          showStatus(batch.status==="error"?"Batch failed":allFailed?"No successful batch items":"Batch complete",batch.stage,batch.status==="error"||allFailed,false);
-         currentBatch=null;setWorking(false);
+         clearSubmissionReceipt(batchId,"batch");currentBatch=null;setWorking(false);
          if(tab==="library")loadSavedBatches();
          return;
        }
@@ -609,8 +632,8 @@
      if(!$("batch-urls").value.trim()){showStatus("Links required","Enter 1–20 links, one per line.",true,false);return;}
      data.set("urls",$("batch-urls").value.trim());data.set("mode",$("mode").value);endpoint="/api/batch";
    } else return;
-   if(submissionUnconfirmed&&!confirm("The previous submission may already be processing. Check your saved library or batch history first. Start another submission anyway?"))return;
-   submissionUnconfirmed=false;
+   const previousReceipt=submissionReceipt;
+   if(previousReceipt&&!confirm("The previous submission may already be processing. Check your saved library or batch history first. Start another submission anyway?"))return;
    const batchView=++batchViewRequest;
    $("saved-batch-status").textContent="";
    // Retire the previous result identity as well as hiding its panel. A
@@ -619,27 +642,46 @@
    resultJob=null;
    $("results").hidden=true;$("batch-results").hidden=true;
    setWorking(true);showStatus("Queuing work","Model downloads and longer recordings may take time.");
+   // Save only acknowledgement state (never a link, file, consent or settings)
+   // before sending: reload/navigation can interrupt even the response headers.
+   saveSubmissionReceipt({state:"unconfirmed"});
    let result;
    try{
      result=await api(endpoint,{method:"POST",body:data});
-     if(!result||typeof result.id!=="string"||!result.id.trim())throw Error("Invalid submission acknowledgement");
+     if(!result||!validSubmissionId(result.id))throw Error("Invalid submission acknowledgement");
    }catch(e){
      const rejected=Number.isInteger(e.httpStatus)&&e.httpStatus>=400&&e.httpStatus<500&&e.httpStatus!==408;
-     if(rejected)showStatus("Could not start",e.message,true,false);
+     if(rejected){saveSubmissionReceipt(previousReceipt);showStatus("Could not start",e.message,true,false);}
      else {
-       submissionUnconfirmed=true;
        showStatus("Submission not confirmed",e.message+". The server may already be processing. Check the saved library or batch history before starting again.",true,false);
      }
      setWorking(false);return;
    }
+   const receipt={state:"accepted",tab:submittedTab,id:result.id};
+   saveSubmissionReceipt(receipt);
+   await monitorSubmission(receipt,batchView);
+ });
+ async function monitorSubmission(receipt,batchView){
    try{
-     if(submittedTab==="batch") {currentBatch=result.id;await trackBatch(result.id,batchView);}
-     else {currentJob=result.id;await trackJob(result.id);}
+     if(receipt.tab==="batch") {currentBatch=receipt.id;await trackBatch(receipt.id,batchView);}
+     else {currentJob=receipt.id;await trackJob(receipt.id);}
    }catch(e){
      currentJob=null;currentBatch=null;
-     showStatusUnavailable(e,submittedTab==="batch"?"batch":"job");
+     showStatusUnavailable(e,receipt.tab==="batch"?"batch":"job");
    }
- });
+ }
+ function restoreSubmission(){
+   if(!submissionReceipt)return;
+   if(submissionReceipt.state!=="accepted"){
+     showStatus("Submission not confirmed","The previous page may have submitted work. Check the saved library or batch history before starting again.",true,false);
+     return;
+   }
+   const receipt=submissionReceipt;
+   chooseTab(receipt.tab);
+   setWorking(true);
+   showStatus("Reconnecting to submitted work","Checking the existing job without restarting it.");
+   void monitorSubmission(receipt,++batchViewRequest);
+ }
  let libraryQuery="", libraryCursor=null, libraryRequest=0;
  function loadLibrary(){return loadLibraryPage(false);}
  async function loadLibraryPage(append){
@@ -991,6 +1033,7 @@
    }
    catch(e){if(editing?.id===id&&session===editorSession)$("editor-message").textContent="Delete failed: "+e.message;}
  });
+ restoreSubmission();
 })();
 </script>
 </body>
