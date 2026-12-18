@@ -1890,10 +1890,13 @@ def submit_batch(request: Request, urls: str = Form(...), mode: str = Form("smar
                 batch.job_ids.append(child.id)
         options = {"mode": mode, "language": language, "model": model,
                    "speakers": speakers, "target": target_language, "summary": summary, "highlights": highlights}
-        _record_submission(key, "batch", batch_id)
-        batch_store.create(batch_id, [{"id": jobs[job_id].id,
-                        "source": jobs[job_id].source, "title": jobs[job_id].title}
-                        for job_id in batch.job_ids], options)
+        journal_items = [{"id": jobs[job_id].id,
+                          "source": jobs[job_id].source, "title": jobs[job_id].title}
+                         for job_id in batch.job_ids]
+        if key is None:
+            batch_store.create(batch_id, journal_items, options)
+        else:
+            batch_store.create(batch_id, journal_items, options, key)
         journal_created = True
         pool.submit(_guarded_batch,batch_id,items,mode,language,model,speakers,target_language,summary,highlights)
     except (RuntimeError, OSError, sqlite3.Error, ValueError, HTTPException) as exc:
@@ -1908,6 +1911,8 @@ def submit_batch(request: Request, urls: str = Form(...), mode: str = Form("smar
             try: batch_store.mark_batch(batch_id, "error")
             except Exception as journal_exc:
                 print(f"[LinkScribe] Unable to mark batch {batch_id} error: {type(journal_exc).__name__}")
+        if isinstance(exc, batch_store.SubmissionReceiptConflict):
+            raise HTTPException(409, str(exc)) from None
         if isinstance(exc, HTTPException):
             raise
         print(f"[LinkScribe] Batch submission failed: {type(exc).__name__}")

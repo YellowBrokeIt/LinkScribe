@@ -80,13 +80,16 @@ def _submission_table(connection):
     )""")
 
 
-def reserve_submission(request_key: str, kind: str, job_id: str) -> bool:
-    """Record an opaque client receipt before dispatch; never replace a receipt."""
-    with _transaction() as connection:
-        _submission_table(connection)
-        cursor = connection.execute("""INSERT INTO submission_receipts(request_key,kind,job_id)
-            VALUES(?,?,?) ON CONFLICT(request_key) DO NOTHING""", (request_key, kind, job_id))
-        return cursor.rowcount == 1
+def reserve_submission(request_key: str, kind: str, job_id: str,
+                       connection: sqlite3.Connection | None = None) -> bool:
+    """Reserve once; an optional caller-owned transaction is never committed here."""
+    if connection is None:
+        with _transaction() as owned:
+            return reserve_submission(request_key, kind, job_id, owned)
+    _submission_table(connection)
+    cursor = connection.execute("""INSERT INTO submission_receipts(request_key,kind,job_id)
+        VALUES(?,?,?) ON CONFLICT(request_key) DO NOTHING""", (request_key, kind, job_id))
+    return cursor.rowcount == 1
 
 
 def get_submission(request_key: str) -> dict[str, str] | None:

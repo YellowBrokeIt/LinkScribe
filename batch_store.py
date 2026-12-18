@@ -67,8 +67,13 @@ def _db() -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
-def create(batch_id: str, items: list[dict[str, str]], options: dict[str, Any]) -> None:
-    """Commit all job metadata atomically, before putting work in the thread pool."""
+class SubmissionReceiptConflict(ValueError):
+    """The key already identifies an existing submission; do not dispatch again."""
+
+
+def create(batch_id: str, items: list[dict[str, str]], options: dict[str, Any],
+           request_key: str | None = None) -> None:
+    """Commit the receipt and all job metadata atomically before worker dispatch."""
     # Reject data that the journal's own reader cannot faithfully recover.
     # Validate before opening the transaction or reserving any durable rows.
     try:
@@ -89,6 +94,8 @@ def create(batch_id: str, items: list[dict[str, str]], options: dict[str, Any]) 
         raise ValueError(UNREADABLE_ITEM_METADATA) from None
     now = time.time()
     with _db() as conn:
+        if request_key is not None and not library.reserve_submission(request_key, "batch", batch_id, conn):
+            raise SubmissionReceiptConflict("This submission key already has a receipt. Recover the existing submission.")
         conn.execute("INSERT INTO batch_queue(id,options,status,created_at,updated_at) VALUES (?,?,?,?,?)",
                      (batch_id, encoded_options, "queued", now, now))
         conn.executemany("""INSERT INTO batch_queue_items

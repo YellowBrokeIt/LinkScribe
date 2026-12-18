@@ -141,3 +141,33 @@ def test_corrupt_receipt_does_not_expose_wrong_id(api_state, receipt_db):
     app, client, scheduled, media = api_state
     assert library.reserve_submission("a" * 32, "link", "bad/id")
     assert client.get("/api/submissions/" + "a" * 32).status_code == 503
+
+
+def test_batch_journal_failure_rolls_back_receipt(api_state, receipt_db):
+    import batch_store
+    app, client, scheduled, media = api_state
+    key = "a" * 32
+    # Fail on the second item after the first INSERT has succeeded.
+    with batch_store._db() as conn:
+        conn.execute("""CREATE TRIGGER owned_journal_fault BEFORE INSERT ON batch_queue_items
+                     WHEN NEW.position=1 BEGIN SELECT RAISE(ABORT, 'owned fault'); END""")
+    data = {"consent": "true", "urls": "https://vimeo.com/123456789\nhttps://vimeo.com/987654321"}
+    headers = {"X-LinkScribe-Submission-Key": key}
+    failed = client.post("/api/batch", data=data, headers=headers)
+    assert failed.status_code == 503, failed.text
+    assert client.get("/api/submissions/" + key).status_code == 404
+    assert not scheduled and not app.jobs and not app.batches
+    assert all(p.name == "batches" for p in media.rglob("*"))
+    with sqlite3.connect(receipt_db) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM batch_queue").fetchone() == (0,)
+        assert conn.execute("SELECT COUNT(*) FROM batch_queue_items").fetchone() == (0,)
+        conn.execute("DROP TRIGGER owned_journal_fault")
+    # Explicit retry after a confirmed pre-dispatch failure is safe.
+    recovered = client.post("/api/batch", data=data, headers=headers)
+    assert recovered.status_code == 200, recovered.text
+    identifier = recovered.json()["id"]
+    assert client.get("/api/submissions/" + key).json() == {"kind": "batch", "id": identifier}
+    assert len(scheduled) == 1
+    with sqlite3.connect(receipt_db) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM batch_queue").fetchone() == (1,)
+        assert conn.execute("SELECT COUNT(*) FROM batch_queue_items").fetchone() == (2,)
