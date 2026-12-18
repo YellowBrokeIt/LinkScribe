@@ -62,3 +62,99 @@ def test_single_pass_still_uses_original_evidence_contract():
     result = saved_recognition_evidence(events[:1] + events[7:], record)
     assert result["recognition_recovered"] is False
     assert expected_saved_segments(result["raw_segment_constructions"], 4) == record["segments"]
+
+
+def test_production_worker_and_live_observer_recover_same_media(monkeypatch, tmp_path):
+    """Real worker, observer, SQLite and exports; controlled native/provider boundaries."""
+    from dataclasses import dataclass
+    from types import SimpleNamespace
+    import json
+    import sys
+    import zipfile
+    import numpy as np
+    import app
+    import library
+    import smoke_real_links as smoke
+    import uvicorn
+
+    @dataclass
+    class Segment:
+        start: float
+        end: float
+        text: str
+        no_speech_prob: float = 0.1
+
+    @dataclass
+    class Info:
+        duration: float = 4.0
+        duration_after_vad: float = 4.0
+        vad_options: object = None
+        language: str = "en"
+        transcription_options: object = None
+
+    calls, acquisitions = [], []
+    def decode(path, sampling_rate=16000):
+        assert sampling_rate == 16000
+        return np.ones(64000, dtype=np.float32)
+
+    class Model:
+        def transcribe(self, audio, language=None, beam_size=5, vad_filter=False,
+                       no_speech_threshold=0.6, condition_on_previous_text=False,
+                       word_timestamps=False, clip_timestamps="0"):
+            calls.append(beam_size)
+            def generate():
+                if len(calls) == 1:
+                    yield Segment(0, 1, "Rejected prefix")
+                    yield Segment(4, 5, "Invalid interval")
+                else:
+                    yield Segment(0, 1, "Recovered transcript")
+            return generate(), Info(transcription_options={"beam_size": beam_size})
+
+    class Media:
+        duration = 4000000
+        streams = SimpleNamespace(audio=[object()])
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+
+    def download(job_id, source):
+        acquisitions.append(source.url)
+        path = app.jobs[job_id].workdir / "audio.wav"
+        path.write_bytes(b"controlled media")
+        return path, "Owned fixture"
+
+    def fallback(*args, **kwargs):
+        pytest.fail("Unexpected fallback decode")
+
+    monkeypatch.setattr(app, "_decode_bounded_audio", decode)
+    monkeypatch.setattr(app, "_whisper_model", lambda _: Model())
+    monkeypatch.setattr(app, "_download_source_audio", download)
+    for name in ("_recognize", "_guarded_worker", "DATA_DIR"):
+        monkeypatch.setattr(app, name, getattr(app, name))
+    monkeypatch.setattr(app, "jobs", {})
+    monkeypatch.setattr(app, "batches", {})
+    monkeypatch.setattr(library, "DB_FILE", library.DB_FILE)
+    monkeypatch.setenv("LINKSCRIBE_DEVICE", "cpu")
+    monkeypatch.setitem(sys.modules, "av", SimpleNamespace(open=lambda _: Media(), time_base=1000000))
+    monkeypatch.setitem(sys.modules, "onnxruntime", SimpleNamespace(disable_telemetry_events=lambda: None))
+    monkeypatch.setitem(sys.modules, "faster_whisper.vad", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "faster_whisper.audio", SimpleNamespace(decode_audio=fallback))
+    monkeypatch.setitem(sys.modules, "faster_whisper.transcribe", SimpleNamespace(decode_audio=fallback, WhisperModel=Model, Segment=Segment))
+    for name in ("observe_speech_selection", "observe_whole_recording_speech", "observe_model_resolution"):
+        monkeypatch.setattr(smoke, name, lambda *args: None)
+    monkeypatch.setattr(uvicorn, "run", lambda *args, **kwargs: None)
+    events_path = tmp_path / "events.jsonl"
+    smoke.serve(tmp_path, events_path)
+    source = app.parse_source("https://vimeo.com/123456789")
+    job = app._new_job(source.url)
+    app._guarded_worker(job.id, app._process_link, source, "audio", "auto", "small")
+    assert job.status == "done" and calls == [5, 5] and acquisitions == [source.url]
+    assert not (job.workdir / "audio.wav").exists()
+    record = library.get(job.id)
+    events = [json.loads(line) for line in events_path.read_text().splitlines()]
+    evidence = saved_recognition_evidence([e for e in events if e.get("job_id") == job.id], record)
+    assert evidence["recognition_recovered"] is True
+    assert expected_saved_segments(evidence["raw_segment_constructions"], 4) == record["segments"]
+    assert [s["text"] for s in evidence["rejected_first_attempt"]["raw_segment_constructions"]] == ["Rejected prefix", "Invalid interval"]
+    with zipfile.ZipFile(job.workdir / "transcript.zip") as archive:
+        assert archive.read("transcript.txt") == b"Recovered transcript\n"
+        assert json.loads(archive.read("transcript.json"))["processing_metadata"] == record["processing_metadata"]
