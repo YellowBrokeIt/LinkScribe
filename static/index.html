@@ -513,13 +513,14 @@
  }
  function markEditorDirty(){editorDirty=true;editorRevision++;$("editor-highlights").disabled=true;updateEditorGenerationControls();}
  $("edit-title").addEventListener("input",()=>{if(editing){editing.title=$("edit-title").value;markEditorDirty();}});
- async function showResults(job, scroll=true) {
+ async function showResults(job, scroll=true, savedRecord=null) {
    resultJob=job;
    const root=$("results");
    $("result-meta").textContent=`${job.title} · ${job.language} · ${job.method.replaceAll("_"," ")} · ${job.segments} segments`;
    $("preview").textContent=job.preview||"(Empty preview)";
    const details=job.extras||{};
-   renderDownloads($("downloads"),`/api/jobs/${encodeURIComponent(job.id)}`,{summary:details.summary,translation:details.translation_language,highlights:details.highlights});
+   const downloadRoot=job.fromLibrary?`/api/library/${encodeURIComponent(job.library_id)}`:`/api/jobs/${encodeURIComponent(job.id)}`;
+   renderDownloads($("downloads"),downloadRoot,{summary:details.summary,translation:details.translation_language,highlights:details.highlights});
    renderWarnings($("result-warnings"),job.warnings);
    $("result-actions").replaceChildren();
    if(job.library_id) addButton($("result-actions"),"Open in library / edit",()=>openEditor(job.library_id));
@@ -528,9 +529,9 @@
    root.hidden=false;if(scroll)root.scrollIntoView({behavior:"smooth",block:"start"});
    if((details.summary||details.highlights||details.translation_language) && job.library_id){
      try {
-       const record=await readStatus(`/api/library/${encodeURIComponent(job.library_id)}`);
+       const record=savedRecord||await readStatus(`/api/library/${encodeURIComponent(job.library_id)}`);
        if(resultJob!==job)return;
-       renderDownloads($("downloads"),`/api/jobs/${encodeURIComponent(job.id)}`,{summary:!!record.summary,translation:Object.keys(record.translations||{}),highlights:!!record.highlights});
+       renderDownloads($("downloads"),downloadRoot,{summary:!!record.summary,translation:Object.keys(record.translations||{}),highlights:!!record.highlights});
        renderHighlights($("highlights-result"),record.highlights,record.segments,index=>openEditor(job.library_id,index));
        renderSummary($("summary-result"),record.summary,record.segments,(index,start)=>openEditor(job.library_id,index,start));
      }catch(_){
@@ -541,14 +542,41 @@
      }
    }
  }
+ // A single-job acknowledgement identifies the same immutable library row ID.
+ // Live job details expire (and are not restored on restart); saved text does not.
+ // Only recover from the exact saved ID after a definite live-job 404.
+ function jobFromSavedRecord(id,record){
+   if(record?.id!==id||!Array.isArray(record.segments)||
+      typeof record.title!=="string"||typeof record.language!=="string"||typeof record.method!=="string")
+     throw Error("Saved transcript identity or details could not be confirmed");
+   let preview="";
+   for(const segment of record.segments){
+     if(preview.length>=11000)break;
+     const speaker=(segment.speaker||"").trim();
+     preview+=(preview?"\n":"")+(speaker?speaker+": ":"")+segment.text;
+     preview=preview.slice(0,11000);
+   }
+   return {id,status:"done",library_id:id,fromLibrary:true,title:record.title,language:record.language,
+     method:record.method,segments:record.segments.length,preview,warnings:record.processing_metadata?.warnings,
+     extras:{summary:!!record.summary,highlights:!!record.highlights,
+       translation_language:Object.keys(record.translations||{})[0]||""}};
+ }
  async function trackJob(jobId){
    let failures=0;
    while(jobId===currentJob){
      try{
-       const job=await readStatus(`/api/jobs/${encodeURIComponent(jobId)}`);
+       let job, savedRecord=null;
+       try{job=await readStatus(`/api/jobs/${encodeURIComponent(jobId)}`);}
+       catch(error){
+         if(jobId!==currentJob)return;
+         if(error.httpStatus!==404)throw error;
+         savedRecord=await readStatus(`/api/library/${encodeURIComponent(jobId)}`);
+         if(jobId!==currentJob)return;
+         job=jobFromSavedRecord(jobId,savedRecord);
+       }
        if(jobId!==currentJob)return;
        failures=0;
-       if(job.status==="done"){showStatus("Transcript created","Saved to your local library.",false,false);await showResults(job);clearSubmissionReceipt(jobId,"job");currentJob=null;setWorking(false);return;}
+       if(job.status==="done"){showStatus(job.fromLibrary?"Saved transcript recovered":"Transcript created","Saved to your local library.",false,false);await showResults(job,true,savedRecord);if(jobId!==currentJob)return;clearSubmissionReceipt(jobId,"job");currentJob=null;setWorking(false);return;}
        if(job.status==="error"){showStatus("Unable to transcribe",job.error,true,false);clearSubmissionReceipt(jobId,"job");currentJob=null;setWorking(false);return;}
        showStatus("Processing your recording",job.stage||"Working...");
      }catch(e){
