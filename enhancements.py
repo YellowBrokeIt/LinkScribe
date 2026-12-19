@@ -654,6 +654,83 @@ def _translation_number_signature(text: str, language: str | None) -> tuple:
     return tuple(signature)
 
 
+# A clock reading is a pair, not two independently movable quantities. Only
+# colon notation with two minute digits and explicit recognized meridiems is
+# interpreted; dates, seconds, identifiers and ambiguous prose are not guessed.
+_TRANSLATION_CLOCK_PATTERN = re.compile(
+    r"(?<![\w:./])(?P<sign>[+\-−]?)(?P<hour>\d{1,2}):(?P<minute>\d{2})"
+    r"(?:[ \t\u00a0\u202f]*(?P<meridiem>[ap]\.?m\.?|[πμ]\.μ\.?)(?!\w))?"
+    r"(?![\w:/]|[.,]\d)", re.IGNORECASE,
+)
+_TRANSLATION_CLOCK_CONTEXT = re.compile(
+    r"(?:\b(?:at|by|until|before|after|from|between|around|about|time|στις|τις|ώρα|περίπου)"
+    r"[ \t\u00a0\u202f]+|(?:\btime|\bώρα)[ \t]*:[ \t]*)$", re.IGNORECASE,
+)
+_TRANSLATION_CLOCK_CONNECTOR = re.compile(
+    r"[ \t\u00a0\u202f]*(?:(?:,|;|[-–—])|(?:and|or|not|και|ή|όχι)\b)"
+    r"[ \t\u00a0\u202f]*", re.IGNORECASE,
+)
+
+
+def _translation_guard_number_signature(text: str, language: str | None) -> tuple:
+    """Keep exact clock pairs and compare explicitly equivalent 12/24h forms.
+
+    This is only the production consistency guard, not a semantic review or
+    a change to the independent evaluator's frozen numeric indicators.
+    Unknown-language input retains the existing no-locale behavior.
+    """
+    if language not in {"en", "el"}:
+        return _translation_number_signature(text, language)
+    clocks = []
+    masked = list(text)
+    previous_end = None
+    previous_context = False
+    for match in _TRANSLATION_CLOCK_PATTERN.finditer(text):
+        hour = int(_translation_ascii_digits(match["hour"]))
+        minute = int(_translation_ascii_digits(match["minute"]))
+        meridiem = (match["meridiem"] or "").lower().replace(".", "")
+        sign = match["sign"].replace("−", "-")
+        if hour > 23 or minute > 59 or (meridiem and not 1 <= hour <= 12):
+            # Preserve malformed readings literally rather than interpreting
+            # them as a valid clock or silently discarding their meridiem.
+            clocks.append(("invalid-clock", sign, hour, minute, meridiem))
+            previous_context = False
+        else:
+            # Treat a bare colon pair as a time for meridiem conversion only
+            # in a recognizable clock context, not an arbitrary ratio/code.
+            contextual = bool(_TRANSLATION_CLOCK_CONTEXT.search(text[max(0, match.start() - 32):match.start()]))
+            if previous_context and previous_end is not None:
+                contextual |= bool(_TRANSLATION_CLOCK_CONNECTOR.fullmatch(text[previous_end:match.start()]))
+            if meridiem:
+                hour = hour % 12 + (12 if meridiem in {"pm", "μμ"} else 0)
+            kind = "clock-explicit" if meridiem else "clock-context" if contextual else "clock-bare"
+            clocks.append((kind, sign, hour, minute))
+            previous_context = bool(meridiem or contextual)
+        previous_end = match.end()
+        masked[match.start():match.end()] = " " * (match.end() - match.start())
+    return tuple(clocks) + _translation_number_signature("".join(masked), language)
+
+
+def _translation_guard_numbers_match(before: tuple, after: tuple) -> bool:
+    """Match atomic pairs and require time context for explicit/bare conversion."""
+    clock_kinds = {"clock-explicit", "clock-context", "clock-bare"}
+    def canonical(signature):
+        return Counter(("clock", *item[1:]) if item[0] in clock_kinds else item for item in signature)
+    if canonical(before) != canonical(after):
+        return False
+    left, right = Counter(before), Counter(after)
+    for item in set(left) | set(right):
+        if item[0] != "clock-explicit":
+            continue
+        contextual = ("clock-context", *item[1:])
+        # Match explicit readings to each other first. Any remaining one
+        # needs a contextual bare counterpart, not an unrelated colon pair.
+        difference = left[item] - right[item]
+        if difference > right[contextual] or -difference > left[contextual]:
+            return False
+    return True
+
+
 def _single_surplus_translation_number(original: str, translated: str, source, target) -> bool:
     """Route one duplicated source value to recovery, never edit model text."""
     if {source, target} != {"en", "el"}:
@@ -678,17 +755,18 @@ def _check_translation_numbers(
     For a known English/Greek source, parse each side using its own locale.
     Otherwise compare exact digit groups and make no locale assumption.
     Compare occurrence counts rather than order because translated clauses may
-    move a value. This does not check currency, units, actors, negation, grammar
-    or overall translation meaning.
+    move a value. Clock pairs remain atomic; explicit equivalent meridiems
+    are normalized only in recognizable clock contexts. This does not check
+    currency, units, actors, negation, grammar or overall translation meaning.
     """
     if len(segments) != len(results):
         raise EnhancementError("The translation did not preserve the source segment count.")
     source_locale = source if source in {"en", "el"} else None
     target_locale = target if source_locale else None
     for original, translated in zip(segments, results):
-        before = _translation_number_signature(original["text"], source_locale)
-        after = _translation_number_signature(translated["text"], target_locale)
-        if Counter(before) != Counter(after):
+        before = _translation_guard_number_signature(original["text"], source_locale)
+        after = _translation_guard_number_signature(translated["text"], target_locale)
+        if not _translation_guard_numbers_match(before, after):
             raise EnhancementError(
                 "The translation changed, added, or dropped a numeric value. "
                 "It was not saved as a completed translation; the original transcript remains available."
