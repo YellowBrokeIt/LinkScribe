@@ -1,0 +1,11 @@
+# Non-destructive startup rollback — 8 December 2026 UTC
+
+Exact parent: 77b77000281ada227603d763d8f36868fb523fc5. The startup recovery function recursively deleted every reserved job/batch directory on a failure before worker submission, including directories that existed before recovery. With real temporary files, executor failure deleted an earlier transcript export; an unexpected input directory caused cleanup to fail, then rollback recursively deleted both the retained recording and another job's directory. A newly populated directory was likewise removed.
+
+The candidate tracks directories actually created during the recovery attempt and removes only those if empty (rmdir), preserving preexisting directories and unexpected files. In-memory reservations still roll back, the batch journal retains the existing error transition, and successful submission still retains reservations and removes stale ordinary media. No schema, provider or model settings changed.
+
+Local Python 3.13.5 / pytest: parent 2 passed, 3 failed; candidate 5 passed. Real Linux filesystem, exact extracted production _restore_pending_batches and _cleanup_job_inputs, with stubbed job/batch constructors, source validation, journal and executor; no full application or real worker executed. FNV-1a fingerprints (including one trailing newline): parent 9a722eae (4696 bytes), candidate 8f9fd05f (5306 bytes), cleanup c92b6987 (1176 bytes). Test Git blob d58da01476d35a451eb5c6bb471c67bc83b2dd92. All three parent failures were actual missing-file errors. The test is maintained against the normal app module for future integration runs.
+
+Scope: this changes rollback only, not the existing deliberate removal of ordinary stale media before recovery, TTL cleanup, ancestor symlink handling or concurrent filesystem replacement. Empty preexisting directories remain. No claims of Windows/macOS or full restart integration verification.
+
+All five exact parent push workflows failed (48174530568, 48174530638, 48174530658, 48174530593, 48174530575). Platform jobs returned null steps; Ubuntu job 147860916587 log fetch returned HTTP 404 BlobNotFound. No executed test traceback. Direct git ls-remote still failed DNS; av, yt_dlp and faster_whisper absent locally. No redundant manual hosted rerun. Version 0.3.0 and release acceptance criteria unchanged; no gate closed.

@@ -1,0 +1,87 @@
+{
+  "parent": "78c872783bedf2bcb0001ccf63719096ff3f5479",
+  "parent_results": [
+    {
+      "name": "ordinary blank title",
+      "pass": false,
+      "error": "blank title must fail locally"
+    },
+    {
+      "name": "ordinary blank segment",
+      "pass": false,
+      "error": "blank text must fail locally"
+    },
+    {
+      "name": "unchanged legacy values",
+      "pass": true
+    },
+    {
+      "name": "legacy blank changed",
+      "pass": false,
+      "error": "changed blank must fail"
+    },
+    {
+      "name": "unchanged legacy blank title",
+      "pass": true
+    },
+    {
+      "name": "baseline refreshed after successful save",
+      "pass": false,
+      "error": "saved baseline must update"
+    },
+    {
+      "name": "baseline refreshed while newer edit is in flight",
+      "pass": false,
+      "error": "baseline not updated for earlier save"
+    },
+    {
+      "name": "reopen refreshes baseline",
+      "pass": false,
+      "error": "stale baseline after reopen"
+    },
+    {
+      "name": "highlight refresh updates baseline",
+      "pass": false,
+      "error": "stale baseline after highlights"
+    }
+  ],
+  "candidate_results": [
+    {
+      "name": "ordinary blank title",
+      "pass": true
+    },
+    {
+      "name": "ordinary blank segment",
+      "pass": true
+    },
+    {
+      "name": "unchanged legacy values",
+      "pass": true
+    },
+    {
+      "name": "legacy blank changed",
+      "pass": true
+    },
+    {
+      "name": "unchanged legacy blank title",
+      "pass": true
+    },
+    {
+      "name": "baseline refreshed after successful save",
+      "pass": true
+    },
+    {
+      "name": "baseline refreshed while newer edit is in flight",
+      "pass": true
+    },
+    {
+      "name": "reopen refreshes baseline",
+      "pass": true
+    },
+    {
+      "name": "highlight refresh updates baseline",
+      "pass": true
+    }
+  ],
+  "scope": "simulated DOM/API; not browser"
+}

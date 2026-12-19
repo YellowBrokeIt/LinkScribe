@@ -1,0 +1,7 @@
+# Integration verification — 19 December 2026
+
+Recovered exact feature-head archive 17307012307 (SHA256 0473e5e7500946a8fa20058dd87ea1505fe84899e4b6aaae62b061e484305259; inner source ZIP 89a3cc249378ab48785847e67a069cedb5ff3d00dbef4c23f86831d2d23b8fa6). Manifest identifies 2d6792dfcf385c871d75294eb960001853f901c1. Reconstructed staged 08392a061835712514eed6c19d07547386452faf patch; Git blob hashes match 8170fea5adf3b7bf7acc34e2b3b728f7e03c857c (enhancements.py) and 6259b3269bd8c5e25fda2028c669ac9dd46ff79b (test).
+
+Ran the maintained refresh_speaker_plan.py against both complete local source manifests; only enhancements.py changed. Expected resulting Git blobs: 558c45a2403a7b78e2a7af669fd6d3d955c7bcd5 (two-reader) and 8c8026c7d7a492f9b909e44d554ea0a6bba16950 (three-reader). All fixture, model, execution and acceptance parameters preserved. Local commands: python -m pytest -q tests/test_greek_summary_permission_scope.py tests/test_refresh_speaker_plan.py tests/test_speaker_short_overlap.py (35 passed); python -m pytest -q tests/test_*summary*.py tests/test_speaker_short_overlap.py tests/test_refresh_speaker_plan.py (621 passed, 1 skipped, 12 subtests passed). No fresh native inference or full suite claimed. Direct Git network unavailable; connector publication.
+
+This integrates the prior rejection guard without endorsing generated meaning; it cannot synthesize a corrected summary. No gate changed. Version remains 0.3.0.

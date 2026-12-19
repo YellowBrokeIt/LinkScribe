@@ -1,0 +1,11 @@
+# Durable server submission receipts — 18 December 2026
+
+Exact feature source archive artifact 17179670976, source ZIP SHA-256 d369d49e79fbb60bec38eee82121416ade1c24004ef63ddf5f14c9994089c76f, commit 6bc631962017d3a97927bfeab42367ea8a92fd10. The two production parent blobs match staged parent 78f288d5c9cd4df894b449cdc5526a92e7f37df8. All five staged browser checkpoints remain in ancestry.
+
+An optional X-LinkScribe-Submission-Key header carries 32 lowercase hexadecimal characters. Before dispatch, persist its mapping to the server-generated identifier and submission kind in the existing SQLite database. Duplicate keys cannot replace mappings or dispatch duplicate workers; rejected reservations remove only their own temporary resources. Legacy clients remain unchanged. The bounded metadata lookup GET /api/submissions/{request_key} returns the kind and ID or an explicit error. No source, media, filename, settings or consent are added to the receipt table. Mapping persistence is not proof of completed processing: a worker dispatch or process interruption after reservation can still leave an unavailable job. Receipts are local DB metadata retained without automatic expiry; transcript backup exports do not include them. No media or native model policy, limits or gate changes.
+
+Actual local source archive import and real FastAPI ASGI route requests with real SQLite, filesystem and controlled executor: 18/18 new tests, 36/36 combined with standalone/batch submission failure and upload-spool regressions. Independent concurrent eight-connection SQLite claim admitted exactly one mapping. Simulated loss of in-memory state and a fresh client retain mappings; not a new OS-process or native worker test. The browser has not yet been wired to send or resolve the key; this is a backend foundation, not a finished user workflow. No hosted dispatch. Full app browser/native model and exact-head platform suite still needed.
+
+Local tested Git blobs: app.py 9dd3d1d9501cb2158efa7d14ad507bb3065d6b72; library.py 81b81894b7e5e6e9b55214d46be536b530801efa; tests/test_submission_receipts.py 7bcd3c5447aa3e10d8f0d463ea8891ed65d74750.
+
+Actual exact-feature failed summary job 154786513951 (run 50190310145) was independently reread: Greek quotation/correction structural failure at 203.639 seconds. No fresh native inference or language semantic approval.

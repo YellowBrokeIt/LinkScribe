@@ -1,0 +1,96 @@
+name: LinkScribe browser QA
+on:
+  push:
+    branches: [master, 'feature/**', 'review/linkscribe-browser-contract-20261216']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  real-browser:
+    name: Real browser / upload / library / backup
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - name: Install app and browser dependencies
+        run: |
+          # A truncated index response can escape pip's internal retries.
+          # Retry only that observed transport failure, once, without the cache.
+          pip_log=$(mktemp "${TMPDIR:-/tmp}/linkscribe-pip.XXXXXX")
+          trap 'rm -f -- "$pip_log"' EXIT
+          if python -m pip install -r requirements.txt playwright==1.57.0 pytest >"$pip_log" 2>&1; then
+            cat "$pip_log"
+          else
+            status=$?
+            cat "$pip_log"
+            if ! grep -Fq 'Connection broken: IncompleteRead(' "$pip_log"; then
+              exit "$status"
+            fi
+            echo 'Retrying one truncated pip response without cache.'
+            sleep 2
+            python -m pip install --no-cache-dir -r requirements.txt playwright==1.57.0 pytest
+          fi
+          # Playwright installs OS packages through its own apt-get subprocess.
+          # Pass a scoped config explicitly across sudo, not to the global APT config.
+          ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
+          if [[ ! -r "$ubuntu_sources" ]]; then
+            echo "Missing Ubuntu APT source list: $ubuntu_sources" >&2
+            exit 1
+          fi
+          apt_config=$(mktemp "${TMPDIR:-/tmp}/linkscribe-apt.XXXXXX")
+          trap 'rm -f -- "$pip_log" "$apt_config"' EXIT
+          printf 'Dir::Etc::sourcelist "%s";\nDir::Etc::sourceparts "-";\n' "$ubuntu_sources" > "$apt_config"
+          sudo env "APT_CONFIG=$apt_config" "$(command -v python)" -m playwright install-deps chromium
+          python -m playwright install chromium
+          if ! python -c "import ctypes; ctypes.CDLL('libflite.so.1'); ctypes.CDLL('libflite_cmu_us_slt.so.1')"; then
+            apt_options=(-o "Dir::Etc::sourcelist=$ubuntu_sources" -o Dir::Etc::sourceparts=-)
+            sudo apt-get "${apt_options[@]}" update
+            sudo apt-get "${apt_options[@]}" install -y --no-install-recommends -o Acquire::Retries=2 libflite1
+          fi
+          dpkg-query -W libflite1
+          LINKSCRIBE_REQUIRE_NATIVE_FLITE=1 PYTHONPATH=.:tests python -m pytest -q -rs tests/test_qa_browser_direct_flite.py
+      - name: Verify saved summary chapter navigation
+        env:
+          PYTHONPATH: .
+        run: |
+          LINKSCRIBE_BROWSER_EXECUTABLE="$(python - <<'PY'
+          from playwright.sync_api import sync_playwright
+          with sync_playwright() as playwright:
+              print(playwright.chromium.executable_path)
+          PY
+          )" python -m pytest -q tests/test_saved_summary_browser.py tests/test_bilingual_saved_exports.py tests/test_failed_batch_preparation.py tests/test_library_translation_search.py tests/test_saved_local_generation.py tests/test_saved_highlight_revision.py tests/test_batch_view_selection.py tests/test_status_poll_recovery.py tests/test_status_poll_deadline.py tests/test_submission_reload.py tests/test_submission_reconnect_browser.py
+      - name: Verify saved batch status control flow
+        run: node tests/test_saved_batch_polling.cjs
+      - name: Verify interrupted HTTP response body recovery
+        run: node --test tests/test_status_body.cjs
+      - name: Verify uncertain submission acknowledgement
+        run: node tests/test_submission_ack.cjs
+      - name: Verify completed result detail deadline
+        run: node --test tests/test_result_detail_deadline.cjs
+      - name: Verify editor read deadlines and acknowledged save recovery
+        run: node tests/test_editor_read_deadline.cjs
+      - name: Verify completed job recovery from durable library
+        run: node tests/test_saved_job_recovery.cjs
+      - name: Verify durable browser submission receipt recovery
+        run: node tests/test_durable_browser_receipt.cjs
+      - name: Verify submission acknowledgement deadlines over HTTP
+        run: node tests/test_submission_deadline.cjs
+      - name: Verify upload progress watchdog
+        run: node tests/test_upload_progress_watchdog.cjs
+      - name: Exercise the actual application in Chromium
+        env:
+          PYTHONPATH: .
+          HF_HOME: ${{ runner.temp }}/linkscr-browser-models
+        run: python tests/qa_browser_direct_flite.py --asr real --scope all --output qa-browser
+      - name: Preserve browser results and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linkscribe-browser-${{ github.sha }}
+          path: qa-browser/**
+          if-no-files-found: warn
+          retention-days: 30

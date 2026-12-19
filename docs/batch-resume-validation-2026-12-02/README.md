@@ -1,0 +1,9 @@
+# Restart journal admission parity — 2 December 2026
+
+Parent `1fb9f7ed72a8b74fbe7f89a123d4dfe6d4684935`, draft PR #2. The exact-parent PR matrix [46817015308](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/46817015308) reports success for Ubuntu, Windows and macOS (jobs 143241068495, 143241068977, 143241069059).
+
+Recovery previously trusted parseable journal settings and identifiers more than the live submission endpoint. String "false" or integer speaker/summary flags could be passed to the worker; empty, oversized and duplicate batches could be submitted. A deliberately corrupted job ID containing a relative path caused the startup media cleanup to remove an unrelated input file in a temporary directory. This is a local journal-corruption reproduction, not a remote attack claim.
+
+The startup function now checks the existing job/batch ID pattern, 1–20 item bound, unique provider/video identity (including Vimeo aliases), and exact boolean types for speaker and summary settings before directory creation or cleanup. Existing highlights validation and legacy omission remain intact. Invalid batches are marked error without rewriting options or children; healthy later batches continue, and no existing source/provider restriction changes.
+
+Local git checkout failed DNS. Ran the exact parent and candidate restore function bodies (FNV-1a 3cdc02be and 8ea157eb), copied journal schema/read/write functions on actual SQLite, exact media cleanup function, narrow Vimeo/validation and executor adapters. Same regression file before: 10 failed, 1 passed (0.31 s); after: 11 passed (0.21 s). Includes actual filesystem sentinel, wrong boolean types, size limits, duplicate aliases, invalid paths, original journal preservation and healthy legacy options. Test SHA-256 29219cf885375d01fcaba8ba799ed938733a6b1f1f78f19691762de43ef5ac77 (verify published bytes). Not a full application/startup/browser or provider inference run. No acceptance gate changed.

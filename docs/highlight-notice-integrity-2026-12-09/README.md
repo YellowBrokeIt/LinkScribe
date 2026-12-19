@@ -1,0 +1,15 @@
+# Saved source-highlight notice and size admission — 9 December 2026
+
+Parent: `c03513fb62aab09b0ac208989f7b4c3809e45e30`, matching the current branch and open draft PR #2. Version stays 0.3.0.
+
+## Defect and correction
+
+A stored highlight payload could have the correct source fingerprint and valid individual excerpt text but silently lose all speech excerpts, falsely claim that no speech existed, or claim complete transcript coverage while omitting source segments. The existing notice allowlist did not detect those contradictions. In addition, the validator joined and encoded oversized source excerpts before rejecting them against the existing cumulative 24 KiB and 2,048-segment caps. The candidate rejects those contradictions and checks exact cumulative source UTF-8 bytes (including newline joins) and segment count before reconstructing an excerpt. Valid legacy payloads without optional notices, explicit limit notices for omitted oversized material and genuine full or partial excerpts remain accepted. It does not recompute the selector or prove semantic completeness. Selection, fingerprint, schema, limits, model, provider rules and release criteria are unchanged.
+
+## Local verification
+
+23 focused Python pytest cases, using the exact production validation function and its unchanged source-details, excerpt, byte and normalization helpers extracted from parent blob `b103d9de0e5e39c340ec58099112d7e564dd0c1f`. Extraction was independently compared to the retrieved source by character count and FNV-1a codepoint checksum (7,663 / 2898838474 parent; 8,336 / 2263491602 candidate). This is an isolated function harness, not a full import or application run. Parent 10 passed, 13 failed; candidate 23 passed. Ten bilingual contradictory notice cases and three oversized pre-join controls fail on parent. Nine valid compatibility cases and exact UTF-8 cap boundary remain accepted. The exact test file's locally computed Git blob is `0cb2857a01126baf1945ebf2a4e4f32d9d433dcd`. No fresh model inference or full frozen corpus evaluation.
+
+## Infrastructure and next work
+
+Exact-parent [platform](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/48311147803), [PR platform](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/48311168390), [independent QA](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/48311148189), [browser](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/48311148380) and [candidate archive](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/48311148066) all failed within ten seconds. Platform jobs had null steps; actual Linux job 148328335590 log retrieval returned HTTP 404 BlobNotFound. No demonstrated code cause or redundant manual dispatch. Local direct Git DNS resolution failed; av, faster_whisper and yt_dlp remain absent. Full app, persistence, browser, installation, real speech/language and whole-machine measurements remain unverified at current head. Restoring an execution environment for integrated testing remains necessary. No gate closed or weakened.

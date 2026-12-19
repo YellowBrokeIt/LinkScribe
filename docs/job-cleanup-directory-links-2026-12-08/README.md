@@ -1,0 +1,11 @@
+# Redirected temporary directory cleanup — 8 December 2026 UTC
+
+Parent: 3d4038f5dac4af7a86e2d8655a04d035ae065788. A stale or redirected per-job work directory can point to unrelated local files. The previous _cleanup_job_inputs follows that directory when enumerating input.* and audio.* names; a native filesystem reproduction actually deleted both test recordings outside the job directory. This is especially relevant to startup recovery, which reuses existing job paths.
+
+The candidate uses lstat before enumeration to reject a symbolic link or Windows reparse point at the per-job directory itself, using the existing OSError cleanup-warning or recovery failure path. Real child symlinks are still unlinked without following their targets. Normal media cleanup, unrelated exports, missing directories and attempting all media files on partial failure retain their behavior. No journal, source-provider, or model policy changed.
+
+Local Python 3.13.5 / pytest with actual extracted production cleanup function and real temporary filesystem, no mocked unlink: parent **4/6**, candidate **6/6**, no skips. Parent redirected-directory test recordings were confirmed absent after failure. The dangling directory redirect also failed to report the problem. Extracted source fingerprints match FNV-1a parent 194c53c8 (776 characters), candidate fa358647 (1178 characters). Tested regression file Git blob a72d95a8ef05ece2669a8880cdd54b4d1ae886eb, SHA-256 af9f495712d74daa86ee3b551cc129c27e93bc323e6f81e1327b909212440404.
+
+Scope: preexisting direct workdir links, not hostile concurrent filesystem replacement or symlinked ancestor directories. Windows reparse handling is not exercised on this Linux filesystem. Full application, startup integration and cross-platform checks remain unverified. No release gate closed.
+
+Exact parent push runs 48164386645, 48164386622, 48164386643, 48164386623 and 48164386639 all failed. Platform jobs had null steps; macOS job 147825178919 log retrieval returned HTTP 404 BlobNotFound. No executed test traceback available. Direct git ls-remote still failed DNS; av, yt_dlp and faster_whisper absent locally. No redundant manual hosted retry. Version and acceptance gates unchanged.

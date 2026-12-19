@@ -1,0 +1,14 @@
+# 2026-12-16 — permission contrast relationship
+
+Exact parent: 5f52cbd81198db3e77039012d13ba95302152111; draft PR #2. All four push workflows succeeded: independent QA 49682245420, candidate 49682245553, browser 49682245480, platform 49682245512. The independent job and combined corpus coverage passed all six structural summaries, including long Greek (1330.245 seconds). All twelve translations completed (9 automatic passes, 3 reviews). This is not semantic approval: the long English summary still ambiguously describes capacities as visitor counts, the long Greek output has grammatical and factual omissions, and the archive translation reinstated a request word without conveying the contrast ("η άδεια έχει δοθεί ότι έχει ζητηθεί"). The model output itself is not altered or silently corrected.
+
+Recovered exact candidate source ZIP SHA256 44a5c089f515e07aa5acf2fb07d4b81289d3fe8f06d79b927db013ea700dfcc3; enhancements.py matches Git blob bd2edfbd9cb4133d17160c20d86462d9191d28c1 and evaluation SHA256 c5bd66fc3cfcb8188e0956df7260d822217d635e626ce96aaa259772ccc21ada. Actual artifacts:
+- Translation 16949120200, ZIP SHA256 9144a6bb2e6cc9b9189c7459ca071dc4baed9b5432fbe37b7ff3e5496b02edfe.
+- Short/English summaries 16947906632, ZIP SHA256 9a62ae54b5dc0348695b28657f479cf9f6afdb1567654abaf5d6d542e62dd853.
+- Long Greek summary 16948752992, ZIP SHA256 84d295a32e23043314e492b2a315fd00c79250f37492e791a62459c45a2d7839.
+
+Production change: narrowly scoped English-to-Greek explicit grant-versus-request check now requires a local contrast/qualification cue in the same sentence as the request or pending-status word. A neighboring unrelated sentence does not satisfy it. Alternate phrasings and explicit separate-sentence corrections are tested. This is a conservative lexical heuristic, not semantic proof; it can reject valid paraphrases or miss wrong relationships. Existing source scope, prompt, recovery allowance, resource limits, model, schema and acceptance gates unchanged.
+
+Actual archive transport replay: parent consumed 14/14 recorded requests and returned the exact saved defective translation; candidate consumed 12/14, rejected the defect and made no new inference calls. Every compared payload and deadline was identical. 70 targeted local tests passed, including 28 permission tests (11 additional controls). Broader selected run reached 100% progress with no visible failures but the process timed out before its final result, so not counted as passed. Corrected alternative replies are synthetic only. Tested Git blobs enhancements.py 629d359c9811796073d581726c213f5966e53fdf and tests/test_translation_requested_permission.py 5dc83fdf530dff1e35767b173c30ef4e5100cb9a.
+
+Next: fresh exact-head checks and independent meaning review; reliable bilingual output, provider access without bypass, broader acoustic speech/speaker quality and whole-machine 7.3 GiB qualification remain open. No version/gate change or stable merge.

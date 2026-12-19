@@ -1,0 +1,160 @@
+"""Prepare or check the normal Faster-Whisper cache for local transcription."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+
+# Hub cache directory names for the supported Faster-Whisper aliases.
+MODEL_REPOS = {
+    'tiny': 'models--Systran--faster-whisper-tiny',
+    'base': 'models--Systran--faster-whisper-base',
+    'small': 'models--Systran--faster-whisper-small',
+    'large-v3-turbo': 'models--mobiuslabsgmbh--faster-whisper-large-v3-turbo',
+}
+MODELS = tuple(MODEL_REPOS)
+REQUIRED = ('config.json', 'model.bin', 'tokenizer.json')
+OPTIONAL = ('preprocessor_config.json',)
+COPY_MANIFEST = 'linkscribe-speech-cache.json'
+REPO_NAME = re.compile(r'models--[A-Za-z0-9._-]+--[A-Za-z0-9._-]+\Z')
+REVISION = re.compile(r'[0-9a-f]{40}\Z')
+VOCABULARY = re.compile(r'vocabulary\.[A-Za-z0-9_-]+\Z')
+
+
+def snapshot_files(snapshot: Path) -> list[Path]:
+    required = [snapshot / name for name in REQUIRED]
+    if any(not p.is_file() or p.stat().st_size == 0 for p in required):
+        raise ValueError('Incomplete speech model cache; prepare the model online first.')
+    vocab = sorted(p for p in snapshot.glob('vocabulary.*') if VOCABULARY.fullmatch(p.name))
+    if not vocab or len(vocab) > 16 or any(not p.is_file() or p.stat().st_size == 0 for p in vocab):
+        raise ValueError('Incomplete speech model vocabulary; prepare the model online first.')
+    optional = [snapshot / name for name in OPTIONAL if (snapshot / name).exists() or (snapshot / name).is_symlink()]
+    if any(not p.is_file() or p.stat().st_size == 0 for p in optional):
+        raise ValueError('Incomplete speech model preprocessor configuration.')
+    return required + optional + vocab
+
+
+def digest(path: Path) -> str:
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def cache_layout(snapshot: Path) -> tuple[str, str]:
+    repo, revision = snapshot.parent.parent.name, snapshot.name
+    if (snapshot.parent.name != 'snapshots' or not REPO_NAME.fullmatch(repo)
+            or not REVISION.fullmatch(revision)):
+        raise ValueError('Expected a standard Hub model snapshot with an exact revision.')
+    ref = snapshot.parent.parent / 'refs/main'
+    if (not ref.is_file() or ref.stat().st_size > 256
+            or ref.read_text(encoding='ascii').strip() != revision):
+        raise ValueError('Cached main reference does not match the selected snapshot.')
+    return repo, revision
+
+
+def verify_copy(size: str, root: Path) -> Path:
+    """Check a portable cache without importing or contacting the Hub."""
+    if size not in MODELS:
+        raise ValueError('Unsupported LinkScribe speech model.')
+    manifest_path = root / COPY_MANIFEST
+    if (root.is_symlink() or manifest_path.is_symlink() or not manifest_path.is_file()
+            or manifest_path.stat().st_size > 65536):
+        raise ValueError('Invalid portable speech cache manifest.')
+    manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+    if not isinstance(manifest, dict):
+        raise ValueError('Invalid portable speech cache manifest.')
+    repo, revision, files = manifest.get('repo'), manifest.get('revision'), manifest.get('files')
+    if (manifest.get('format') != 1 or manifest.get('model') != size
+            or repo != MODEL_REPOS[size]
+            or not isinstance(revision, str) or not REVISION.fullmatch(revision)
+            or not isinstance(files, dict) or not set(REQUIRED).issubset(files)
+            or any(name not in REQUIRED + OPTIONAL and not VOCABULARY.fullmatch(name) for name in files)
+            or any(not isinstance(value, str) or not re.fullmatch(r'[0-9a-f]{64}', value) for value in files.values())):
+        raise ValueError('Invalid portable speech cache manifest.')
+    snapshot = root / repo / 'snapshots' / revision
+    ref = root / repo / 'refs/main'
+    if any(p.is_symlink() for p in (root / repo, snapshot.parent, snapshot, ref.parent, ref)):
+        raise ValueError('Portable speech cache must contain regular copied files.')
+    cache_layout(snapshot)
+    actual = snapshot_files(snapshot)
+    if set(files) != {p.name for p in actual} or set(files) != {p.name for p in snapshot.iterdir()}:
+        raise ValueError('Unexpected or missing portable speech cache files.')
+    if any(p.is_symlink() or digest(p) != files[p.name] for p in actual):
+        raise ValueError('Portable speech cache integrity check failed.')
+    return snapshot
+
+
+def copy_cache(size: str, snapshot: Path, destination: Path) -> Path:
+    """Copy one resolved Hub snapshot into a fresh transferable cache root."""
+    if size not in MODELS:
+        raise ValueError('Unsupported LinkScribe speech model.')
+    repo, revision = cache_layout(snapshot)
+    if repo != MODEL_REPOS[size]:
+        raise ValueError('Cached repository does not match the requested speech model.')
+    files = snapshot_files(snapshot)
+    if destination.resolve().is_relative_to(snapshot.parent.parent.parent.resolve()):
+        raise ValueError('Choose a new cache directory outside the source cache.')
+    if sum(p.stat().st_size for p in files) > shutil.disk_usage(destination.parent).free:
+        raise ValueError('Insufficient disk space for portable speech cache.')
+    destination.mkdir(mode=0o700)  # Exclusive ownership; never overlay a cache.
+    try:
+        target = destination / repo / 'snapshots' / revision
+        target.mkdir(parents=True)
+        checksums = {}
+        for path in files:
+            output = target / path.name
+            shutil.copyfile(path, output)  # Dereference normal Hub blob links.
+            checksums[path.name] = digest(path)
+        ref = destination / repo / 'refs/main'
+        ref.parent.mkdir()
+        ref.write_text(revision, encoding='ascii')
+        (destination / COPY_MANIFEST).write_text(json.dumps({
+            'format': 1, 'model': size, 'repo': repo, 'revision': revision,
+            'files': checksums}, indent=2) + '\n', encoding='utf-8')
+        verify_copy(size, destination)
+    except BaseException:
+        shutil.rmtree(destination)
+        raise
+    return destination
+
+
+def prepare(size: str, *, check_only: bool = False) -> Path:
+    if size not in MODELS:
+        raise ValueError('Unsupported LinkScribe speech model.')
+    # Set offline mode before importing the Hub client; never change the
+    # caller's cache location or override an existing offline restriction.
+    if check_only:
+        os.environ['HF_HUB_OFFLINE'] = '1'
+    from faster_whisper.utils import download_model
+
+    snapshot = Path(download_model(size, local_files_only=check_only))
+    # A cached snapshot path by itself is not evidence that all required
+    # files were downloaded. Hub snapshots legitimately contain symlinks.
+    snapshot_files(snapshot)
+    return snapshot
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--size', required=True, choices=MODELS)
+    parser.add_argument('--check-only', action='store_true', help='Check existing cache without network access')
+    transfer = parser.add_mutually_exclusive_group()
+    transfer.add_argument('--copy-cache-to', type=Path, help='Copy the resolved model to a fresh portable Hub cache directory')
+    transfer.add_argument('--verify-copy', type=Path, help='Verify a copied cache without model access')
+    args = parser.parse_args()
+    if args.verify_copy is not None:
+        snapshot = verify_copy(args.size, args.verify_copy)
+        print(f'{args.size}: copied snapshot checksums verified at {snapshot}')
+        return
+    snapshot = prepare(args.size, check_only=args.check_only)
+    print(f'{args.size}: required cached files present at {snapshot}')
+    if args.copy_cache_to is not None:
+        copied = copy_cache(args.size, snapshot, args.copy_cache_to)
+        print(f'{args.size}: portable cache copied and verified at {copied}')
+
+
+if __name__ == '__main__':
+    main()

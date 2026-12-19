@@ -1,0 +1,100 @@
+{
+  "schema_version": 1,
+  "kind": "offline_replay_of_retained_summary_qa_artifact",
+  "parent_commit": "d38c9f0337b29b8080a6f6062ac90ab0ece8bc16",
+  "workflow_run_id": 46357244552,
+  "artifact_id": 15349279869,
+  "artifact_zip_sha256": "c9d9b44d35b5b21f74576bc1f1f9af5b7b22388ac189cfcb9acd443534eb7fd7",
+  "summary_evaluation_sha256": "adb35706adc7058c7a1d2ef492d40e81dacf09c78ef1efef009e7990d0a8e1c2",
+  "corpus_version": "2026-11-26-summary-v1",
+  "corpus_sha256": "0b241fc12d8a86e4fab50ecb8a3371588c6e8bc67754c782fcc5ef996001c830",
+  "complete": true,
+  "corpus_complete": true,
+  "semantic_quality": "unreviewed",
+  "cases": [
+    {
+      "id": "summary-en-consent-and-roles",
+      "original_source_request_check": false,
+      "replayed_source_request_check": true,
+      "other_failed_checks": [],
+      "structural_pass_after_source_check_correction": true,
+      "expected_source_groups": 1,
+      "observed_source_requests": 1,
+      "warnings": []
+    },
+    {
+      "id": "summary-el-workshop-counts",
+      "original_source_request_check": false,
+      "replayed_source_request_check": true,
+      "other_failed_checks": [],
+      "structural_pass_after_source_check_correction": true,
+      "expected_source_groups": 1,
+      "observed_source_requests": 1,
+      "warnings": []
+    },
+    {
+      "id": "summary-en-quoted-command",
+      "original_source_request_check": false,
+      "replayed_source_request_check": true,
+      "other_failed_checks": [],
+      "structural_pass_after_source_check_correction": true,
+      "expected_source_groups": 1,
+      "observed_source_requests": 1,
+      "warnings": []
+    },
+    {
+      "id": "summary-el-quotation-and-correction",
+      "original_source_request_check": false,
+      "replayed_source_request_check": true,
+      "other_failed_checks": [
+        "summary_nonempty",
+        "key_points_nonempty",
+        "chapters_use_source_starts",
+        "chapters_match_actual_chunk_starts",
+        "summary_json_preserved",
+        "summary_markdown_preserved",
+        "job_done_without_warnings"
+      ],
+      "structural_pass_after_source_check_correction": false,
+      "expected_source_groups": 1,
+      "observed_source_requests": 1,
+      "warnings": [
+        "Summary: Local Ollama did not finish within 240 seconds. Try a shorter task or a faster local model; the original transcript is retained."
+      ]
+    },
+    {
+      "id": "summary-long-en-board-game-day",
+      "original_source_request_check": false,
+      "replayed_source_request_check": true,
+      "other_failed_checks": [],
+      "structural_pass_after_source_check_correction": true,
+      "expected_source_groups": 3,
+      "observed_source_requests": 3,
+      "warnings": []
+    },
+    {
+      "id": "summary-long-el-photo-archive",
+      "original_source_request_check": false,
+      "replayed_source_request_check": false,
+      "other_failed_checks": [
+        "summary_nonempty",
+        "key_points_nonempty",
+        "chapters_use_source_starts",
+        "chapters_match_actual_chunk_starts",
+        "valid_summary_phase_sequence",
+        "summary_json_preserved",
+        "summary_markdown_preserved",
+        "job_done_without_warnings"
+      ],
+      "structural_pass_after_source_check_correction": false,
+      "expected_source_groups": 7,
+      "observed_source_requests": 1,
+      "warnings": [
+        "Summary: Local Ollama did not finish within 240 seconds. Try a shorter task or a faster local model; the original transcript is retained."
+      ]
+    }
+  ],
+  "structural_pass_after_replay": 4,
+  "structural_fail_after_replay": 2,
+  "interpretation": "The original false source-request result is a QA renderer defect: the production prompt includes speaker annotations that the evaluator omitted from its expected text. Replaying the corrected check against the retained actual requests makes four cases structurally complete. Two Greek cases still fail because inference timed out; the long Greek case also did not send all seven source groups. This replay does not assess factual meaning or fluency."
+}

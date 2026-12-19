@@ -1,0 +1,11 @@
+# Damaged batch options — 2 December 2026
+
+Parent `624a793aaa3f26dbba3eae55846ec8b7272e7847`, open draft PR #2. The release gates and newest batch-export contract record were read. Exact parent workflow [46795401189](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/46795401189) returned success for Ubuntu, Windows and macOS.
+
+## Reproduction and correction
+
+A malformed JSON options field can raise before the startup loop has a chance to isolate a bad batch. Invalid SQLite TEXT can fail even before the JSON decoder. The same issue affects recent history, individual detail and archive snapshot. Read the options column as bytes, parse only an object and return a null sentinel if unreadable. Preserve parent status, all child rows, original raw options and valid settings; do not silently invent replacements. The app explicitly rejects null settings in its existing recovery exception path, displays a saved-batch settings warning in detail and adds an optional warning to the batch ZIP report. Existing recovery failure semantics remain unchanged (the parent is marked error; pending child states are not rewritten). No provider access, backup validation or release acceptance change.
+
+## Local verification and limitations
+
+Direct git ls-remote failed DNS again. Full original batch_store.py matched blob ff3b29e84a55f105ed59f3b35869cf55f0b7e45e. Extracted the exact library connection and transaction functions from the same commit, used real temporary SQLite/WAL databases. New test blob 25c011a3b8cdaee0a566200d5a202f39e1695461: **15 failed, 3 passed** on parent; **18 passed** with candidate b09a29653e93caf8d715d4019cf81a501da2031b. Tested malformed JSON, arrays, null, invalid BLOB, invalid TEXT and deeply nested arrays across UTF-8/UTF-16LE/UTF-16BE; checked all four batch readers, preserved healthy records, and exact raw options/journal before and after. Four unchanged concurrent-snapshot/order tests (blob 68379d35c75e9362bd4e46830e9bde7ad98357d3) also passed: **22 passed in 0.35s**. Full app startup, actual HTTP/ZIP warning, browser, inference and hosted candidate checks not exercised locally. The previous cross-platform pass does not apply to this new candidate. All language, ASR/speaker, provider, whole-machine resource and packaged installation gates remain open.
