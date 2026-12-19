@@ -37,7 +37,7 @@ WHOLE_NOTICE = "A long source passage is retained whole to avoid cutting its con
 WARNINGS = {NOTICE, SHORT_NOTICE, NEAR_FULL_NOTICE, EMPTY_NOTICE, LIMIT_NOTICE, WHOLE_NOTICE}
 
 _WORDS = re.compile(r"[^\W\d_]+(?:['’][^\W\d_]+)?|\d+(?:[.,]\d+)*", re.UNICODE)
-_END = re.compile(r"[.!?;··][\"'”’»\)\]]*\s*\Z")
+_END = re.compile(r"[.!?;;··][\"'”’»\)\]]*\s*\Z")
 _MARKER = re.compile(r"\s*[\[\(](?:music|silence|applause|laughter|noise|inaudible|"
                      r"μουσικη|σιωπη|χειροκροτημα|γελια|θορυβος|ακαταληπτο)[\]\)]\s*\Z")
 
@@ -80,6 +80,17 @@ _ACTION = {_normalize(word) for word in _ACTION}
 _CORRECTION = {_normalize(word) for word in _CORRECTION}
 _DEPENDENT_STARTS = {_normalize(word) for word in _DEPENDENT_STARTS}
 _FILLER = {_normalize(word) for word in _FILLER}
+# Explicit remaining-count references ("the other two", "τα άλλα δύο")
+# are not standalone topics. Retain the adjacent antecedent just as for
+# existing demonstratives and corrections, without changing source text.
+_COUNT_WORDS = {_normalize(word) for word in (
+    "one two three four five six seven eight nine ten "
+    "ένας μία μια ένα δύο δυο τρεις τρία τέσσερις τέσσερα πέντε έξι επτά εφτά οκτώ οχτώ εννέα εννιά δέκα"
+).split()}
+_REMAINING_OPENINGS = {tuple(_normalize(word) for word in phrase.split()) for phrase in (
+    "the other", "the remaining", "ο άλλος", "η άλλη", "το άλλο", "οι άλλοι", "οι άλλες", "τα άλλα",
+    "ο υπόλοιπος", "η υπόλοιπη", "το υπόλοιπο", "οι υπόλοιποι", "οι υπόλοιπες", "τα υπόλοιπα",
+)}
 _FINAL_CUES = {_normalize(word) for word in _FINAL_CUES}
 
 
@@ -159,7 +170,11 @@ def _depends_on_previous(segments, first: int, last: int) -> bool:
                 break
         if len(beginning) == 8:
             break
+    remaining_count = (len(beginning) >= 3
+                       and tuple(beginning[:2]) in _REMAINING_OPENINGS
+                       and (beginning[2] in _COUNT_WORDS or beginning[2].isdecimal()))
     return bool(beginning and (beginning[0] in _DEPENDENT_STARTS
+                               or remaining_count
                                or any(word in _CORRECTION for word in beginning[:3])))
 
 
