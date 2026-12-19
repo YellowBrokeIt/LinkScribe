@@ -1,0 +1,83 @@
+"""Replay the actual compact synthesis schedule-status defect, not model inference."""
+from copy import deepcopy
+import json
+from pathlib import Path
+
+import enhancements as e
+import pytest
+
+# Actual final inference from run 50417193524, artifact 17280978039.
+CASE = next(case for case in json.loads(
+    (Path(__file__).parent / 'fixtures' / 'summary_quality_cases.json').read_text(encoding='utf-8'))['cases']
+            if case['id'] == 'summary-long-el-photo-archive')
+SOURCE = ('Την ίδια ώρα επιβεβαιώθηκε η αίθουσα ανάγνωσης του συλλόγου για τις 3 Νοεμβρίου στις 17:30. '
+          'Αυτή ήταν η τελική ημερομηνία και ώρα και αντικαθιστούσε την αρχική πρόταση της 26ης Οκτωβρίου.')
+CONFIRMED = SOURCE.split('. ', 1)[0] + '.'
+BAD = 'Συνάντηση για επιβεβαίωση 3 Νοεμβρίου 17:30.'
+ACTUAL = {
+    'summary': ('Συνάντηση για ψηφιακό φωτογραφικό αρχείο αθλητικού συλλόγου με 96 αρχεία από παλιές συλλογές. '
+                'Τελική δημόσια επιλογή 54 εικόνες από 72 διαφορετικές φωτογραφίες. '
+                'Ανώτατο όριο εκτυπώσεων €215, προσφορά €128.40 αρχική εκτίμηση. Συνάντηση 3 Νοεμβρίου 17:30.'),
+    'key_points': ['Ομάδα παραλαμβάνει 96 αρχεία από παλιές συλλογές.',
+                   'Τελική δημόσια επιλογή 54 εικόνες από 72 φωτογραφίες.',
+                   'Ανώτατο όριο εκτυπώσεων €215, προσφορά €128.40 αρχική εκτίμηση.', BAD,
+                   'Στις λεζάντες περιγράφονται στα ελληνικά τα στοιχεία που υποστηρίζονται από την εικόνα.',
+                   'Οι 54 εικόνες έχουν απαιτούμενη άδεια για δημόσια παρουσίαση.',
+                   '6 εικόνες έχουν απόρριψη για δημόσια παρουσίαση.',
+                   '12 εικόνες δεν έχουν ακόμη απάντηση για δημόσια παρουσίαση.'],
+}
+
+
+def test_actual_compact_point_preserves_confirmed_status_and_other_output():
+    turns = deepcopy(CASE['segments'])
+    original = deepcopy(ACTUAL)
+    expected = deepcopy(original)
+    expected['key_points'][3] = CONFIRMED
+    assert any(part['text'].startswith(SOURCE) for part in turns)
+    e._validate_greek_compact_synthesis(original)
+    projected = e._restore_greek_confirmed_schedule_point(turns, original)
+    assert projected == expected
+    assert original == ACTUAL and turns == CASE['segments']
+    e._validate_greek_compact_synthesis(projected)
+    assert e._summary_result(projected, [])['key_points'] == expected['key_points']
+
+
+def response(point=BAD):
+    return {'summary': 'Προγραμματίστηκε η παρουσίαση.', 'key_points': [point]}
+
+
+@pytest.mark.parametrize('point', [BAD, 'Συνάντηση για την επιβεβαίωση στις 3 Νοεμβρίου στις 17:30.'])
+def test_only_complete_source_bound_point(point):
+    assert e._restore_greek_confirmed_schedule_point([{'text': SOURCE}], response(point)) == response(CONFIRMED)
+
+
+@pytest.mark.parametrize('point', [BAD.replace('3 Νοεμβρίου', '4 Νοεμβρίου'), BAD.replace('17:30', '17:31'),
+                                  BAD[:-1] + ';', 'Ίσως ' + BAD, '«' + BAD + '»',
+                                  'Η συνάντηση δεν έγινε στις 3 Νοεμβρίου στις 17:30.',
+                                  BAD[:-1] + ' και ενημέρωση των εθελοντών.'])
+def test_unbound_or_qualified_point_unchanged(point):
+    raw = response(point)
+    assert e._restore_greek_confirmed_schedule_point([{'text': SOURCE}], raw) == raw
+
+
+@pytest.mark.parametrize('turns', [
+    [SOURCE.split('. ', 1)[0] + '.', SOURCE.split('. ', 1)[1]],
+    [SOURCE, SOURCE], ['«' + SOURCE + '»'], ['Αν ισχύει η πρόταση. ' + SOURCE],
+    [SOURCE.replace('26ης Οκτωβρίου', '3 Νοεμβρίου')],
+    [SOURCE.replace('τελική ημερομηνία', 'προσωρινή ημερομηνία')],
+    [SOURCE.replace('17:30', '17:31')],
+    [SOURCE, 'Υπάρχει συνάντηση για την επιβεβαίωση στις 3 Νοεμβρίου στις 17:30.'],
+    [SOURCE.replace('ανάγνωσης του συλλόγου', 'α' * 100)],
+])
+def test_ambiguous_source_or_overlong_projection_unchanged(turns):
+    raw = response()
+    assert e._restore_greek_confirmed_schedule_point([{'text': text} for text in turns], raw) == raw
+
+
+@pytest.mark.parametrize('raw', [
+    {'summary': BAD, 'key_points': [BAD]},
+    {'summary': 'Προγραμματίστηκε η παρουσίαση.', 'key_points': [BAD, BAD]},
+    {'summary': 'Προγραμματίστηκε η παρουσίαση.', 'key_points': [BAD, CONFIRMED]},
+])
+def test_no_duplicate_or_unresolved_prose_projection(raw):
+    assert e._restore_greek_confirmed_schedule_point([{'text': SOURCE}], raw) == raw

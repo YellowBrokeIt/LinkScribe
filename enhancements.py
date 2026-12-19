@@ -5398,6 +5398,8 @@ def summarize_segments(segments: list[dict[str, Any]],
     )
     if compact_mode:
         _validate_greek_compact_synthesis(response)
+        response = _restore_greek_confirmed_schedule_point(segments, response)
+        _validate_greek_compact_synthesis(response)
     result = _summary_result(response, _bounded_summary_chapters(chapters))
     if fact_mode:
         # The inference budget may leave no room for the original contrast or
@@ -6479,6 +6481,68 @@ def _qualified_financial_source_note(excerpt: str, original: str) -> bool:
     return (len(amounts) >= 2 and bool(re.search(
         r"(?<!\w)(?:δεν|δε|ούτε|χωρίς|μην|μη)(?!\w)",
         unicodedata.normalize("NFC", excerpt).casefold())))
+
+
+def _restore_greek_confirmed_schedule_point(segments: list[dict[str, Any]],
+                                           response: dict[str, Any]) -> dict[str, Any]:
+    """Recover a misdescribed confirmation using a complete original sentence.
+
+    A compact synthesis can turn a confirmed venue/date into a meeting *for*
+    confirmation. Bind only the identical calendar date and clock time in one
+    complete key point to a unique, unquoted confirmation immediately followed
+    by an explicit replacement of the earlier proposed date. Never infer that
+    the event occurred, change the date, or replace a legitimate confirmation
+    meeting. The original source sentence is returned verbatim, not paraphrased.
+    """
+    months = (r"Ιανουαρίου|Φεβρουαρίου|Μαρτίου|Απριλίου|Μαΐου|Ιουνίου|"
+              r"Ιουλίου|Αυγούστου|Σεπτεμβρίου|Οκτωβρίου|Νοεμβρίου|Δεκεμβρίου")
+    date = rf"(?:[1-9]|[12][0-9]|3[01]) (?:{months})"
+    clock = r"(?:[01][0-9]|2[0-3]):[0-5][0-9]"
+    source_pattern = re.compile(
+        rf"(?:\A|(?<=[.!?;…])\s+)(?P<sentence>(?:Την ίδια ώρα επιβεβαιώθηκε|Επιβεβαιώθηκε) "
+        rf"(?:η αίθουσα|ο χώρος) [^.!?;…«»“”\"\n,]{{1,100}}? για (?:τις|την) "
+        rf"(?P<date>{date}) στις (?P<clock>{clock})\.)\s+"
+        rf"Αυτή ήταν η (?:τελική|οριστική) ημερομηνία και ώρα και "
+        rf"(?:αντικαθιστούσε|αντικατέστησε) την αρχική πρόταση (?:της|του) "
+        rf"(?P<old>(?:[1-9]|[12][0-9]|3[01])(?:ης|ου)? (?:{months}))\.(?=\s|$)")
+    point_pattern = re.compile(
+        rf"Συνάντηση για (?:την )?επιβεβαίωση (?:(?:τις|την|στις) )?"
+        rf"(?P<date>{date}) (?:στις )?(?P<clock>{clock})\.")
+    turns = [segment["text"] for segment in segments]
+    # A genuine confirmation meeting can coexist with a confirmed schedule.
+    # In that case (or if the prose also asserts it), do not rewrite a point.
+    if any(re.search(r"\bγια (?:την )?επιβεβαίωση\b|\bμε σκοπό την επιβεβαίωση\b", turn, re.I)
+           for turn in turns + [response["summary"]]):
+        return response
+    bindings = []
+    for turn in turns:
+        if re.search(r'[«»“”„‟"‘’]|\b(?:αν|εάν|ίσως|υποθετικ\w*|παράδειγμα)\b', turn, re.I):
+            continue
+        for match in source_pattern.finditer(turn):
+            old = re.sub(r"(?<=\d)(?:ης|ου)(?= )", "", match["old"])
+            if old != match["date"]:
+                bindings.append(match)
+    if len(bindings) != 1:
+        return response
+    bound = bindings[0]
+    sentence = bound["sentence"]
+    # The source sentence must itself fit the unchanged native point ceiling.
+    # No truncation or duplicate points are introduced by this projection.
+    if len(sentence) >= 159:
+        return response
+    points = response["key_points"]
+    matches = [(index, match) for index, point in enumerate(points)
+               if (match := point_pattern.fullmatch(point.strip())) is not None]
+    if len(matches) != 1:
+        return response
+    index, candidate = matches[0]
+    if (candidate["date"] != bound["date"] or candidate["clock"] != bound["clock"]
+            or any(sentence.casefold() == point.strip().casefold()
+                   for i, point in enumerate(points) if i != index)):
+        return response
+    restored = list(points)
+    restored[index] = sentence
+    return {**response, "key_points": restored}
 
 
 def _corrected_schedule_source_note(excerpt: str, original: str) -> bool:
