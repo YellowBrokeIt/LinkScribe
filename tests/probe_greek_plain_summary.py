@@ -8,7 +8,8 @@ from pathlib import Path
 import enhancements as e
 import probe_greek_source_slots as base
 
-PARENT = '76171e516a88cd2b8782e37391c297bf4b57bc16'
+PARENT = 'bc5d1f2592f377f35bbd9c87a0a24055ecb6a3d2'
+PRIOR_ARTIFACT = 17292035638
 SOURCE_SHA = 'e1f957d8ce311f4c79ee482819a84ba27904caccfe3a940be634cc3539cbd012'
 
 
@@ -91,16 +92,31 @@ def validate(case, content):
 def trial(case):
     _, _, prompt, source, _, _ = contract(case)
     # Use the same validated local transport, exact model and request budget.
-    # No JSON grammar; disable thinking explicitly so it cannot consume the budget.
+    # The previous native run emitted analysis in content despite think=False.
+    # Add Qwen3's documented soft switch without changing the source or budget.
     model = e.ollama_settings('summary')[1]
+    if model != 'qwen3:4b':
+        raise ValueError('This trial requires the pinned Qwen3 model.')
+    if '/think' in source or '/no_think' in source:
+        raise ValueError('Source contains a Qwen3 mode marker; do not reinterpret it.')
+    prompt += '\n/no_think'
+    if len(prompt.encode('utf-8')) > 1800:
+        raise ValueError('Trial exceeds existing request bounds.')
     options = {**e.ollama_inference_options(), 'num_predict': 1024}
     body = {'model': model, 'stream': False, 'think': False, 'options': options,
             'messages': [{'role': 'system', 'content': prompt}, {'role': 'user', 'content': source}]}
     try:
         reply = e.local_ollama_json('/api/chat', body, timeout=240)
+        if isinstance(reply, dict) and reply.get('done') is True and reply.get('done_reason') == 'length':
+            raise e.EnhancementError('Plain summary exhausted its unchanged 1024-token generation budget.')
         if not isinstance(reply, dict) or reply.get('done') is not True or reply.get('done_reason') != 'stop':
             raise e.EnhancementError('Plain summary did not complete normally.')
-        return validate(case, reply.get('message', {}).get('content'))
+        message = reply.get('message')
+        if not isinstance(message, dict):
+            raise e.EnhancementError('Plain summary did not return a message.')
+        if message.get('thinking'):
+            raise e.EnhancementError('Non-thinking trial returned a separate thinking field.')
+        return validate(case, message.get('content'))
     finally:
         if not e._unload_phase_model({'model': model}):
             raise e.EnhancementError('Plain summary model cleanup could not be confirmed.')
@@ -115,7 +131,7 @@ def main():
              base.ROOT / 'tests/probe_greek_window_synthesis.py')
     def fingerprint():
         return {str(p.relative_to(base.ROOT)): base.sha(p.read_bytes()) for p in paths}
-    report = {'parent': PARENT, 'prior_artifact_id': 17283992218, 'source_before': fingerprint(),
+    report = {'parent': PARENT, 'prior_artifact_id': PRIOR_ARTIFACT, 'protocol': 'qwen3-explicit-no-think', 'source_before': fingerprint(),
               'semantic_quality': 'unreviewed', 'complete': False, 'cases': [], 'requests': []}
     original = e.local_ollama_json
     def capture(path, payload=None, *, timeout=10):

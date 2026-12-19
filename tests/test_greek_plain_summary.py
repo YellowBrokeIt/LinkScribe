@@ -28,6 +28,8 @@ def test_exact_source_plain_request_and_cleanup(monkeypatch, index):
     path, body, timeout = calls[0]
     assert path == '/api/chat' and timeout == 240
     assert body['messages'][1]['content'] == e._summary_excerpt(group) == source
+    assert body['messages'][0]['content'] == prompt + '\n/no_think'
+    assert len(body['messages'][0]['content'].encode('utf-8')) <= 1800
     assert 'format' not in body and body['think'] is False
     assert body['options'] == {'temperature': 0, 'num_ctx': 8192, 'num_predict': 1024, 'num_thread': 4}
     assert calls[1][2] == 5 and e.is_ollama_control_request(calls[1][1])
@@ -63,7 +65,45 @@ def test_incomplete_or_unclean_response_not_returned(monkeypatch, done, reason, 
         if e.is_ollama_control_request(request):
             return {'done': cleanup, 'done_reason': 'unload'}
         return {'done': done, 'done_reason': reason, 'message': {'content': answer(1)}}
+    monkeypatch.setenv('LINKSCRIBE_OLLAMA_MODEL', 'qwen3:4b')
     monkeypatch.setattr(e, 'local_ollama_json', transport)
     with pytest.raises(e.EnhancementError):
         p.trial(p.base.cases()[1])
     assert len(calls) == 2 and e.is_ollama_control_request(calls[-1])
+
+
+@pytest.mark.parametrize('message, reason, error', [
+    ({'content': 'Analysis only'}, 'length', 'exhausted its unchanged 1024-token'),
+    ({'content': answer(1), 'thinking': 'Analysis'}, 'stop', 'separate thinking field'),
+    (None, 'stop', 'did not return a message'),
+    ({'content': 'Analysis only\n' + answer(1)}, 'stop', 'line protocol'),
+])
+def test_reasoning_or_token_exhaustion_cannot_be_promoted(monkeypatch, message, reason, error):
+    calls = []
+    def transport(path, request, *, timeout):
+        calls.append(request)
+        if e.is_ollama_control_request(request):
+            return {'done': True, 'done_reason': 'unload'}
+        return {'done': True, 'done_reason': reason, 'message': message, 'eval_count': 1024}
+    monkeypatch.setenv('LINKSCRIBE_OLLAMA_MODEL', 'qwen3:4b')
+    monkeypatch.setattr(e, 'local_ollama_json', transport)
+    with pytest.raises(e.EnhancementError, match=error):
+        p.trial(p.base.cases()[1])
+    assert len(calls) == 2 and e.is_ollama_control_request(calls[-1])
+
+
+@pytest.mark.parametrize('marker', ['/think', '/no_think'])
+def test_source_mode_marker_is_not_an_instruction(monkeypatch, marker):
+    case = p.base.cases()[1]
+    case['segments'][0]['text'] += ' ' + marker
+    monkeypatch.setenv('LINKSCRIBE_OLLAMA_MODEL', 'qwen3:4b')
+    monkeypatch.setattr(e, 'local_ollama_json', lambda *args, **kwargs: pytest.fail('unexpected inference'))
+    with pytest.raises(ValueError, match='mode marker'):
+        p.trial(case)
+
+
+def test_wrong_model_not_sent_qwen_control(monkeypatch):
+    monkeypatch.setenv('LINKSCRIBE_OLLAMA_MODEL', 'other-model')
+    monkeypatch.setattr(e, 'local_ollama_json', lambda *args, **kwargs: pytest.fail('unexpected inference'))
+    with pytest.raises(ValueError, match='pinned Qwen3'):
+        p.trial(p.base.cases()[1])
