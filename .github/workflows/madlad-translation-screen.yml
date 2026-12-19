@@ -1,0 +1,64 @@
+name: Focused native MADLAD translation screen
+on:
+  push:
+    branches: [experiment/linkscribe-madlad-ct2-20261219]
+    paths:
+      - '.github/workflows/madlad-translation-screen.yml'
+      - 'tests/probe_madlad_translation.py'
+      - 'tests/test_madlad_translation_probe.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: madlad-screen-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  native-screen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
+      HF_HUB_DISABLE_TELEMETRY: '1'
+      HF_HUB_DISABLE_XET: '1'
+      HF_HUB_DOWNLOAD_TIMEOUT: '120'
+      TOKENIZERS_PARALLELISM: 'false'
+      OMP_NUM_THREADS: '4'
+      OPENBLAS_NUM_THREADS: '4'
+      MKL_NUM_THREADS: '4'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Run isolated adapter controls
+        run: |
+          python -m pip install pytest 'psutil>=5.9,<8'
+          PYTHONPATH=. python -m pytest -q tests/test_madlad_translation_probe.py tests/test_eurollm_translation_probe.py tests/test_translation_evaluation.py tests/test_translation_models.py
+      - name: Install native CPU inference dependencies
+        run: |
+          python -m pip install ctranslate2==4.6.0 transformers==4.51.3 huggingface_hub==0.30.2 sentencepiece==0.2.0
+      - name: Prepare and verify exact public weights
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/linkscribe-madlad"
+          mkdir -p "$work/evidence"
+          PYTHONPATH=. python tests/probe_madlad_translation.py prepare --model-dir "$work/model" --manifest "$work/evidence/model-manifest.json"
+      - name: Run actual local bilingual translation screen offline
+        shell: bash
+        env:
+          HF_HUB_OFFLINE: '1'
+          TRANSFORMERS_OFFLINE: '1'
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/linkscribe-madlad"
+          PYTHONPATH=. python tests/probe_madlad_translation.py run --model-dir "$work/model" --manifest "$work/evidence/model-manifest.json" --output "$work/evidence/translation.json" --evidence "$work/evidence/resource.json" 2>&1 | tee "$work/evidence/native.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linkscribe-madlad-screen-${{ github.sha }}
+          path: ${{ runner.temp }}/linkscribe-madlad/evidence/
+          if-no-files-found: warn
+          retention-days: 30
