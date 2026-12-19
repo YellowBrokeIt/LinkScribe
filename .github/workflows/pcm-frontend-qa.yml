@@ -1,0 +1,38 @@
+name: Bounded PCM frontend QA
+on:
+  push:
+    branches: ['staging/linkscribe-pcm-*']
+    paths:
+      - app.py
+      - tests/test_bounded_audio_decode.py
+      - .github/workflows/pcm-frontend-qa.yml
+      - docs/pcm-spool-memory-2026-12-19/benchmark.py
+permissions:
+  contents: read
+jobs:
+  native-pcm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install ordinary app runtime (no model downloads)
+        run: python -m pip install -r requirements.txt pytest httpx
+      - name: Require actual PyAV and Faster Whisper imports
+        run: python -c 'import av, faster_whisper; print(av.__version__, faster_whisper.__version__)'
+      - name: Compare original native frontend and bounded PCM frontend
+        run: python -m pytest -q tests/test_bounded_audio_decode.py --junitxml=pcm-tests.xml
+      - name: Measure synthetic two-hour PCM buffer
+        run: python docs/pcm-spool-memory-2026-12-19/benchmark.py . | tee pcm-benchmark.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pcm-frontend-${{ github.sha }}
+          path: |
+            pcm-tests.xml
+            pcm-benchmark.json
+          if-no-files-found: warn

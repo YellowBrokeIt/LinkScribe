@@ -794,7 +794,16 @@ def _decode_bounded_audio(path: str, sampling_rate: int = 16000):
     samples = 0
     resampler = av.audio.resampler.AudioResampler(format="s16", layout="mono", rate=sampling_rate)
     fifo = av.audio.fifo.AudioFifo()
-    with io.BytesIO() as raw:
+    # Large recordings must not keep the complete int16 PCM buffer resident
+    # while allocating their float32 waveform. Short recordings stay in RAM;
+    # longer ones use a private, automatically closed temporary spool.
+    pcm_ram_limit = 8 * 1024 * 1024
+    try:
+        spool = tempfile.SpooledTemporaryFile(max_size=pcm_ram_limit, mode="w+b",
+                                             dir=DATA_DIR)
+    except OSError as exc:
+        raise ReadableError("Could not create temporary audio storage. Check available disk space.") from exc
+    with spool as raw:
         def append(frames):
             nonlocal samples
             for frame in frames:
@@ -804,7 +813,15 @@ def _decode_bounded_audio(path: str, sampling_rate: int = 16000):
                 values = frame.to_ndarray()
                 if values.dtype != np.int16 or values.size != frame.samples:
                     raise ValueError("Invalid mono PCM frame")
-                raw.write(values)
+                try:
+                    # Spill before a large write, not after briefly growing the
+                    # in-memory spool beyond its threshold.
+                    if samples * 2 + values.nbytes > pcm_ram_limit:
+                        raw.rollover()
+                    if raw.write(values) != values.nbytes:
+                        raise OSError("Incomplete PCM write")
+                except OSError as exc:
+                    raise ReadableError("Could not write temporary audio storage. Check available disk space.") from exc
                 samples += frame.samples
 
         with av.open(path, mode="r", metadata_errors="ignore") as container:
@@ -827,9 +844,22 @@ def _decode_bounded_audio(path: str, sampling_rate: int = 16000):
         del fifo, resampler
         if not samples:
             raise ValueError("No decodable audio samples")
-        # One float32 allocation; the in-place division avoids another full copy.
-        audio = np.frombuffer(raw.getbuffer(), dtype=np.int16).astype(np.float32)
-        audio /= 32768.0
+        # Allocate the exact final waveform once and convert bounded PCM blocks
+        # using the original signed-int16 to float32 normalization. Read failures
+        # must not expose partially initialized audio to the recognizer.
+        try:
+            raw.seek(0)
+            audio = np.empty(samples, dtype=np.float32)
+            for offset in range(0, samples, 512 * 1024):
+                count = min(512 * 1024, samples - offset)
+                block = raw.read(count * 2)
+                if len(block) != count * 2:
+                    raise OSError("Incomplete PCM read")
+                window = audio[offset:offset + count]
+                window[:] = np.frombuffer(block, dtype=np.int16)
+                window /= 32768.0
+        except OSError as exc:
+            raise ReadableError("Could not read temporary audio storage. Check available disk space.") from exc
     return audio
 
 

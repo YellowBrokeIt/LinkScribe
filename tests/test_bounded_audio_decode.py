@@ -138,3 +138,147 @@ def test_oversized_stream_stops_before_reading_remaining_frames(monkeypatch):
         app._decode_bounded_audio("owned", sampling_rate=4)
     assert overflow.copies == 0
     assert events == ["read", "resample", "closed"]
+
+
+def test_spooled_pcm_is_bit_exact_and_closed(monkeypatch, tmp_path):
+    # Exercise every possible PCM sample value, repeated across multiple read
+    # blocks and past the real spool's in-memory threshold, plus a partial tail.
+    import tempfile
+
+    captured = []
+    make_spool = tempfile.SpooledTemporaryFile
+
+    def tracked_spool(**kwargs):
+        spool = make_spool(**kwargs)
+        captured.append(spool)
+        return spool
+
+    monkeypatch.setattr(app.tempfile, "SpooledTemporaryFile", tracked_spool)
+    monkeypatch.setattr(app, "DATA_DIR", tmp_path)
+    values = np.arange(-32768, 32768, dtype=np.int16)
+    full = Frame(np.tile(values, 65))
+    tail = Frame([-32768, -1, 0, 1, 32767])
+    fake_av(monkeypatch, [Frame([1])], [full], [tail])
+    monkeypatch.setattr(app, "MAX_SECONDS", full.samples + tail.samples)
+    actual = app._decode_bounded_audio("owned", sampling_rate=4)
+    expected = np.concatenate((full.values, tail.values)).astype(np.float32) / 32768.0
+    np.testing.assert_array_equal(actual, expected)
+    assert actual.dtype == np.float32 and actual.flags.c_contiguous
+    assert len(captured) == 1 and captured[0]._rolled and captured[0].closed
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("failure", ["create", "write", "short_write", "seek", "read", "short_read"])
+def test_pcm_spool_failure_does_not_publish_audio(monkeypatch, failure):
+    import io
+
+    captured = []
+
+    class BrokenSpool(io.BytesIO):
+        def write(self, data):
+            if failure == "write":
+                raise OSError("disk full")
+            if failure == "short_write":
+                return 0
+            return super().write(data)
+
+        def seek(self, offset, *args):
+            if failure == "seek":
+                raise OSError("seek failed")
+            return super().seek(offset, *args)
+
+        def read(self, size):
+            if failure == "read":
+                raise OSError("read failed")
+            if failure == "short_read":
+                return b""
+            return super().read(size)
+
+    def make_spool(**kwargs):
+        if failure == "create":
+            raise OSError("disk full")
+        spool = BrokenSpool()
+        captured.append(spool)
+        return spool
+
+    monkeypatch.setattr(app.tempfile, "SpooledTemporaryFile", make_spool)
+    events = fake_av(monkeypatch, [Frame([1])], [Frame([1, 2])])
+    with pytest.raises(app.ReadableError, match="temporary audio storage"):
+        app._decode_bounded_audio("owned", sampling_rate=4)
+    if captured:
+        assert captured[0].closed and events[-1] == "closed"
+
+
+def test_small_pcm_does_not_spill(monkeypatch, tmp_path):
+    captured = []
+    make_spool = app.tempfile.SpooledTemporaryFile
+
+    def tracked_spool(**kwargs):
+        spool = make_spool(**kwargs)
+        captured.append(spool)
+        return spool
+
+    monkeypatch.setattr(app.tempfile, "SpooledTemporaryFile", tracked_spool)
+    monkeypatch.setattr(app, "DATA_DIR", tmp_path)
+    fake_av(monkeypatch, [Frame([1])], [Frame([1, 2])])
+    np.testing.assert_array_equal(app._decode_bounded_audio("owned", sampling_rate=4),
+                                  np.array([1, 2], dtype=np.float32) / 32768.0)
+    assert len(captured) == 1 and not captured[0]._rolled and captured[0].closed
+    assert not list(tmp_path.iterdir())
+
+
+def test_real_pyav_spilled_pcm_matches_existing_frontend(monkeypatch, tmp_path):
+    pytest.importorskip("av")
+    pytest.importorskip("faster_whisper")
+    from faster_whisper.audio import decode_audio
+
+    captured = []
+    make_spool = app.tempfile.SpooledTemporaryFile
+
+    def tracked_spool(**kwargs):
+        spool = make_spool(**kwargs)
+        captured.append(spool)
+        return spool
+
+    path = tmp_path / "owned-long.wav"
+    with wave.open(str(path), "wb") as writer:
+        writer.setnchannels(1)
+        writer.setsampwidth(2)
+        writer.setframerate(16000)
+        block = np.arange(-32768, 32768, dtype="<i2").tobytes()
+        for _ in range(65):
+            writer.writeframesraw(block)
+        writer.writeframes(np.array([1, -2, 32767], dtype="<i2").tobytes())
+    expected = decode_audio(str(path), sampling_rate=16000)
+    monkeypatch.setattr(app.tempfile, "SpooledTemporaryFile", tracked_spool)
+    monkeypatch.setattr(app, "DATA_DIR", tmp_path)
+    actual = app._decode_bounded_audio(str(path), sampling_rate=16000)
+    np.testing.assert_array_equal(actual, expected)
+    assert len(captured) == 1 and captured[0]._rolled and captured[0].closed
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_large_frame_rolls_before_write_and_closes_on_failure(monkeypatch, tmp_path):
+    captured = []
+    make_spool = app.tempfile.SpooledTemporaryFile
+
+    def tracked_spool(**kwargs):
+        spool = make_spool(**kwargs)
+        captured.append(spool)
+
+        def fail_write(values):
+            assert spool._rolled  # the frame must not first enter BytesIO
+            raise OSError("disk full")
+
+        spool.write = fail_write
+        return spool
+
+    monkeypatch.setattr(app.tempfile, "SpooledTemporaryFile", tracked_spool)
+    monkeypatch.setattr(app, "DATA_DIR", tmp_path)
+    full = Frame(np.ones(4 * 1024 * 1024 + 1, dtype=np.int16))
+    fake_av(monkeypatch, [Frame([1])], [full])
+    monkeypatch.setattr(app, "MAX_SECONDS", full.samples)
+    with pytest.raises(app.ReadableError, match="temporary audio storage"):
+        app._decode_bounded_audio("owned", sampling_rate=4)
+    assert len(captured) == 1 and captured[0].closed
+    assert not list(tmp_path.iterdir())
