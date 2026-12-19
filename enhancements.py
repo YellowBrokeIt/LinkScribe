@@ -145,7 +145,7 @@ def translation_backend() -> str:
 def local_ollama_json(path: str, payload: dict[str, Any] | None = None,
                       timeout: float = 1.5) -> Any:
     """Read bounded JSON directly from loopback, with a total I/O deadline."""
-    if path not in {"/api/chat", "/api/tags", "/api/version"}:
+    if path not in {"/api/chat", "/api/tags", "/api/version", "/api/show", "/api/generate"}:
         raise ValueError("Unsupported local Ollama endpoint.")
     url = _ollama_url()
     endpoint = urlsplit(url)

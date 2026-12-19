@@ -1,0 +1,19 @@
+# Qwen3 explicit template experiment — 19 December 2026
+
+Exact staged parent `e4fd5cbf0cddd65f081f8e05e7f0704406a46417`; feature/PR #2 head `3ed4f5cb4874fd69ce597a27cf7de3c66bbf1dfe`. Isolated review branch only.
+
+## Actual failure
+
+[Run 50448323990](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/50448323990), job 155660456191, passed all 23 preflight controls, then failed both actual cases. Downloaded [artifact 17294230584](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/50448323990/artifacts/17294230584) independently matches ZIP SHA256 `72248e9d5ea2c359ec783c21e80abe2931e02087187c8256ec5fb0aa361c7acb`. Both inference calls ended normally at HTTP level but exhausted all 1024 generated tokens with reasoning prose in message.content despite think=false and /no_think. Wall times including cleanup: 218.951 and 238.002 seconds. Both unloads acknowledged. Runtime 0.40.12 and model digest match the pinned values. No partial output admitted.
+
+## Alternative
+
+The [official Qwen3 tokenizer configuration](https://huggingface.co/Qwen/Qwen3-4B/blob/main/tokenizer_config.json) explicitly renders an empty thinking block after the assistant header when enable_thinking=false. [Ollama generate documentation](https://docs.ollama.com/api/generate) documents raw mode as disabling prompt templating. New isolated executable captures the installed model's actual chat template via /api/show, then builds the official no-tool system/user/assistant template explicitly and calls /api/generate with raw=true. Same full source, original plain prompt without the failed soft switch, 1024 generated tokens, 8192 context, four threads, 240-second deadline, exact model and runtime, original plain validation and character ceiling, explicit cleanup. Reject input containing control markers before generation and reject malformed, incomplete, reasoning-bearing or control-bearing output. No change to production summarization strategy or model selection. One-line endpoint allowlist extension in enhancements.py is experimental only and keeps the existing bounded loopback transport unchanged; it is not integrated into PR #2. The old soft-switch probe is retained at its original source identity, and its executable source pin intentionally does not match the experimental transport revision.
+
+## Local verification
+
+Recovered exact feature source ZIP from artifact 17283297021, inner SHA256 c54fedf289fa792fa5b82a39cf8990160918c107dc8de00d91173735b1a572b8. Reconstructed exact staged plain probe from GitHub source; SHA256 09a29f289ff25dea6d5bb8de16a731b684e0e372b12b9b58a92dd742f0a7f016. All six captured source fingerprints match the recovered files before edits. Both actual failed request/unload pairs replay exactly on the previous protocol; the raw trial rejects the same captured exhaustion envelopes and preserves identical source and unload requests. This is negative captured-response replay, not native raw inference.
+
+27 new controls; 84 focused tests passed including real loopback transport checks and prior direct-budget controls. Combined summary/Greek/transport selection: 1003 passed, 1 skipped, 12 subtests passed. The previous plain protocol tests were not part of this local selection because that separate staged file was not in the feature archive; the narrow hosted workflow retains those tests. Tested Git blob identities: enhancements.py 1bf3564fafd9f58bdc1073bb3926077891873149; raw probe fbbb6f77d7ee0948d8ac84f8bb7a171f91392eb0; raw tests 9d66a456040c7e513bbd97a3c1ec90f6f1d9ff2a.
+
+No fresh raw inference, semantic approval or whole-machine resource qualification yet. The narrow workflow captures actual template and raw responses; do not promote if the template trial fails or omits material facts. Existing frozen validation sets and all release requirements unchanged. No gate closed.
