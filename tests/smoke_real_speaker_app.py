@@ -123,7 +123,7 @@ def verify_saved_outputs(client, application, library, identifier, record, run_d
         output = run_dir / f"transcript.{fmt}"
         output.write_bytes(exported.content)
         exports[fmt] = {"path": str(output.resolve()), "sha256": sha(output)}
-    exported_json = json.loads((run_dir / "transcript.json").read_text())
+    exported_json = json.loads((run_dir / "transcript.json").read_text(encoding="utf-8"))
     assert exported_json["processing_metadata"] == record["processing_metadata"]
     assert exported_json["segments"] == record["segments"]
     optional = report["enhancement_exports"] = {}

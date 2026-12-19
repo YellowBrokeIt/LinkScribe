@@ -100,6 +100,17 @@ def test_saved_job_retains_source_after_labelled_echo(monkeypatch, tmp_path):
     assert record["segments"] == original and record["translations"] == {}
     assert any("added language label" in warning for warning in job.warnings)
     assert record["processing_metadata"]["warnings"] == job.warnings
+    # Exercise the Windows CP1252 default observed in the hosted failure,
+    # even when this test runs under a UTF-8 locale on Linux or macOS.
+    from pathlib import Path
+    read_text = Path.read_text
+
+    def legacy_locale_read(path, *args, **kwargs):
+        if path == tmp_path / "transcript.json" and not args and kwargs.get("encoding") is None:
+            kwargs["encoding"] = "cp1252"
+        return read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", legacy_locale_read)
     report = {"complete": False}
     with TestClient(app.app) as client:
         with pytest.raises(AssertionError, match="Missing requested enhancements: translation"):
