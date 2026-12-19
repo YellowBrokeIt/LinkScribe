@@ -15,6 +15,8 @@ from unittest.mock import patch
 import enhancements as app
 import evaluate_translation_quality as qa
 from smoke_full_local_workflow import file_sha
+import madlad_sentence_units
+import marian_translation
 
 REPO = 'Nextcloud-AI/madlad400-3b-mt-ct2-int8'
 REV = 'aa32bbdeba7880eff2096ec044cb155a340a9400'
@@ -159,16 +161,12 @@ def experiment(engine, tokenizer, model_identity):
     def fragment(text, source, target, profile):
         if profile != 'madlad-experiment' or active is None:
             raise ValueError('Missing isolated native evaluation context.')
-        translated = []
-        length = 0
-        for part in pieces(tokenizer, text, target):
-            core = part.strip()
-            if core:
-                before = part[:len(part) - len(part.lstrip())]
-                after = part[len(part.rstrip()):]
-                part = before + translate_one(engine, tokenizer, core, target, *active) + after
-            length = app._append_translation_part(translated, length, part)
-        return ''.join(translated)
+        if CONTROL.search(text):
+            raise app.EnhancementError('Unsupported literal model control token in source.')
+        return madlad_sentence_units.translate_sentence_fragments(
+            tokenizer, text, source, target, pieces,
+            lambda core, language: translate_one(engine, tokenizer, core, language, *active),
+            app._append_translation_part)
 
     with ExitStack() as stack:
         for module, name, value in ((app, 'translation_backend', lambda: 'ollama'),
@@ -184,7 +182,8 @@ def run(directory, manifest, output, evidence):
     if sys.platform != 'linux' or output.exists() or evidence.exists() or output.resolve() == evidence.resolve():
         raise ValueError('Require Linux and distinct new report paths.')
     import resource
-    paths = (Path(app.__file__), Path(qa.__file__), Path(__file__), qa.DEFAULT_CORPUS)
+    paths = (Path(app.__file__), Path(qa.__file__), Path(__file__), qa.DEFAULT_CORPUS,
+             Path(madlad_sentence_units.__file__), Path(marian_translation.__file__))
     fingerprints = lambda: {p.name: file_sha(p) for p in paths}
     result = {'complete': False, 'passed': False, 'semantic_quality': 'unreviewed',
               'whole_machine_fit_approved': False, 'source_before': fingerprints(),

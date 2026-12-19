@@ -6,6 +6,8 @@ on:
       - '.github/workflows/madlad-translation-screen.yml'
       - 'tests/probe_madlad_translation.py'
       - 'tests/test_madlad_translation_probe.py'
+      - 'tests/madlad_sentence_units.py'
+      - 'tests/test_madlad_sentence_units.py'
   workflow_dispatch:
 permissions:
   contents: read
@@ -35,7 +37,7 @@ jobs:
       - name: Run isolated adapter controls
         run: |
           python -m pip install pytest 'psutil>=5.9,<8'
-          PYTHONPATH=. python -m pytest -q tests/test_madlad_translation_probe.py tests/test_eurollm_translation_probe.py tests/test_translation_evaluation.py tests/test_translation_models.py
+          PYTHONPATH=. python -m pytest -q tests/test_madlad_sentence_units.py tests/test_madlad_translation_probe.py tests/test_eurollm_translation_probe.py tests/test_translation_evaluation.py tests/test_translation_models.py
       - name: Install native CPU inference dependencies
         run: |
           python -m pip install ctranslate2==4.6.0 transformers==4.51.3 huggingface_hub==0.30.2 sentencepiece==0.2.0
