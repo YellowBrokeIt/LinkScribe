@@ -58,9 +58,12 @@ def validate(plan_path):
     plan = json.loads(Path(plan_path).read_text(encoding="utf-8"))
     case_id, speaker_count, clip_count, fixture_digest = fixture_contract(plan)
     require(plan["attempts"] == 1 and plan["model_execution_hosted_only"] is True, "Wrong execution scope")
+    mismatches = []
     for item in plan["source_files"]:
         source = common.repo_file(item["path"])
-        require(sha(source) == item["sha256"], "Frozen source changed: " + item["path"])
+        if sha(source) != item["sha256"]:
+            mismatches.append(item["path"])
+    require(not mismatches, "Frozen source changed: " + ", ".join(mismatches))
     require(plan["fixture"]["sha256"] == fixture_digest, "Original speaker fixture changed")
     require(plan["fixture"]["filename"] == case_id + ".wav", "Unexpected fixture output path")
     require(len(plan["fixture"]["sources"]) == clip_count and len(plan["fixture"]["reference_intervals"]) == clip_count,
@@ -507,6 +510,8 @@ def main():
     except Exception as exc:
         write_json(args.evidence / (args.action + "-failure.json"), {"action": args.action,
             "type": type(exc).__name__, "message": str(exc), "model_execution_not_claimed": True})
+        if args.action == "validate":
+            print(f"Speaker preflight failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
 
 
