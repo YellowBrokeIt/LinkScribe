@@ -11,6 +11,7 @@ import json
 import math
 import re
 import struct
+import tempfile
 import zipfile
 import zlib
 from typing import Any, BinaryIO
@@ -62,7 +63,7 @@ def _text(value: Any, limit: int) -> bool:
     return True
 
 
-def _load_json(payload: bytes | str) -> Any:
+def _strict_json_decoder() -> json.JSONDecoder:
     def reject_constant(_value: str) -> Any:
         raise BackupError("Backup JSON contains a non-finite number.")
 
@@ -80,11 +81,16 @@ def _load_json(payload: bytes | str) -> Any:
             result[key] = value
         return result
 
+    # Reject non-finite numbers and duplicate keys at every decoded level.
+    return json.JSONDecoder(parse_constant=reject_constant, parse_float=finite_float,
+                            object_pairs_hook=unique_object)
+
+
+def _load_json(payload: bytes | str) -> Any:
     try:
-        # JSON's NaN/Infinity extensions and overflowing exponents can poison
-        # later exports even when they occur in otherwise unused metadata.
-        return json.loads(payload, parse_constant=reject_constant, parse_float=finite_float,
-                          object_pairs_hook=unique_object)
+        if isinstance(payload, bytes):
+            payload = payload.decode(json.detect_encoding(payload), "surrogatepass")
+        return _strict_json_decoder().decode(payload)
     except BackupError:
         raise
     except (UnicodeDecodeError, ValueError, RecursionError) as exc:
@@ -362,6 +368,116 @@ def _read_bounded_zip_member(archive: zipfile.ZipFile, info: zipfile.ZipInfo,
         return output.getvalue()
 
 
+_JSON_WHITESPACE = re.compile(r"[ \t\r\n]*")
+
+
+def _stage_restore_records(text: str, manifest: dict, staging: BinaryIO) -> tuple[int, str]:
+    """Validate one record at a time into a private, disposable SQL-parameter spool.
+
+    Use the standard strict decoder for each value; handle only the document's
+    outer object and records array here. This avoids a full decoded object tree
+    and a second in-memory list of serialized SQL rows. The caller checks the
+    ZIP length, CRC and SHA-256 first. No library connection is opened here.
+    """
+    decoder = _strict_json_decoder()
+    position = count = 0
+    fields: dict[str, Any] = {}
+    seen: set[str] = set()
+    ids: set[str] = set()
+    digest = hashlib.sha256()
+
+    def peek() -> str:
+        nonlocal position
+        position = _JSON_WHITESPACE.match(text, position).end()
+        return text[position:position + 1]
+
+    def consume(character: str) -> None:
+        nonlocal position
+        if peek() != character:
+            raise BackupError("Backup contains invalid JSON.")
+        position += 1
+
+    def value() -> Any:
+        nonlocal position
+        peek()
+        item, position = decoder.raw_decode(text, position)
+        return item
+
+    try:
+        consume("{")
+        if peek() != "}":
+            while True:
+                if peek() != '"':
+                    raise BackupError("Backup contains invalid JSON.")
+                key = value()
+                if key in seen:
+                    raise BackupError("Backup JSON contains duplicate object keys.")
+                seen.add(key)
+                consume(":")
+                if key == "records":
+                    consume("[")
+                    if peek() != "]":
+                        while True:
+                            if count >= MAX_RECORDS:
+                                raise BackupError("Backup contains too many records.")
+                            record = value()
+                            if (manifest["version"] == 1 and isinstance(record, dict)
+                                    and record.get("highlights") is not None):
+                                raise BackupError("Source highlights require a version 2 backup.")
+                            row = _validated_record(record)
+                            if row[0] in ids:
+                                raise BackupError("Backup contains duplicate transcript IDs.")
+                            ids.add(row[0])
+                            encoded = _encode(row) + b"\n"
+                            if staging.write(encoded) != len(encoded):
+                                raise OSError("Incomplete temporary backup write.")
+                            digest.update(encoded)
+                            count += 1
+                            del record, row
+                            if peek() != ",":
+                                break
+                            consume(",")
+                    consume("]")
+                else:
+                    # Unknown fields remain syntactically and numerically
+                    # validated, but do not become retained objects.
+                    item = value()
+                    if key in {"format", "version"}:
+                        fields[key] = item
+                    del item
+                if peek() != ",":
+                    break
+                consume(",")
+        consume("}")
+        if peek():
+            raise BackupError("Backup contains invalid JSON.")
+    except BackupError:
+        raise
+    except (ValueError, UnicodeError, RecursionError) as exc:
+        raise BackupError("Backup contains invalid JSON.") from exc
+    if (fields.get("format") != FORMAT or type(fields.get("version")) is not int
+            or fields["version"] != manifest["version"] or "records" not in seen
+            or count != manifest["records"]):
+        raise BackupError("Backup manifest does not match its records.")
+    return count, digest.hexdigest()
+
+
+def _staged_rows(staging: BinaryIO, count: int, expected_digest: str):
+    """Verify the complete spool inside the single insertion transaction."""
+    digest = hashlib.sha256()
+    try:
+        for _ in range(count):
+            line = staging.readline()
+            if not line.endswith(b"\n"):
+                raise ValueError("Incomplete staged row.")
+            digest.update(line)
+            yield json.loads(line)
+        if staging.read(1) or digest.hexdigest() != expected_digest:
+            raise ValueError("Staged backup content changed.")
+    except (OSError, ValueError, UnicodeError) as exc:
+        raise BackupError("Could not read validated temporary backup data. No records were changed.") from exc
+
+
 def restore_backup_file(archive_file: BinaryIO) -> dict[str, int]:
     """Restore a seekable binary archive without copying or closing the input."""
     try:
@@ -398,35 +514,34 @@ def restore_backup_file(archive_file: BinaryIO) -> dict[str, int]:
             type(manifest.get("records")) is not int or
             hashlib.sha256(payload).hexdigest() != manifest.get("sha256")):
         raise BackupError("Backup format or checksum is invalid.")
-    data = _load_json(payload)
-    del payload
-    if (not isinstance(data, dict) or data.get("format") != FORMAT or
-            type(data.get("version")) is not int or data["version"] != manifest["version"] or
-            not isinstance(data.get("records"), list) or
-            len(data["records"]) != manifest.get("records")):
-        raise BackupError("Backup manifest does not match its records.")
-    if len(data["records"]) > MAX_RECORDS:
+    if manifest["records"] > MAX_RECORDS:
         raise BackupError("Backup contains too many records.")
-    if data["version"] == 1 and any(isinstance(record, dict) and record.get("highlights") is not None
-                                     for record in data["records"]):
-        raise BackupError("Source highlights require a version 2 backup.")
-    # Reuse the decoded list, releasing each JSON record as it becomes SQL
-    # parameters. Keep every validation before opening the write transaction.
-    parsed = data.pop("records")
-    del data
-    for index in range(len(parsed)):
-        parsed[index] = _validated_record(parsed[index])
-    ids = [row[0] for row in parsed]
-    if len(set(ids)) != len(ids):
-        raise BackupError("Backup contains duplicate transcript IDs.")
-    conn = library._connect()
     try:
-        with conn:
-            before = conn.total_changes
-            conn.executemany("""INSERT OR IGNORE INTO transcripts
-              (id,source,title,language,method,segments,plain_text,translations,summary,processing_metadata,highlights,created_at,updated_at)
-              VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""", parsed)
-            inserted = conn.total_changes - before
-    finally:
-        conn.close()
-    return {"total": len(parsed), "imported": inserted, "already_present": len(parsed) - inserted}
+        text = payload.decode(json.detect_encoding(payload), "surrogatepass")
+    except UnicodeError as exc:
+        raise BackupError("Backup contains invalid JSON.") from exc
+    del payload
+    # The file contains only validated SQL parameters, never executable input.
+    # TemporaryFile owns cleanup on success and all exception paths.
+    try:
+        staging = tempfile.TemporaryFile(mode="w+b")
+    except OSError as exc:
+        raise BackupError("Could not create temporary storage for backup restore. No records were changed.") from exc
+    with staging:
+        try:
+            count, staged_digest = _stage_restore_records(text, manifest, staging)
+            del text
+            staging.seek(0)
+        except OSError as exc:
+            raise BackupError("Could not stage backup records in temporary storage. No records were changed.") from exc
+        conn = library._connect()
+        try:
+            with conn:
+                before = conn.total_changes
+                conn.executemany("""INSERT OR IGNORE INTO transcripts
+                  (id,source,title,language,method,segments,plain_text,translations,summary,processing_metadata,highlights,created_at,updated_at)
+                  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""", _staged_rows(staging, count, staged_digest))
+                inserted = conn.total_changes - before
+        finally:
+            conn.close()
+    return {"total": count, "imported": inserted, "already_present": count - inserted}
