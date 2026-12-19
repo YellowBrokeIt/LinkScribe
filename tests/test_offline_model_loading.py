@@ -78,3 +78,25 @@ def test_offline_cuda_options_are_preserved(runtime, monkeypatch):
     monkeypatch.setenv("LINKSCRIBE_DEVICE", "CUDA")
     app._whisper_model("large-v3-turbo")
     assert calls == [("large-v3-turbo", {"device": "cuda", "compute_type": "float16", "local_files_only": True})]
+
+
+def test_missing_online_snapshot_has_actionable_error_and_can_retry(runtime):
+    calls, results = runtime
+    failure = MissingSnapshot('private network or cache location')
+    results.append(failure)
+    with pytest.raises(app.ReadableError, match=r'selected speech model \(tiny\).*unavailable') as caught:
+        app._whisper_model('tiny')
+    assert caught.value.__cause__ is failure
+    assert 'private' not in str(caught.value)
+    assert app._whisper_model.cache_info().currsize == 0
+    assert app._whisper_model('tiny') is not None
+    assert calls == [('tiny', {'device': 'cpu', 'compute_type': 'int8'})] * 2
+
+
+def test_other_online_failure_is_not_mislabeled(runtime):
+    _, results = runtime
+    failure = RuntimeError('invalid native weights')
+    results.append(failure)
+    with pytest.raises(RuntimeError) as caught:
+        app._whisper_model('tiny')
+    assert caught.value is failure

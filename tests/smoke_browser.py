@@ -152,7 +152,7 @@ def run(args) -> int:
 
     def start_server():
         nonlocal server
-        command = [args.server_python or sys.executable, str(Path(__file__).resolve()),
+        command = [args.server_python or sys.executable, "-u", str(Path(__file__).resolve()),
                    "--serve", str(data_root), "--asr", args.asr]
         server = subprocess.Popen(command, cwd=data_root, stdout=log, stderr=subprocess.STDOUT,
                                   env={**os.environ, "PYTHONPATH": str(ROOT)})
@@ -354,7 +354,13 @@ def run(args) -> int:
                     assert sent.value.status == 200, sent.value.text()
                     job_id = sent.value.json()["id"]
                     shot("upload-processing")
-                    expect(page.locator("#status-title")).to_have_text("Transcript created", timeout=240000)
+                    terminal = page.locator("#status-title")
+                    expect(terminal).to_have_text(re.compile(r"^(Transcript created|Unable to transcribe)$"), timeout=240000)
+                    if terminal.inner_text() != "Transcript created":
+                        status = context.request.get(BASE_URL + "/api/jobs/" + job_id)
+                        detail = status.json() if status.status == 200 else {}
+                        raise AssertionError(f"Actual upload failed for job {job_id}: "
+                                             f"{detail.get('error') or page.locator('#status-detail').inner_text()}")
                 finally:
                     page.remove_listener("request", listener)
                 expect(page.locator("#results")).to_be_visible()

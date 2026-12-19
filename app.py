@@ -496,7 +496,7 @@ def _guarded_worker(job_id: str, worker, *args: Any) -> None:
         _set(job_id, status="error", stage="Unable to transcribe", error=str(exc), finished_at=time.time())
     except Exception as exc:
         # Keep internal traceback and secrets out of the public response.
-        print(f"[LinkScribe] Job {job_id} failed: {type(exc).__name__}: {exc}")
+        print(f"[LinkScribe] Job {job_id} failed: {type(exc).__name__}: {exc}", flush=True)
         _set(job_id, status="error", stage="Unable to transcribe", error="Processing failed. Check the terminal for details, or try an uploaded file.", finished_at=time.time())
     finally:
         # Keep the save-before-cleanup recovery boundary. A cleanup failure
@@ -766,7 +766,17 @@ def _whisper_model(size: str):
                 f"The selected speech model ({size}) is not cached for offline use. "
                 "Prepare it online first, or select an already cached model and upload again."
             ) from exc
-    return WhisperModel(size, device=device, compute_type=compute_type)
+    try:
+        return WhisperModel(size, device=device, compute_type=compute_type)
+    except Exception as exc:
+        # Import only on failure; a successful normal model load is unchanged.
+        from huggingface_hub.errors import LocalEntryNotFoundError
+        if not isinstance(exc, LocalEntryNotFoundError):
+            raise
+        raise ReadableError(
+            f"The selected speech model ({size}) is unavailable locally and could not be retrieved. "
+            "Check network access to the model host or prepare the model using the setup tools, then retry."
+        ) from exc
 
 
 def _bounded_asr_interval(start: Any, end: Any, duration: float) -> tuple[float, float]:
