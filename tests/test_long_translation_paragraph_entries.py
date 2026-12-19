@@ -143,7 +143,7 @@ def test_copied_long_paragraph_batch_changes_retry_protocol(monkeypatch, outcome
     assert calls[-1]['response_schema'] == calls[-2]['response_schema']
 
 
-@pytest.mark.parametrize('outcome', ['success', 'split_reply', 'wrong_number'])
+@pytest.mark.parametrize('outcome', ['success', 'split_reply', 'wrong_number', 'moved_number', 'wrong_permission'])
 def test_dense_paragraph_retry_isolates_source(monkeypatch, outcome):
     # Actual parent 76233bb, translation artifact 16021256741: the last
     # ordinary request copied both English paragraphs; the raw retry returned
@@ -162,17 +162,33 @@ def test_dense_paragraph_retry_isolates_source(monkeypatch, outcome):
 
     def reply(payload):
         calls.append(deepcopy(payload))
-        assert payload['response_schema']['properties']['translations']['maxItems'] == 1
         wire = payload['messages'][1]['content']
+        items = json.loads(wire.split('JSON input: ', 1)[1])
+        schema = payload['response_schema']['properties']['translations']
         if len(calls) == 8:
-            assert wire == originals[-2]
-            assert 'μία πλήρης παράγραφος' in payload['messages'][0]['content']
+            # The permission-aware recovery now frames the copied paragraph
+            # in one request. Preserve its exact sentences and numeric roles.
+            parts = [part + '.' for part in originals[-2][:-1].split('. ')]
+            assert len(parts) == 4
+            assert [item['id'] for item in items] == list(range(4))
+            assert [item['text'] for item in items] == parts
+            assert ' '.join(parts) == originals[-2]
+            assert schema['minItems'] == schema['maxItems'] == 4
+            assert len(wire.split('JSON input: ', 1)[1].encode()) <= ai.MAX_JSON_TRANSLATION_INPUT_BYTES
+            assert 'είχε δοθεί ενώ είχε μόνο ζητηθεί' in payload['messages'][0]['content']
             if outcome == 'split_reply':
                 return {'translations': actual_split}
+            translated = [part + '.' for part in expected[-2][:-1].split('. ')]
+            assert len(translated) == 4
             if outcome == 'wrong_number':
-                return {'translations': [expected[-2].replace('14', '15')]}
-            return {'translations': [expected[-2]]}
-        items = json.loads(wire.split('JSON input: ', 1)[1])
+                translated[1] = translated[1].replace('14', '15')
+            if outcome == 'moved_number':
+                translated[1] = translated[1].replace('14 Ιουνίου, όχι για τις 4 Ιουνίου', 'τον Ιούνιο')
+                translated[2] = translated[2][:-1] + ' στις 14 Ιουνίου, όχι στις 4 Ιουνίου.'
+            if outcome == 'wrong_permission':
+                translated[-1] = translated[-1].replace('ενώ αυτή είχε απλώς ζητηθεί', 'ότι αυτή είχε απλώς ζητηθεί')
+            return {'translations': translated}
+        assert schema['minItems'] == schema['maxItems'] == 1
         assert len(items) == 1
         assert len(ai._translation_json([items[0]['text']]).encode()) <= 1000
         text = items[0]['text']
@@ -190,7 +206,10 @@ def test_dense_paragraph_retry_isolates_source(monkeypatch, outcome):
         assert len(calls) == 9
         assert originals[-1].replace('LA-27', '[[LSREF_A]]') in calls[-1]['messages'][1]['content']
     else:
-        with pytest.raises(ai.EnhancementError, match='expected number|numeric value'):
+        match = {'split_reply': 'did not return complete sentences',
+                 'wrong_number': 'numeric value', 'moved_number': 'numeric value',
+                 'wrong_permission': 'permission'}[outcome]
+        with pytest.raises(ai.EnhancementError, match=match):
             ai.translate_segments(source, 'el', 'en')
         assert len(calls) == 8
     assert source == before

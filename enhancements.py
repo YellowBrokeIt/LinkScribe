@@ -2415,12 +2415,23 @@ _PERMISSION_CONTRAST_EL = re.compile(
     r"δεν\s+ειχε|δεν\s+εχει|δεν\s+δοθηκε|χωρι[σς])\b")
 
 
+# A qualifier such as "only" does not repair the malformed connection
+# "permission had been granted that it had only been requested". Restrict
+# this rejection to adjacent explicit passive grant/request clauses, not
+# legitimate contrasts or free-standing pending-status paraphrases.
+_PERMISSION_MALFORMED_JOIN_EL = re.compile(
+    r"\b(?:ειχε|εχει)\s+δοθει(?:\s+(?:η\s+)?αδεια)?\s+οτι\s+"
+    r"(?:(?:αυτη|η\s+αδεια)\s+)?(?:ειχε|εχει)\s+"
+    r"(?:μονο|απλω[σς]|μοναχα|απλα)\s+(?:ζητηθει|αιτηθει)\b")
+
+
 def _has_requested_permission_contrast_el(text):
     # Keep decimal points and common abbreviations inside a sentence. Greek
     # question marks and newlines are boundaries, not evidence of contrast.
     sentences = re.split(r"(?<!\d)[.!](?=\s|$)|[;;]\s*|\n+", text)
     return any(_REQUEST_OR_PENDING_EL.search(sentence)
                and _PERMISSION_CONTRAST_EL.search(sentence)
+               and not _PERMISSION_MALFORMED_JOIN_EL.search(sentence)
                for sentence in sentences)
 
 
