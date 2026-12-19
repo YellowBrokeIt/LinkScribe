@@ -40,6 +40,29 @@ def test_source_binding_accepts_its_view_and_rejects_changed_code_without_model_
         qa.validate(plan_path)
 
 
+
+def test_preflight_reports_all_stale_source_bindings(tmp_path, monkeypatch, capsys):
+    plan = protocol()
+    plan["source_files"] = []
+    for name in ("first.py", "second.py", "unchanged.py"):
+        path = tmp_path / name
+        path.write_text("original", encoding="utf-8")
+        plan["source_files"].append({"path": name, "sha256": qa.sha(path)})
+        if name != "unchanged.py":
+            path.write_text("changed", encoding="utf-8")
+    plan_path = tmp_path / "plan.json"
+    plan_path.write_text(json.dumps(plan), encoding="utf-8")
+    evidence = tmp_path / "evidence"
+    monkeypatch.setattr(qa.common, "ROOT", tmp_path)
+    monkeypatch.setattr(sys, "argv", ["qa", "--action", "validate", "--plan", str(plan_path),
+                                      "--evidence", str(evidence)])
+    assert qa.main() == 1
+    message = "Frozen source changed: first.py, second.py"
+    assert message in capsys.readouterr().err
+    assert json.loads((evidence / "validate-failure.json").read_text(encoding="utf-8"))["message"] == message
+    assert not (evidence / "preflight.json").exists()
+
+
 def test_original_fixture_hash_and_annotations_match_retained_preexisting_evidence():
     plan = protocol()
     docs = Path(__file__).resolve().parents[1] / "docs/speaker-evaluation-2026-11-26"
