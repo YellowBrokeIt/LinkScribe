@@ -193,3 +193,30 @@ def test_spool_integrity_failure_rolls_back_even_after_first_row(monkeypatch, de
         backup.restore_backup(archive(payload([record(), record('b' * 32)]).encode(), 2))
     assert staged.closed
     assert library.get('a' * 32) is None and library.get('b' * 32) is None
+
+
+@pytest.mark.parametrize('bad_line', [
+    b'null\n', b'[]\n', b'{}\n',
+    b'[' + b'null,' * 12 + b'null]\n',
+    b'[' + b'[],' * 12 + b'[]]\n',
+    b'["' + b'\\ud800' + b'",' + b'"x",' * 10 + b'1.0,2.0]\n',
+    b'[' + b'"x",' * 11 + b'1e9999,2.0]\n',
+    b'[' + b'"x",' * 11 + b'9223372036854775808,2.0]\n',
+], ids=['null', 'empty-array', 'object', 'null-bindings', 'nested-bindings',
+        'unpaired-surrogate', 'nonfinite-time', 'overflow-binding'])
+def test_spool_malformed_binding_returns_backup_error(monkeypatch, bad_line):
+    class Damaged(io.BytesIO):
+        def seek(self, offset, *args):
+            if offset == 0:
+                first, _ = self.getvalue().splitlines(keepends=True)
+                super().seek(0)
+                super().truncate(0)
+                super().write(first + bad_line)
+            return super().seek(offset, *args)
+
+    staged = Damaged()
+    monkeypatch.setattr(backup.tempfile, 'TemporaryFile', lambda **kwargs: staged)
+    with pytest.raises(backup.BackupError, match='No records were changed'):
+        backup.restore_backup(archive(payload([record(), record('b' * 32)]).encode(), 2))
+    assert staged.closed
+    assert library.get('a' * 32) is None and library.get('b' * 32) is None

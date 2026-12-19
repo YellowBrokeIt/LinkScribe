@@ -471,10 +471,24 @@ def _staged_rows(staging: BinaryIO, count: int, expected_digest: str):
             if not line.endswith(b"\n"):
                 raise ValueError("Incomplete staged row.")
             digest.update(line)
-            yield json.loads(line)
+            row = json.loads(line)
+            # A damaged spool may still contain syntactically valid JSON.
+            # Check its binding shape before passing it to SQLite, where a
+            # malformed value could raise an unrelated, unhandled exception.
+            if not isinstance(row, list) or len(row) != 13:
+                raise ValueError("Invalid staged row shape.")
+            for index, value in enumerate(row[:11]):
+                if value is None and index in {8, 10}:
+                    continue
+                if not isinstance(value, str):
+                    raise ValueError("Invalid staged text binding.")
+                value.encode("utf-8")
+            if any(type(value) is not float or not math.isfinite(value) for value in row[11:]):
+                raise ValueError("Invalid staged timestamp binding.")
+            yield row
         if staging.read(1) or digest.hexdigest() != expected_digest:
             raise ValueError("Staged backup content changed.")
-    except (OSError, ValueError, UnicodeError) as exc:
+    except (OSError, ValueError, UnicodeError, RecursionError) as exc:
         raise BackupError("Could not read validated temporary backup data. No records were changed.") from exc
 
 
