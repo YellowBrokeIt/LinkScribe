@@ -7382,7 +7382,12 @@ def _speaker_alignment(segments: list[dict[str, Any]], raw_turns: list[dict[str,
         ranked = sorted(amounts, key=lambda label: (-amounts[label], label))
         winner = ranked[0] if ranked else None
         speech = duration(observed)
-        mixed = len(ranked) > 1 and amounts[ranked[1]] > 0.25
+        # Absolute tolerance alone mislabels short fully overlapping words.
+        # Take the union of all competing known voices and also bound its
+        # share of observed speech, without double-counting overlap.
+        competing = duration([interval for label, intervals in by_label.items()
+                              if label != winner for interval in intervals]) if len(ranked) > 1 else 0.0
+        mixed = competing > 0.25 or (speech > 0 and competing / speech > 0.15 + 1e-12)
         if (winner is None or mixed or speech <= 0 or
                 amounts[winner] / speech < 0.85 or amounts[winner] / (end - start) < 0.50):
             winner = None
@@ -7505,6 +7510,7 @@ def assign_speakers(audio_path: Path, segments: list[dict[str, Any]], *,
                                "alignment": {"minimum_segment_coverage": 0.50,
                                              "minimum_observed_speech_share": 0.85,
                                              "secondary_voice_tolerance_seconds": 0.25,
+                                             "secondary_voice_tolerance_observed_speech_share": 0.15,
                                              "segments_with_validated_word_times": timed_segments}},
                   "warnings": warnings}
     return {"segments": labeled, "warnings": warnings, "provenance": provenance} if include_report else labeled
