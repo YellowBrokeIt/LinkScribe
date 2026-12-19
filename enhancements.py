@@ -4950,6 +4950,8 @@ def summarize_segments(segments: list[dict[str, Any]],
         chapter = {"start": chunks[0][0]["start"],
                    "title": _summary_title(response, source)}
         result = _summary_result(response, [chapter])
+        if source == "el":
+            _reject_greek_unscoped_permission(segments, result)
         # A full copy of a substantial source is not a condensed summary.
         # Ignore only casing and whitespace; allow shorter extractive summaries
         # and brief statements whose exact wording is already concise.
@@ -5401,6 +5403,8 @@ def summarize_segments(segments: list[dict[str, Any]],
         response = _restore_greek_confirmed_schedule_point(segments, response)
         _validate_greek_compact_synthesis(response)
     result = _summary_result(response, _bounded_summary_chapters(chapters))
+    if source == "el":
+        _reject_greek_unscoped_permission(segments, result)
     if fact_mode:
         # The inference budget may leave no room for the original contrast or
         # its explicit qualification. Retain bounded, separately labelled
@@ -6019,6 +6023,57 @@ def _summary_result_schema(*, include_chapter: bool = False) -> dict[str, Any]:
         properties["chapter_title"] = {"type": "string", "minLength": 1}
     return {"type": "object", "properties": properties,
             "required": list(properties), "additionalProperties": False}
+
+
+def _reject_greek_unscoped_permission(segments, result):
+    """Reject an explicitly scoped image permission presented as unrestricted.
+
+    Bind the count to a concrete source sentence, not to generated notes or
+    a quoted example. This narrow admission check is not a license classifier.
+    A scoped output, a different count, or ambiguous source stays untouched.
+    """
+    noun = r"(?:εικόνες|φωτογραφίες)"
+    scope = r"(?:τη|την) συγκεκριμένη (?:δημόσια )?παρουσίαση"
+    binding = re.compile(
+        rf"(?:^|[,;]\s+)\s*(?P<count>[0-9]{{1,6}}) (?:{noun} )?"
+        rf"(?:είχαν|έχουν|έλαβαν) (?:την )?(?:απαιτούμενη )?άδεια (?:μόνο )?για {scope}(?:\.|$)",
+        re.IGNORECASE,
+    )
+    # Only use a quantified image group with explicitly bounded presentation
+    # permission. The bare number form needs its image antecedent in that sentence.
+    counts = set()
+    source_sentences = []
+    for segment in segments:
+        for sentence in re.split(r"(?<=[.!?;])\s+", unicodedata.normalize("NFC", segment["text"])):
+            sentence = " ".join(sentence.split())
+            if re.search(r'[«»“”"?;]|\b(?:αν|εάν|ίσως|μήπως)\b', sentence, re.IGNORECASE):
+                continue
+            source_sentences.append(sentence)
+            if re.search(rf"\b{noun}\b", sentence, re.IGNORECASE):
+                counts.update(match["count"] for match in binding.finditer(sentence))
+    if not counts:
+        return
+    unscoped = re.compile(
+        rf"\b(?P<count>[0-9]{{1,6}}) {noun} (?:με |έχουν |είχαν )ελεύθερη χρήση"
+        r"(?=\s*(?:[,!.]|$))", re.IGNORECASE,
+    )
+    # If the source itself contains this unqualified claim, the evidence is
+    # conflicting. Do not decide which permission is current using this guard.
+    for sentence in source_sentences:
+        counts.difference_update(match["count"] for match in unscoped.finditer(sentence))
+    if not counts:
+        return
+    for text in [result["summary"], *result["key_points"]]:
+        for sentence in re.split(r"(?<=[.!?;])\s+", unicodedata.normalize("NFC", text)):
+            sentence = " ".join(sentence.split())
+            if re.search(r'[«»“”"?;]|\b(?:δεν|δε|όχι|χωρίς|αν|εάν|ίσως|μήπως|μόνο)\b', sentence, re.IGNORECASE):
+                continue
+            # A following qualification in the same sentence is ambiguous;
+            # leave it for semantic review rather than rejecting a valid scope.
+            if re.search(r"\bγια (?:τη|την|δημόσια|συγκεκριμένη)\b", sentence, re.IGNORECASE):
+                continue
+            if any(match["count"] in counts for match in unscoped.finditer(sentence)):
+                raise EnhancementError("Ollama described presentation-specific permission as unrestricted use.")
 
 
 def _greek_status_text(value: str) -> str:
