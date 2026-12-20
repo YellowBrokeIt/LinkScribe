@@ -2574,6 +2574,40 @@ _PERMISSION_MALFORMED_JOIN_EL = re.compile(
     r"(?:μονο|απλω[σς]|μοναχα|απλα)\s+(?:ζητηθει|αιτηθει)\b")
 
 
+# A native permission-frame recovery translated detecting an already missing
+# paragraph as preventing its omission. Keep this explicit purpose relation
+# distinct; this is a narrow conflict guard, not a general Greek quality check.
+_NOT_GO_UNNOTICED_EN = re.compile(r"\b(?:will|would|should|could|must|can)\s+not\s+go\s+unnoticed\b")
+_NEGATED_OMISSION_EL = re.compile(
+    r"\b(?:δεν|μην|μη)\s+(?:θα\s+)?(?:παραλειπ\w*|παραλειψ\w*|παραλειφ\w*|παραληφ\w*)\b")
+_NOTICING_EL = re.compile(
+    r"\b(?:απαρατηρητ\w*|παρατηρ\w*|αντιληπ\w*|αντιλαμβαν\w*|εντοπ\w*|"
+    r"διαπιστω\w*|διαφυγ\w*|ξεφυγ\w*|προσεχ\w*|προσεξ\w*|προσοχ\w*|"
+    r"καταλαβ\w*|καταλαβαιν\w*|ανιχνευ\w*|αντιληφ\w*)\b")
+_DENSE_NOTICING_GUIDANCE = (
+    "Not go unnoticed means that an existing problem will be noticed or detected "
+    "(να μην περάσει απαρατήρητο / να εντοπιστεί), not that the problem will be prevented. "
+    "Keep the detection purpose and its subject. ")
+_DENSE_READING_GUIDANCE = (
+    "For a person who reads something again, preserve the active reading action and its tense "
+    "(διαβάζω / ξαναδιαβάζω), not a passive verb. ")
+
+
+def _dense_permission_frame_guidance(parts):
+    normalized = [_normalized_duration_text(part) for part in parts]
+    return ((_DENSE_NOTICING_GUIDANCE if any(_NOT_GO_UNNOTICED_EN.search(part) for part in normalized) else "")
+            + (_DENSE_READING_GUIDANCE if any(re.search(r"\bread\b[^.!?;\n]{1,60}\bagain\b", part)
+                                             for part in normalized) else ""))
+
+
+def _dense_permission_frame_conflict(original, result):
+    before = _normalized_duration_text(original)
+    after = _normalized_duration_text(result)
+    return bool(_NOT_GO_UNNOTICED_EN.search(before)
+                and _NEGATED_OMISSION_EL.search(after)
+                and not _NOTICING_EL.search(after))
+
+
 def _has_requested_permission_contrast_el(text):
     # Keep decimal points and common abbreviations inside a sentence. Greek
     # question marks and newlines are boundaries, not evidence of contrast.
@@ -4319,6 +4353,7 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                            if any(_counted_object_value(part) is not None for part in parts)
                            else "")
                         + _color_retry_lexicon(parts, source, target) + numeric_guidance
+                        + (_dense_permission_frame_guidance(parts) if permission_frame is not None else "")
                         + ("Κάθε στοιχείο μόνο η ελληνική μετάφραση, χωρίς το αγγλικό πρωτότυπο, "
                            "id, text ή βέλη αντιστοίχισης. " if greek_lead else "")
                         + "Return only a JSON translations array of strings in source order. "
@@ -4343,6 +4378,10 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                 if permission_frame is not None:
                     for part, reply in zip(parts, replies):
                         _translation_result([{"text": part}], [{"text": reply}], source, target)
+                        if _dense_permission_frame_conflict(part, reply):
+                            raise EnhancementError(
+                                "The translation changed noticing a missing item into preventing its omission. "
+                                "It was not saved as a completed translation; the original transcript remains available.")
                 _translation_result([{"text": part} for part in parts],
                                     [{"text": reply} for reply in replies], source, target)
                 joined = replies[0].strip()

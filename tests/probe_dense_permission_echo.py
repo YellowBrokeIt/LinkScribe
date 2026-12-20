@@ -15,6 +15,13 @@ PARENT = '6d05a999326e0f8853d86f8304adc3c2e786990f'
 MODEL = '359d7dd4bcdab3d86b87d73ac27966f4dbb9f5efdfcc75d34a8764a09474fae7'
 HINT = ('Κάθε στοιχείο μόνο η ελληνική μετάφραση, χωρίς το αγγλικό πρωτότυπο, '
         'id, text ή βέλη αντιστοίχισης. ')
+NOTICE_HINT = (
+    'Not go unnoticed means that an existing problem will be noticed or detected '
+    '(να μην περάσει απαρατήρητο / να εντοπιστεί), not that the problem will be prevented. '
+    'Keep the detection purpose and its subject. ')
+READ_HINT = (
+    'For a person who reads something again, preserve the active reading action and its tense '
+    '(διαβάζω / ξαναδιαβάζω), not a passive verb. ')
 PREFIX = "[0-9 ,.'’«(–—-]*"
 OLD_PREFIX = r'(?:[^"\\Α-Ωα-ωΆΈΉΊΌΎΏάέήίόύώϊϋΐΰΪΫ.\r\n…][.]?)*'
 
@@ -44,10 +51,14 @@ def verify_request(payload, original):
     spec = prior['format']['properties']['translations']['items']
     if message['content'].count(HINT) != 1 or spec['pattern'].count(PREFIX) != 1:
         raise ValueError('Expected exactly one new hint and grammar prefix')
+    for hint in (NOTICE_HINT, READ_HINT):
+        if message['content'].count(hint) != 1:
+            raise ValueError('Expected exactly one contextual meaning hint')
+        message['content'] = message['content'].replace(hint, '')
     message['content'] = message['content'].replace(HINT, '')
     spec['pattern'] = spec['pattern'].replace(PREFIX, OLD_PREFIX)
     if prior != original:
-        raise ValueError('Candidate differs from the exact captured request beyond the two intended changes')
+        raise ValueError('Candidate differs from the exact captured request beyond the intended hints and grammar prefix')
 
 
 def run_probe(case, report, checkpoint):
