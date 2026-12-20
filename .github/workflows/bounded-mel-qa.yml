@@ -1,0 +1,60 @@
+name: Bounded Mel frontend trial
+on:
+  push:
+    branches: ['review/linkscribe-bounded-mel-*']
+    paths:
+      - docs/bounded-mel-2026-12-20/**
+      - .github/workflows/bounded-mel-qa.yml
+permissions:
+  contents: read
+concurrency:
+  group: bounded-mel-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  frontend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      HF_HUB_OFFLINE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install exact failed-run frontend versions, no model download
+        run: |
+          python -m pip install 'faster-whisper==1.2.1' 'numpy==2.4.6' pytest
+          python -c "from faster_whisper.feature_extractor import FeatureExtractor"
+      - name: Native parity and isolated resource measurements
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/mel-evidence"
+          git rev-parse HEAD | tee "$RUNNER_TEMP/mel-evidence/head.txt"
+          cd docs/bounded-mel-2026-12-20
+          python -m pytest -q -rs test_bounded_mel.py | tee "$RUNNER_TEMP/mel-evidence/pytest.log"
+          python benchmark_bounded_mel.py baseline 600 --save "$RUNNER_TEMP/baseline.npy" | tee "$RUNNER_TEMP/mel-evidence/baseline.json"
+          python benchmark_bounded_mel.py bounded 600 --save "$RUNNER_TEMP/bounded.npy" | tee "$RUNNER_TEMP/mel-evidence/bounded.json"
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          import numpy as np
+          root = Path(os.environ['RUNNER_TEMP'])
+          a = np.load(root / 'baseline.npy', allow_pickle=False)
+          b = np.load(root / 'bounded.npy', allow_pickle=False)
+          report = {'shape_equal': a.shape == b.shape, 'bitwise_equal': bool(np.array_equal(a,b)),
+                    'max_abs_error': float(np.max(np.abs(a-b)))}
+          (root / 'mel-evidence/parity.json').write_text(json.dumps(report, indent=2))
+          print(report)
+          np.testing.assert_allclose(a,b,rtol=0,atol=2e-6)
+          PY
+          python benchmark_bounded_mel.py bounded 7200 | tee "$RUNNER_TEMP/mel-evidence/two-hour.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bounded-mel-${{ github.sha }}
+          path: ${{ runner.temp }}/mel-evidence/
+          if-no-files-found: warn
