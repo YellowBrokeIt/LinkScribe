@@ -58,3 +58,40 @@ def test_comparison_requires_both_languages_and_same_app():
     a, b = reports()
     del b['cases']['el']
     assert not compare(a, b)['screen_pass']
+
+
+def test_pure_qa_helpers_import_without_posix_resource(monkeypatch, tmp_path):
+    import builtins
+    import importlib.util
+    from pathlib import Path
+
+    original_import = builtins.__import__
+
+    def without_resource(name, *args, **kwargs):
+        if name == 'resource':
+            raise ModuleNotFoundError("No module named 'resource'", name=name)
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, '__import__', without_resource)
+    spec = importlib.util.spec_from_file_location('portable_asr_qa', Path(__file__).with_name('smoke_real_asr_quality.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    target = tmp_path / 'report.json'
+    module.checkpoint(target, {'text': 'Ελληνικά'})
+    assert 'Ελληνικά' in target.read_text(encoding='utf-8')
+    assert len(module.sha256(target)) == 64
+    assert module.word_edits('ένα δύο', 'ένα')['deletions'] == 1
+
+
+def test_fixture_preparation_does_not_depend_on_platform_encoding(monkeypatch, tmp_path):
+    from pathlib import Path
+
+    original_read = Path.read_text
+
+    def non_utf8_default(self, encoding=None, *args, **kwargs):
+        return original_read(self, encoding or 'cp1252', *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'read_text', non_utf8_default)
+    result = prepare(tmp_path / 'audio')
+    assert any('\u0370' <= ch <= '\u03ff' for ch in result['el']['reference'])
+    assert result['el']['decoded_sha256'] == 'f83ce9d2b46881519dc762a6abf4a03c0fc9b1a8cbe03ef5c2fa44f46b0f1fd3'

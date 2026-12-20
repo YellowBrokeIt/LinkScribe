@@ -29,7 +29,6 @@ import os
 from pathlib import Path
 import platform
 import re
-import resource
 import sqlite3
 import subprocess
 import sys
@@ -164,6 +163,8 @@ def check_exports(client, identifier: str, record: dict, duration: float, output
 
 def run_case(client, application, library, case: dict, manifest_dir: Path, run_dir: Path,
              model_override: str | None, language_mode: str, timeout: float) -> dict:
+    import resource  # native RSS measurement is POSIX-only
+
     audio_path = (manifest_dir / case["audio_file"]).resolve()
     assert sha256(audio_path) == case["audio_sha256"], "Audio fingerprint changed"
     media = media_details(audio_path)
@@ -246,6 +247,8 @@ def run_case(client, application, library, case: dict, manifest_dir: Path, run_d
 
 
 def main() -> int:
+    import resource  # require real native RSS measurement before executing QA
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)

@@ -1,0 +1,29 @@
+name: Windows native QA helper portability
+on:
+  push:
+    branches: ['review/linkscribe-mel-windows-import-20261220']
+    paths:
+      - tests/smoke_real_asr_quality.py
+      - tests/qa_bounded_mel_speech.py
+      - tests/test_bounded_mel_speech.py
+      - .github/workflows/mel-windows-import.yml
+permissions:
+  contents: read
+concurrency:
+  group: mel-windows-import-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  portable:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    env:
+      PYTHONUTF8: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install 'numpy==2.4.6' pytest
+      - run: python -m pytest -q tests/test_bounded_mel_speech.py

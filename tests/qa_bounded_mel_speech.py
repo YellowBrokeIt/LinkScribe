@@ -26,8 +26,8 @@ def digest(samples):
 
 def prepare(work):
     work.mkdir(parents=True, exist_ok=True)
-    fixtures = json.loads(FIXTURES.read_text())
-    retained = json.loads((RETAINED / 'input-preparation.json').read_text())
+    fixtures = json.loads(FIXTURES.read_text(encoding='utf-8'))
+    retained = json.loads((RETAINED / 'input-preparation.json').read_text(encoding='utf-8'))
     cases = {entry['id']: entry for entry in retained['cases']}
     assert len(cases) == len(fixtures['cases']) == 8
     report = {}
@@ -68,7 +68,7 @@ def run(work, output, variant):
     import ctranslate2
     import app
     assert os.environ.get('HF_HUB_OFFLINE') == '1' and os.environ.get('LINKSCRIBE_DEVICE') == 'cpu'
-    manifest = json.loads((work / 'inputs.json').read_text())
+    manifest = json.loads((work / 'inputs.json').read_text(encoding='utf-8'))
     model = app._whisper_model('small')
     assert isinstance(model.feature_extractor, app._BoundedWhisperFrontend)
     if variant == 'baseline':
@@ -141,7 +141,7 @@ def main():
     if args.phase == 'prepare':
         prepare(args.work)
     elif args.phase == 'compare':
-        a, b = [json.loads((args.output / (name + '.json')).read_text()) for name in ('baseline', 'candidate')]
+        a, b = [json.loads((args.output / (name + '.json')).read_text(encoding='utf-8')) for name in ('baseline', 'candidate')]
         result = compare(a, b)
         checkpoint(args.output / 'comparison.json', result)
         return 0 if result['screen_pass'] else 1
