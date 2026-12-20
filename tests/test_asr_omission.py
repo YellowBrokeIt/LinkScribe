@@ -1,0 +1,45 @@
+import copy
+
+import pytest
+from qa_asr_omission import RATE, VARIANTS, summarize, windows
+
+
+def test_known_windows_cover_every_sample_without_overlap():
+    spec = {'samples': RATE * 9, 'clips': [
+        {'start_sample': 0, 'end_sample': 2 * RATE},
+        {'start_sample': 4 * RATE, 'end_sample': 7 * RATE}]}
+    assert windows(spec) == '0.000000,3.000000,3.000000,9.000000'
+
+
+def test_reject_overlapping_fixture_intervals():
+    with pytest.raises(AssertionError):
+        windows({'samples': 10, 'clips': [{'end_sample': 6}, {'start_sample': 5}]})
+
+
+def reports():
+    case = {'source_sha256': 'x', 'decoded': [1], 'language': 'en', 'bounded': [2],
+            'elapsed_seconds': 3, 'word_edits': {'word_errors': 4, 'deletions': 3,
+            'insertions': 1, 'substitutions': 0}}
+    base = {'seed': 173, 'app_sha256': 'app', 'cases': {'en': case,
+            'el': {**case, 'language': 'el'}}, 'controls': {'noise': {'segments': []},
+            'silence': {'error': 'no speech'}}}
+    return {v: {**copy.deepcopy(base), 'experiment': v} for v in VARIANTS}
+
+
+def test_summary_retains_failures_without_claiming_quality():
+    data = reports()
+    data['no_skip']['controls']['noise'] = {'segments': [{'text': 'hallucination'}]}
+    result = summarize(data)
+    assert result['diagnostic_only'] is True
+    assert result['variants']['no_skip']['controls']['noise']['segments']
+    assert result['variants']['baseline']['cases']['el']['word_errors'] == 4
+    assert 'screen_pass' not in result
+
+
+@pytest.mark.parametrize('field,value', [('source_sha256', 'other'), ('decoded', []),
+                                        ('language', 'fr'), ('bounded', [])])
+def test_summary_rejects_noncomparable_inputs(field, value):
+    data = reports()
+    data['no_skip']['cases']['en'][field] = value
+    with pytest.raises(AssertionError):
+        summarize(data)
