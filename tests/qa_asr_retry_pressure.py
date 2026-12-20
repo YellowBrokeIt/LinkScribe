@@ -15,6 +15,10 @@ import wave
 
 import numpy as np
 
+ROOT = Path(__file__).resolve().parents[1]
+# Direct execution from tests/ under systemd does not include the repository root.
+sys.path.insert(0, str(ROOT))
+
 RATE = 16000
 SEED = 173
 FILLER = ('The community archive records ordinary conversations. People describe their work, '
@@ -83,12 +87,22 @@ def prepare(work):
     checkpoint(work / 'inputs.json', manifest)
 
 
-def run(work, output, variant):
+def worker_imports():
     import resource
     import ctranslate2
     import app
     from qa_bounded_mel_speech import digest
     from smoke_real_asr_quality import sha256, checkpoint, word_edits
+    if Path(app.__file__).resolve() != ROOT / 'app.py':
+        raise RuntimeError('Worker imported an unexpected application module')
+    for name in ('_whisper_model', '_decode_bounded_audio', '_recognize', 'ReadableError'):
+        if not callable(getattr(app, name, None)):
+            raise RuntimeError(f'Worker application is missing {name}')
+    return resource, ctranslate2, app, digest, sha256, checkpoint, word_edits
+
+
+def run(work, output, variant):
+    resource, ctranslate2, app, digest, sha256, checkpoint, word_edits = worker_imports()
     assert os.environ.get('HF_HUB_OFFLINE') == '1' and os.environ.get('LINKSCRIBE_DEVICE') == 'cpu'
     manifest = json.loads((work / 'inputs.json').read_text(encoding='utf-8'))
     engine = app._whisper_model('small')
@@ -142,6 +156,10 @@ def run(work, output, variant):
 
 
 if __name__ == '__main__':
+    if sys.argv[1:] == ['preflight']:
+        worker_imports()
+        print('Native worker imports verified from checkout')
+        raise SystemExit(0)
     phase, work, *rest = sys.argv[1:]
     if phase == 'prepare':
         prepare(Path(work))
