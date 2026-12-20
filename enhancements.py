@@ -1825,6 +1825,75 @@ def _check_translation_folder_objects(cores, translated, source, target):
         )
 
 
+# Explicit physical storage boxes are not arrays or banks of equipment.
+# Reject only the observed positive substitution, not an absent preferred noun.
+_STORAGE_BOX_EN = re.compile(r"\bstorage\s+box(?:es)?\b")
+_ARRAY_CONTEXT_EN = re.compile(r"\b(?:array|arrays|bank|banks|cluster|clusters|battery|batteries|stack|stacks|set|sets|group|groups|series|assembly|assemblies)\b")
+_ARRAY_EL = re.compile(r"\bσυστοιχι(?:α|ασ|εσ|ων)\b")
+_BOX_EL = re.compile(r"\b(?:κουτι(?:ου|α|ων)?|κιβωτι(?:ο|ου|α|ων)|δοχει(?:ο|ου|α|ων)|θηκ(?:η|ησ|εσ|ων))\b")
+
+
+def _check_translation_storage_box(segments, results, source, target):
+    if (source, target) != ("en", "el"):
+        return
+    for before, after in zip(segments, results):
+        a, b = (_normalized_duration_text(item["text"]) for item in (before, after))
+        if (_STORAGE_BOX_EN.search(a) and not _ARRAY_CONTEXT_EN.search(a)
+                and _ARRAY_EL.search(b) and not _BOX_EL.search(b)):
+            raise EnhancementError(
+                "The translation changed a storage box into an array or equipment bank. "
+                "It was not saved as a completed translation; the original transcript remains available."
+            )
+
+
+# Explicit numeric enumeration is not a speech act. Match only a positive
+# substitution with the same quantity in an aligned sentence, not the absence
+# of a preferred Greek word. Other clauses may legitimately describe speech.
+_COUNTED_OBJECT_EN = re.compile(
+    r"\bcounted\s+([0-9]+)\s+(?!(?:as|among|of|out|or|and)\b)"
+    r"(?:[a-z][a-z'-]*\s+){0,3}[a-z][a-z'-]*s\b")
+_SPEECH_CONTEXT_EN = re.compile(
+    r"\b(?:say|says|said|saying|tell|tells|told|telling|speak|speaks|spoke|spoken|speaking|"
+    r"mention\w*|report\w*|stat(?:e|es|ed|ing)|read\w*|recit\w*|quot\w*|call\w*|"
+    r"announc\w*|declar\w*|list\w*|utter\w*|repeat\w*)\b")
+_SPOKEN_COUNT_EL = re.compile(
+    r"\b(?:ελεγε|ελεγα|ελεγεσ|ελεγαν|λεγαμε|λεγατε|ειπε|ειπα|ειπεσ|ειπαν|ειπαμε|ειπατε|λεει|λενε)"
+    r"\s+([0-9]+)\s+\w")
+_ENUMERATION_EL = re.compile(r"\b(?:μετρ|μετρη|καταμετρ|απαριθμ|αριθμ|υπολογ|καταγραφ|κατεγραψ)\w*")
+_COUNTED_OBJECT_GUIDANCE = (
+    "Counting objects means μέτρησε or καταμέτρησε, not έλεγε or είπε. "
+    "Keep the counted quantity attached to the counted objects. ")
+
+
+def _counted_object_value(text):
+    value = _normalized_duration_text(text)
+    if _SPEECH_CONTEXT_EN.search(value) or re.search(r'["“”«»]', value):
+        return None
+    matches = _COUNTED_OBJECT_EN.findall(value)
+    return matches[0] if len(matches) == 1 else None
+
+
+def _check_translation_counted_objects(segments, results, source, target):
+    if (source, target) != ("en", "el"):
+        return
+    for before, after in zip(segments, results):
+        originals = re.split(r"(?<=[.!?])\s+", before["text"].strip())
+        translations = re.split(r"(?<=[.!?])\s+", after["text"].strip())
+        if len(originals) != len(translations):
+            continue
+        for original, translation in zip(originals, translations):
+            count = _counted_object_value(original)
+            if count is None:
+                continue
+            translated = _normalized_duration_text(translation)
+            if (count in _SPOKEN_COUNT_EL.findall(translated)
+                    and not _ENUMERATION_EL.search(translated)):
+                raise EnhancementError(
+                    "The translation changed counting objects into a speech act. "
+                    "It was not saved as a completed translation; the original transcript remains available."
+                )
+
+
 # An explicit completed main-clause action is not a decision to perform it.
 # Limit the evidence to a small verb inventory, a simple source subject at
 # sentence start, and a matching target decision + subjunctive. Do not infer
@@ -2186,6 +2255,8 @@ def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, 
     _check_translation_monetary_donation(segments, results, source, target)
     _check_translation_publication_postponement([item["text"] for item in segments],
                                                [item["text"] for item in results], source, target)
+    _check_translation_storage_box(segments, results, source, target)
+    _check_translation_counted_objects(segments, results, source, target)
     return results
 
 
@@ -4190,9 +4261,19 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                     r"(?:(?:[.]?[^.\r\n…])*[.]?[^. \t\r\n…])?[.]$"
                 )
                 maximum = max(160, 3 * max(map(len, parts)) + 32)
+                # Native schema-to-grammar converters may treat a negated
+                # character class as raw JSON-string characters. A literal
+                # quote/backslash could then absorb a closing delimiter and
+                # subsequent commentary while still searching for Greek text.
+                # This frame admits unquoted prose. Exclude both characters
+                # from native classes when no source backslash needs preserving;
+                # keep the independent decoded-text validator unchanged.
+                native_pattern = (ending_pattern.replace("[^", r'[^"\\')
+                                  if all("\\" not in part for part in parts)
+                                  else ending_pattern)
                 framed_schema = {**schema, "properties": {"translations": {
                     **schema["properties"]["translations"],
-                    "items": {"type": "string", "pattern": ending_pattern, "maxLength": maximum},
+                    "items": {"type": "string", "pattern": native_pattern, "maxLength": maximum},
                     "minItems": len(parts), "maxItems": len(parts),
                 }}}
                 # Preserve all other source-specific hints, but do not prime
@@ -4215,6 +4296,13 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                            "Recorded interviews are ηχογραφημένες συνεντεύξεις; recordings of speech are ηχογραφήσεις. "
                            "Preserve the distinction between audio, written materials and the people speaking. ")
                         + framed_context + weekday_hint
+                        + ("A physical storage box is κουτί αποθήκευσης or κιβώτιο αποθήκευσης. "
+                           "Keep the container distinct from its contents and any label. "
+                           if any(_STORAGE_BOX_EN.search(_normalized_duration_text(part)) for part in parts)
+                           else "")
+                        + (_COUNTED_OBJECT_GUIDANCE
+                           if any(_counted_object_value(part) is not None for part in parts)
+                           else "")
                         + _color_retry_lexicon(parts, source, target) + numeric_guidance
                         + "Return only a JSON translations array of strings in source order. "
                           "Write one complete translated sentence per entry, without commentary, repetition "
