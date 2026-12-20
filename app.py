@@ -746,6 +746,101 @@ def _check_uploaded_duration(path: Path) -> None:
         raise ReadableError("Cannot open this media file. Try MP3, MP4, WAV or WebM.") from exc
 
 
+# Use the inspected native frontend only for long recordings. The normal
+# short-file path and unsupported dependency versions remain untouched.
+_BOUNDED_MEL_MIN_SAMPLES = 20 * 60 * 16000
+
+
+def _bounded_whisper_mel(extractor, waveform, padding=160, *, block_frames=4096):
+    """Keep the original frame grid and global log-Mel normalization.
+
+    This candidate supports the existing 400/160 frontend only. It delegates
+    the FFT to the supplied extractor and never splits recognition itself.
+    """
+    import numpy as np
+
+    if (waveform.ndim != 1 or waveform.dtype != np.float32 or
+            extractor.n_fft != 400 or extractor.hop_length != 160 or
+            type(padding) is not int or padding < 0 or
+            type(block_frames) is not int or not 1 <= block_frames <= 8192):
+        raise ValueError('Unsupported bounded frontend configuration')
+    fft, hop = extractor.n_fft, extractor.hop_length
+    half = fft // 2
+    total = waveform.size + padding
+    if total <= half or total // hop == 0:
+        return extractor(waveform, padding=padding)
+    frames = total // hop  # native centered STFT discards its last frame
+    result = np.empty((extractor.mel_filters.shape[0], frames), dtype=np.float32)
+    window = np.hanning(fft + 1)[:-1].astype(np.float32)
+    for first in range(0, frames, block_frames):
+        stop = min(first + block_frames, frames)
+        left = first * hop - half
+        right = (stop - 1) * hop - half + fft
+        if 0 <= left and right <= waveform.size:
+            block = waveform[left:right]
+        else:
+            # Reflect at the ends of the zero-padded input, not at each block.
+            indices = np.arange(left, right, dtype=np.int64)
+            indices = np.where(indices < 0, -indices, indices)
+            indices = np.where(indices >= total, 2 * total - 2 - indices, indices)
+            block = np.zeros(indices.size, dtype=np.float32)
+            real = indices < waveform.size
+            block[real] = waveform[indices[real]]
+        spectrum = extractor.stft(block, fft, hop, window=window,
+                                  center=False, return_complex=True).astype(np.complex64)
+        magnitude = np.abs(spectrum) ** 2
+        mel = extractor.mel_filters @ magnitude
+        result[:, first:stop] = np.log10(np.clip(mel, a_min=1e-10, a_max=None))
+    # The dynamic-range floor must be based on the entire recording.
+    np.maximum(result, result.max() - 8.0, out=result)
+    result += 4.0
+    result /= 4.0
+    return result
+
+
+class _BoundedWhisperFrontend:
+    def __init__(self, base):
+        self._base = base
+
+    def __getattr__(self, name):
+        return getattr(self._base, name)
+
+    def __call__(self, waveform, padding=160, chunk_length=None):
+        import numpy as np
+
+        if (chunk_length is not None or not isinstance(waveform, np.ndarray)
+                or waveform.ndim != 1 or waveform.dtype != np.float32
+                or waveform.size < _BOUNDED_MEL_MIN_SAMPLES
+                or type(padding) is not int or padding < 0):
+            return self._base(waveform, padding=padding, chunk_length=chunk_length)
+        print("[LinkScribe] Bounded long-audio frontend started.", flush=True)
+        features = _bounded_whisper_mel(self._base, waveform, padding)
+        print("[LinkScribe] Bounded long-audio frontend completed.", flush=True)
+        return features
+
+
+def _with_bounded_whisper_frontend(engine):
+    # The supported version's public constructor and private feature-grid
+    # behavior were checked against its actual native NumPy frontend. Do not
+    # silently assume the same contract for other dependency versions.
+    from importlib.metadata import PackageNotFoundError, version
+    import numpy as np
+
+    try:
+        if version("faster-whisper") != "1.2.1":
+            return engine
+        from faster_whisper.feature_extractor import FeatureExtractor
+    except (PackageNotFoundError, ImportError):
+        return engine
+    extractor = getattr(engine, "feature_extractor", None)
+    if (type(extractor) is FeatureExtractor and extractor.n_fft == 400
+            and extractor.hop_length == 160 and extractor.sampling_rate == 16000
+            and extractor.mel_filters.dtype == np.float32
+            and extractor.mel_filters.shape in {(80, 201), (128, 201)}):
+        engine.feature_extractor = _BoundedWhisperFrontend(extractor)
+    return engine
+
+
 @lru_cache(maxsize=1)
 def _whisper_model(size: str):
     import onnxruntime
@@ -760,14 +855,16 @@ def _whisper_model(size: str):
     if os.getenv("HF_HUB_OFFLINE", "").upper() in {"1", "ON", "YES", "TRUE"}:
         from huggingface_hub.errors import LocalEntryNotFoundError
         try:
-            return WhisperModel(size, device=device, compute_type=compute_type, local_files_only=True)
+            return _with_bounded_whisper_frontend(
+                WhisperModel(size, device=device, compute_type=compute_type, local_files_only=True))
         except LocalEntryNotFoundError as exc:
             raise ReadableError(
                 f"The selected speech model ({size}) is not cached for offline use. "
                 "Prepare it online first, or select an already cached model and upload again."
             ) from exc
     try:
-        return WhisperModel(size, device=device, compute_type=compute_type)
+        return _with_bounded_whisper_frontend(
+            WhisperModel(size, device=device, compute_type=compute_type))
     except Exception as exc:
         # Import only on failure; a successful normal model load is unchanged.
         from huggingface_hub.errors import LocalEntryNotFoundError

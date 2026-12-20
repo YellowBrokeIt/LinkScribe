@@ -9,6 +9,7 @@ import argparse
 import inspect
 import io
 import json
+import logging
 import math
 import os
 from pathlib import Path
@@ -35,7 +36,7 @@ CAP = 7838314496  # 7.3 GiB rounded down to a 4 KiB page; includes charged cache
 RSS_CAP = 6144 * 1024**2
 SOURCES = ('app.py', 'asr_timing.py', 'library.py', 'library_backup.py', 'batch_store.py',
            'enhancements.py', 'source_highlights.py', 'tests/smoke_real_asr_quality.py',
-           'tests/qa_long_upload.py', 'tests/test_long_upload_qa.py', 'requirements.txt',
+           'tests/qa_long_upload.py', 'tests/test_long_upload_qa.py', 'tests/test_bounded_whisper_frontend.py', 'requirements.txt',
            'docs/speaker-current-head-2026-12-11/hosted-plan.json', '.github/workflows/long-upload-qa.yml')
 
 
@@ -173,6 +174,9 @@ def app_phase(work, evidence, restart=False):
     from fastapi.testclient import TestClient
     import app
     import library
+    # Actual native seek logs distinguish frontend allocation from inference.
+    logging.basicConfig(level=logging.INFO, format='%(asctime)s %(name)s %(levelname)s %(message)s')
+    logging.getLogger('faster_whisper').setLevel(logging.DEBUG)
     app.DATA_DIR = work / 'jobs'
     app.DATA_DIR.mkdir(exist_ok=True)
     library.DB_FILE = work / 'library.sqlite3'
@@ -197,12 +201,19 @@ def app_phase(work, evidence, restart=False):
             submitted = checked_response(client.post('/api/upload', files={'file': ('owned.flac', stream, 'audio/flac')},
                                                      data={'consent': 'true', 'language': 'en'})).json()
         identifier = submitted['id']
-        deadline = time.monotonic() + 1500
+        started = time.monotonic()
+        deadline = started + 1500
+        last_snapshot = started - 30
         while True:
             job = checked_response(client.get('/api/jobs/' + identifier)).json()
             if job['status'] in {'done', 'error'}:
                 break
-            if time.monotonic() >= deadline:
+            now = time.monotonic()
+            if now - last_snapshot >= 30 or now >= deadline:
+                checkpoint(evidence / 'last-job.json', {'elapsed_seconds': now - started,
+                           'status': job['status'], 'stage': job['stage']})
+                last_snapshot = now
+            if now >= deadline:
                 raise TimeoutError('Long native recognition did not complete within 1500 seconds')
             time.sleep(1)
         checkpoint(evidence / 'job.json', job)
@@ -258,6 +269,11 @@ def run(work, evidence):
                     while proc.poll() is None:
                         if time.monotonic() >= deadline:
                             proc.kill()
+                            proc.wait()
+                            report['phase_timeout'] = phase
+                            retained = evidence / (phase + '.json')
+                            if retained.is_file():
+                                report['phases'][phase] = json.loads(retained.read_text())
                             raise TimeoutError(phase)
                         report['host_min_available_sampled_bytes'] = min(report['host_min_available_sampled_bytes'], psutil.virtual_memory().available)
                         report['host_peak_swap_sampled_bytes'] = max(report['host_peak_swap_sampled_bytes'], psutil.swap_memory().used)
