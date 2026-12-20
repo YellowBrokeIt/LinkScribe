@@ -1825,6 +1825,27 @@ def _check_translation_folder_objects(cores, translated, source, target):
         )
 
 
+# Explicit physical storage boxes are not arrays or banks of equipment.
+# Reject only the observed positive substitution, not an absent preferred noun.
+_STORAGE_BOX_EN = re.compile(r"\bstorage\s+box(?:es)?\b")
+_ARRAY_CONTEXT_EN = re.compile(r"\b(?:array|arrays|bank|banks|cluster|clusters|battery|batteries|stack|stacks|set|sets|group|groups|series|assembly|assemblies)\b")
+_ARRAY_EL = re.compile(r"\bσυστοιχι(?:α|ασ|εσ|ων)\b")
+_BOX_EL = re.compile(r"\b(?:κουτι(?:ου|α|ων)?|κιβωτι(?:ο|ου|α|ων)|δοχει(?:ο|ου|α|ων)|θηκ(?:η|ησ|εσ|ων))\b")
+
+
+def _check_translation_storage_box(segments, results, source, target):
+    if (source, target) != ("en", "el"):
+        return
+    for before, after in zip(segments, results):
+        a, b = (_normalized_duration_text(item["text"]) for item in (before, after))
+        if (_STORAGE_BOX_EN.search(a) and not _ARRAY_CONTEXT_EN.search(a)
+                and _ARRAY_EL.search(b) and not _BOX_EL.search(b)):
+            raise EnhancementError(
+                "The translation changed a storage box into an array or equipment bank. "
+                "It was not saved as a completed translation; the original transcript remains available."
+            )
+
+
 # An explicit completed main-clause action is not a decision to perform it.
 # Limit the evidence to a small verb inventory, a simple source subject at
 # sentence start, and a matching target decision + subjunctive. Do not infer
@@ -2186,6 +2207,7 @@ def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, 
     _check_translation_monetary_donation(segments, results, source, target)
     _check_translation_publication_postponement([item["text"] for item in segments],
                                                [item["text"] for item in results], source, target)
+    _check_translation_storage_box(segments, results, source, target)
     return results
 
 
@@ -4225,6 +4247,10 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                            "Recorded interviews are ηχογραφημένες συνεντεύξεις; recordings of speech are ηχογραφήσεις. "
                            "Preserve the distinction between audio, written materials and the people speaking. ")
                         + framed_context + weekday_hint
+                        + ("A physical storage box is κουτί αποθήκευσης or κιβώτιο αποθήκευσης. "
+                           "Keep the container distinct from its contents and any label. "
+                           if any(_STORAGE_BOX_EN.search(_normalized_duration_text(part)) for part in parts)
+                           else "")
                         + _color_retry_lexicon(parts, source, target) + numeric_guidance
                         + "Return only a JSON translations array of strings in source order. "
                           "Write one complete translated sentence per entry, without commentary, repetition "

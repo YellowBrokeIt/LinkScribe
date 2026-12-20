@@ -2,7 +2,7 @@ name: Native captured recovery replay
 
 on:
   push:
-    branches: [review/linkscribe-dense-native-replay-20261220]
+    branches: [review/linkscribe-dense-native-replay-20261220, review/linkscribe-storage-box-recovery-20261220]
     paths:
       - tests/probe_dense_recovery_native.py
       - .github/workflows/dense-native-recovery.yml

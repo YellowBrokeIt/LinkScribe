@@ -28,6 +28,11 @@ class RecoveryAccepted(Exception):
 
 def verify_request(body):
     prior = deepcopy(body)
+    hint = ("A physical storage box is κουτί αποθήκευσης or κιβώτιο αποθήκευσης. "
+            "Keep the container distinct from its contents and any label. ")
+    if prior['messages'][0]['content'].count(hint) != 1:
+        raise ValueError('Expected exactly one storage box guidance block')
+    prior['messages'][0]['content'] = prior['messages'][0]['content'].replace(hint, '')
     spec = prior['format']['properties']['translations']['items']
     exclusion = r'[^"\\'
     if spec['pattern'].count(exclusion) != 3:
@@ -36,7 +41,7 @@ def verify_request(body):
     digest = hashlib.sha256(json.dumps(prior, sort_keys=True, ensure_ascii=True,
                                        separators=(',', ':')).encode()).hexdigest()
     if digest != PARENT_REQUEST_SHA:
-        raise ValueError('Native recovery differs from captured request beyond delimiter classes')
+        raise ValueError('Native recovery differs from captured request beyond delimiter classes and storage box guidance')
 
 
 def run_probe(report, checkpoint):
