@@ -23,7 +23,7 @@ def partition(audio):
     n = len(audio)
     frames = n // FRAME
     silent = ~np.any(audio[:frames * FRAME].reshape(frames, FRAME), axis=1)
-    changes = np.flatnonzero(np.diff(np.r_[False, silent, False])) * FRAME
+    changes = (np.flatnonzero(np.diff(np.r_[False, silent, False])) * FRAME).tolist()
     candidates = [(a + b) // 2 for a, b in zip(changes[::2], changes[1::2])
                   if b - a >= MIN_GAP]
     edges = [0]
@@ -54,8 +54,8 @@ def split_native(native, audio, kwargs, events, bound, digest):
             events.append(event)
             try:
                 for segment in segments:
-                    event['segments'].append({'start': segment.start, 'end': segment.end,
-                                              'seek': segment.seek, 'text': segment.text})
+                    event['segments'].append({'start': float(segment.start), 'end': float(segment.end),
+                                              'seek': int(segment.seek), 'text': segment.text})
                     start, end = bound(segment.start, segment.end, (b-a)/RATE)
                     yield replace(segment, start=start+a/RATE, end=end+a/RATE)
             finally:

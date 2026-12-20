@@ -56,3 +56,17 @@ def test_native_projection_preserves_every_slice_and_raw_hypothesis():
     assert np.array_equal(np.concatenate([c[0] for c in calls]), audio)
     assert calls[0][1] == original and calls[1][1] == {**original, 'language': 'el'}
     assert [e['segments'][0]['start'] for e in events] == [1,1]
+
+
+def test_native_report_is_json_serializable():
+    import json
+    audio = np.r_[np.ones(5*RATE), np.zeros(2*RATE), np.ones(5*RATE)]
+    events = []
+    def native(a, **opts):
+        return (x for x in [Segment(np.float64(1), np.float64(2), np.int64(0), 'speech')]), SimpleNamespace(language='en')
+    gen, _ = split_native(native, audio, {'language': 'en'}, events,
+                          lambda a,b,d: (a,min(b,d)), lambda a: hashlib.sha256(a.tobytes()).hexdigest())
+    list(gen)
+    restored = json.loads(json.dumps(events))
+    assert restored[0]['end_sample'] == restored[1]['start_sample'] == 6*RATE
+    assert restored[0]['segments'][0]['seek'] == 0
