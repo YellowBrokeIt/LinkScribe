@@ -1,0 +1,78 @@
+name: Two-hour native upload QA
+on:
+  push:
+    branches: ['review/linkscribe-long-upload-*']
+    paths:
+      - tests/qa_long_upload.py
+      - tests/test_long_upload_qa.py
+      - .github/workflows/long-upload-qa.yml
+permissions:
+  contents: read
+concurrency:
+  group: long-upload-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  long-upload:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      HF_HUB_DISABLE_TELEMETRY: '1'
+      ORT_DISABLE_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install ordinary CPU runtime and test dependencies
+        run: |
+          python -m pip install -r requirements.txt pytest httpx 'psutil>=5.9,<8'
+          if ! command -v espeak-ng >/dev/null || ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
+            test -r "$ubuntu_sources"
+            apt_options=(-o "Dir::Etc::sourcelist=$ubuntu_sources" -o Dir::Etc::sourceparts=-)
+            sudo apt-get "${apt_options[@]}" update
+            sudo apt-get "${apt_options[@]}" install -y espeak-ng ffmpeg
+          fi
+      - name: Prepare frozen generated input and verify existing public model pin
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          test -z "$(git status --porcelain --untracked-files=no)"
+          python -m pytest -q tests/test_long_upload_qa.py
+          python tests/qa_long_upload.py prepare "$RUNNER_TEMP/long-upload-work" "$RUNNER_TEMP/long-upload-evidence"
+          export HF_HOME="$RUNNER_TEMP/long-upload-hf"
+          PYTHONPATH=tests python - <<'PY'
+          import json, os
+          from pathlib import Path
+          from faster_whisper.utils import download_model
+          from smoke_real_asr_quality import sha256, checkpoint
+          plan = json.loads(Path('docs/speaker-current-head-2026-12-11/hosted-plan.json').read_text())['models']['recognizer']
+          snapshot = Path(download_model('small', revision=plan['revision']))
+          assert snapshot.name == plan['revision']
+          for name, spec in plan['files'].items():
+              assert (snapshot / name).stat().st_size == spec['bytes'] and sha256(snapshot / name) == spec['sha256'], name
+          refs = snapshot.parent.parent / 'refs'
+          refs.mkdir(exist_ok=True)
+          (refs / 'main').write_text(plan['revision'])
+          checkpoint(Path(os.environ['RUNNER_TEMP']) / 'long-upload-evidence/model.json', plan)
+          PY
+      - name: Run real upload and independent restart under an enforced workload limit
+        run: |
+          set -euo pipefail
+          sudo systemd-run --wait --pipe --collect --service-type=exec \
+            --unit=linkscribe-long-upload-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT} \
+            --property="User=$(id -un)" --property="WorkingDirectory=$PWD" \
+            --property=MemoryMax=7838314496 --property=MemorySwapMax=0 \
+            --setenv="HF_HOME=$RUNNER_TEMP/long-upload-hf" --setenv=HF_HUB_OFFLINE=1 \
+            --setenv=LINKSCRIBE_DEVICE=cpu --setenv=HF_HUB_DISABLE_TELEMETRY=1 \
+            --setenv=ORT_DISABLE_TELEMETRY=1 \
+            "$(command -v python)" tests/qa_long_upload.py run "$RUNNER_TEMP/long-upload-work" "$RUNNER_TEMP/long-upload-evidence"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linkscribe-long-upload-${{ github.sha }}
+          path: ${{ runner.temp }}/long-upload-evidence/
+          if-no-files-found: warn
+          retention-days: 30
