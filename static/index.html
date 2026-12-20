@@ -366,8 +366,9 @@
  function showStatus(title,detail="",error=false,spinning=true) {
    $("status-box").hidden=false;
    $("status-box").classList.toggle("error",error);
-   $("status-title").textContent=title;
-   $("status-detail").textContent=detail;
+   // Avoid re-announcing unchanged status on each polling response.
+   if($("status-title").textContent!==title)$("status-title").textContent=title;
+   if($("status-detail").textContent!==detail)$("status-detail").textContent=detail;
    $("status-spinner").hidden=!spinning;
  }
  function setWorking(flag){

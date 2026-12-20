@@ -62,7 +62,7 @@ jobs:
           with sync_playwright() as playwright:
               print(playwright.chromium.executable_path)
           PY
-          )" python -m pytest -q tests/test_saved_summary_browser.py tests/test_bilingual_saved_exports.py tests/test_failed_batch_preparation.py tests/test_library_translation_search.py tests/test_saved_local_generation.py tests/test_saved_highlight_revision.py tests/test_batch_view_selection.py tests/test_status_poll_recovery.py tests/test_status_poll_deadline.py tests/test_submission_reload.py tests/test_submission_reconnect_browser.py
+          )" python -m pytest -q tests/test_saved_summary_browser.py tests/test_bilingual_saved_exports.py tests/test_failed_batch_preparation.py tests/test_library_translation_search.py tests/test_saved_local_generation.py tests/test_saved_highlight_revision.py tests/test_batch_view_selection.py tests/test_status_poll_recovery.py tests/test_status_poll_deadline.py tests/test_submission_reload.py tests/test_submission_reconnect_browser.py tests/test_recognition_status_browser.py
       - name: Verify saved batch status control flow
         run: node tests/test_saved_batch_polling.cjs
       - name: Verify interrupted HTTP response body recovery
