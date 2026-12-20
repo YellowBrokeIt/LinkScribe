@@ -2,7 +2,7 @@ name: Focused native archive translation trial
 
 on:
   push:
-    branches: [review/linkscribe-dense-reference-retry-20261211, review/linkscribe-dense-color-retry-20261211]
+    branches: [review/linkscribe-dense-reference-retry-20261211, review/linkscribe-dense-color-retry-20261211, review/linkscribe-dense-json-delimiter-20261220]
     paths:
       - enhancements.py
       - tests/test_dense_reference_raw_retry.py

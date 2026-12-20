@@ -4190,9 +4190,19 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                     r"(?:(?:[.]?[^.\r\n…])*[.]?[^. \t\r\n…])?[.]$"
                 )
                 maximum = max(160, 3 * max(map(len, parts)) + 32)
+                # Native schema-to-grammar converters may treat a negated
+                # character class as raw JSON-string characters. A literal
+                # quote/backslash could then absorb a closing delimiter and
+                # subsequent commentary while still searching for Greek text.
+                # This frame admits unquoted prose. Exclude both characters
+                # from native classes when no source backslash needs preserving;
+                # keep the independent decoded-text validator unchanged.
+                native_pattern = (ending_pattern.replace("[^", r'[^"\\')
+                                  if all("\\" not in part for part in parts)
+                                  else ending_pattern)
                 framed_schema = {**schema, "properties": {"translations": {
                     **schema["properties"]["translations"],
-                    "items": {"type": "string", "pattern": ending_pattern, "maxLength": maximum},
+                    "items": {"type": "string", "pattern": native_pattern, "maxLength": maximum},
                     "minItems": len(parts), "maxItems": len(parts),
                 }}}
                 # Preserve all other source-specific hints, but do not prime
