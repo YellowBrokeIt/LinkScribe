@@ -1,7 +1,7 @@
 name: Native ASR omission diagnosis
 on:
   push:
-    branches: ['review/linkscribe-asr-omission-20261220']
+    branches: ['review/linkscribe-asr-context-window-20261220']
     paths:
       - tests/qa_asr_omission.py
       - tests/test_asr_omission.py
@@ -62,7 +62,7 @@ jobs:
         run: |
           set -euo pipefail
           failed=0
-          for variant in baseline no_skip known_windows; do
+          for variant in baseline context_on fixed_windows; do
             sudo systemd-run --wait --pipe --collect --service-type=exec \
               --unit=linkscribe-omission-$variant-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT} \
               --property="User=$(id -un)" --property="WorkingDirectory=$PWD" \

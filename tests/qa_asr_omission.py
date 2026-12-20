@@ -7,7 +7,7 @@ from pathlib import Path
 
 
 RATE = 16000
-VARIANTS = ('baseline', 'no_skip', 'known_windows')
+VARIANTS = ('baseline', 'context_on', 'fixed_windows')
 
 
 def windows(spec):
@@ -20,6 +20,26 @@ def windows(spec):
     edges.append(spec['samples'])
     assert all(0 < b - a <= 30 * RATE for a, b in zip(edges, edges[1:]))
     return ','.join(f'{sample / RATE:.6f}' for pair in zip(edges, edges[1:]) for sample in pair)
+
+
+def fixed_windows(samples):
+    """Cover the full input with deterministic 15-second windows; no fixture labels."""
+    assert isinstance(samples, int) and samples > 0
+    edges = list(range(0, samples, 15 * RATE)) + [samples]
+    return ','.join(f'{sample / RATE:.6f}' for pair in zip(edges, edges[1:]) for sample in pair)
+
+
+def variant_options(variant, samples, original):
+    options = dict(original)
+    assert options['vad_filter'] is False
+    assert options['condition_on_previous_text'] is False
+    if variant == 'context_on':
+        options['condition_on_previous_text'] = True
+    elif variant == 'fixed_windows':
+        options['clip_timestamps'] = fixed_windows(samples)
+    else:
+        assert variant == 'baseline'
+    return options
 
 
 def summarize(reports):
@@ -53,23 +73,17 @@ def run(work, output, variant):
     from qa_bounded_mel_speech import run as paired_run, digest, SEED
     from smoke_real_asr_quality import checkpoint
 
-    manifest = json.loads((work / 'inputs.json').read_text())
-    by_digest = {spec['decoded_sha256']: spec for spec in manifest.values()}
     engine = app._whisper_model('small')
     native = engine.transcribe
     calls = []
 
     def observed(audio, **kwargs):
         key = digest(audio)
-        spec = by_digest.get(key)
-        assert kwargs['vad_filter'] is False
-        if variant == 'no_skip':
-            kwargs['no_speech_threshold'] = None
-        if variant == 'known_windows' and spec is not None:
-            kwargs['clip_timestamps'] = windows(spec)
+        kwargs = variant_options(variant, int(audio.shape[-1]), kwargs)
         segments, info = native(audio, **kwargs)
         event = {'audio_sha256': key, 'no_speech_threshold': kwargs['no_speech_threshold'],
-                 'clip_timestamps': kwargs.get('clip_timestamps'), 'segments': []}
+                 'clip_timestamps': kwargs.get('clip_timestamps'),
+                 'condition_on_previous_text': kwargs['condition_on_previous_text'], 'segments': []}
         calls.append(event)
 
         def observe_segments():
@@ -88,7 +102,7 @@ def run(work, output, variant):
     path = output / (variant + '.json')
     # All variants use the exact same bounded frontend and same paired inputs.
     paired_run(work, path, 'candidate')
-    report = json.loads(path.read_text())
+    report = json.loads(path.read_text(encoding='utf-8'))
     report['experiment'] = variant
     report['controls'] = {}
     for name, pcm in [('silence', np.zeros(8 * RATE, dtype='<i2')),
@@ -115,7 +129,7 @@ def main():
     args = parser.parse_args()
     if args.variant == 'compare':
         from smoke_real_asr_quality import checkpoint
-        reports = {v: json.loads((args.output / (v + '.json')).read_text()) for v in VARIANTS}
+        reports = {v: json.loads((args.output / (v + '.json')).read_text(encoding='utf-8')) for v in VARIANTS}
         checkpoint(args.output / 'diagnostic.json', summarize(reports))
     else:
         run(args.work, args.output, args.variant)

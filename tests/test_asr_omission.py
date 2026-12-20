@@ -1,7 +1,7 @@
 import copy
 
 import pytest
-from qa_asr_omission import RATE, VARIANTS, summarize, windows
+from qa_asr_omission import RATE, VARIANTS, summarize, windows, fixed_windows, variant_options
 
 
 def test_known_windows_cover_every_sample_without_overlap():
@@ -28,10 +28,10 @@ def reports():
 
 def test_summary_retains_failures_without_claiming_quality():
     data = reports()
-    data['no_skip']['controls']['noise'] = {'segments': [{'text': 'hallucination'}]}
+    data['context_on']['controls']['noise'] = {'segments': [{'text': 'hallucination'}]}
     result = summarize(data)
     assert result['diagnostic_only'] is True
-    assert result['variants']['no_skip']['controls']['noise']['segments']
+    assert result['variants']['context_on']['controls']['noise']['segments']
     assert result['variants']['baseline']['cases']['el']['word_errors'] == 4
     assert 'screen_pass' not in result
 
@@ -40,7 +40,7 @@ def test_summary_retains_failures_without_claiming_quality():
                                         ('language', 'fr'), ('bounded', [])])
 def test_summary_rejects_noncomparable_inputs(field, value):
     data = reports()
-    data['no_skip']['cases']['en'][field] = value
+    data['context_on']['cases']['en'][field] = value
     with pytest.raises(AssertionError):
         summarize(data)
 
@@ -66,3 +66,19 @@ def test_standalone_runner_resolves_project_root(tmp_path):
     assert result.returncode != 0
     assert 'RuntimeError: PROJECT_APP_REACHED' in result.stderr
     assert "No module named 'app'" not in result.stderr
+
+def test_fixed_windows_cover_all_samples_without_oracle():
+    assert fixed_windows(31 * RATE) == '0.000000,15.000000,15.000000,30.000000,30.000000,31.000000'
+    assert fixed_windows(8 * RATE) == '0.000000,8.000000'
+    assert fixed_windows(15 * RATE) == '0.000000,15.000000'
+    with pytest.raises(AssertionError):
+        fixed_windows(0)
+
+
+def test_one_parameter_per_variant_and_no_mutation():
+    original = {'vad_filter': False, 'condition_on_previous_text': False,
+                'no_speech_threshold': 0.6, 'beam_size': 5}
+    assert variant_options('baseline', RATE, original) == original
+    assert variant_options('context_on', RATE, original) == {**original, 'condition_on_previous_text': True}
+    assert variant_options('fixed_windows', RATE, original) == {**original, 'clip_timestamps': '0.000000,1.000000'}
+    assert original['condition_on_previous_text'] is False and 'clip_timestamps' not in original
