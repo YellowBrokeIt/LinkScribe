@@ -63,7 +63,7 @@ def split_native(native, audio, kwargs, events, bound, digest):
     return generate(), info
 
 
-def run(work, output, variant):
+def run(work, output, variant, model_size='small'):
     import resource
     import ctranslate2
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -71,7 +71,7 @@ def run(work, output, variant):
     from qa_bounded_mel_speech import digest, SEED
     from smoke_real_asr_quality import checkpoint, sha256, word_edits
 
-    model = app._whisper_model('small')
+    model = app._whisper_model(model_size)
     original = model.transcribe
     original_decode = app._decode_bounded_audio
     events, decoded = [], []
@@ -89,7 +89,7 @@ def run(work, output, variant):
 
     app._decode_bounded_audio = observed_decode
     model.transcribe = observed
-    report = {'variant': variant, 'seed': SEED, 'cases': {}, 'controls': {}}
+    report = {'variant': variant, 'model_size': model_size, 'seed': SEED, 'cases': {}, 'controls': {}}
     path = output / (variant + '.json')
     for lang, spec in json.loads((work / 'inputs.json').read_text()).items():
         wav = work / (lang + '.wav')
@@ -98,7 +98,7 @@ def run(work, output, variant):
         ctranslate2.set_random_seed(SEED)
         start = time.monotonic()
         try:
-            outcome = app._recognize(wav, 'auto', 'small')
+            outcome = app._recognize(wav, 'auto', model_size)
         except Exception as exc:
             report['cases'][lang] = {'error': str(exc), 'decoded': decoded[:],
                 'source_sha256': spec['sha256'], 'native_windows': events[:]}
@@ -123,7 +123,7 @@ def run(work, output, variant):
         decoded.clear(); events.clear()
         ctranslate2.set_random_seed(SEED)
         try:
-            result = app._recognize(wav, 'en', 'small')
+            result = app._recognize(wav, 'en', model_size)
             report['controls'][name] = {'segments': result.segments}
         except app.ReadableError as exc:
             report['controls'][name] = {'error': str(exc)}
@@ -139,6 +139,7 @@ if __name__ == '__main__':
     p.add_argument('variant', choices=('baseline', 'physical'))
     p.add_argument('work', type=Path)
     p.add_argument('output', type=Path)
+    p.add_argument('--model', choices=('small', 'large-v3'), default='small')
     args = p.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
-    run(args.work, args.output, args.variant)
+    run(args.work, args.output, args.variant, args.model)
