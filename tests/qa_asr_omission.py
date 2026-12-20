@@ -43,9 +43,12 @@ def summarize(reports):
 
 
 def run(work, output, variant):
+    import sys
     import wave
     import numpy as np
     import ctranslate2
+    # Standalone scripts start with tests/, not the repository root, on sys.path.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     import app
     from qa_bounded_mel_speech import run as paired_run, digest, SEED
     from smoke_real_asr_quality import checkpoint

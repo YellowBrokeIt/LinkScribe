@@ -1,0 +1,3 @@
+# Diagnostic launch repair
+
+Run 50624721066 passed 16 preliminary tests and model preparation, but all three standalone processes failed before recognition with `ModuleNotFoundError: No module named 'app'` (job 156210008997). No native result was produced. Resolve the repository root before importing the application. The new subprocess regression removes PYTHONPATH and launches from a different directory; it reproduced the original failure (7 passed, 1 failed), then passed with the repair (8 passed). Stub modules isolate path resolution only; native verification still required. No production settings or release gates changed.

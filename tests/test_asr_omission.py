@@ -43,3 +43,26 @@ def test_summary_rejects_noncomparable_inputs(field, value):
     data['no_skip']['cases']['en'][field] = value
     with pytest.raises(AssertionError):
         summarize(data)
+
+
+def test_standalone_runner_resolves_project_root(tmp_path):
+    import os
+    import shutil
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = tmp_path / 'project'
+    scripts = root / 'tests'
+    scripts.mkdir(parents=True)
+    shutil.copyfile(Path(__file__).with_name('qa_asr_omission.py'), scripts / 'qa_asr_omission.py')
+    (scripts / 'ctranslate2.py').write_text('', encoding='utf-8')
+    (root / 'app.py').write_text("raise RuntimeError('PROJECT_APP_REACHED')\n", encoding='utf-8')
+    env = dict(os.environ)
+    env.pop('PYTHONPATH', None)
+    result = subprocess.run([sys.executable, str(scripts / 'qa_asr_omission.py'),
+                             'baseline', str(tmp_path / 'work'), str(tmp_path / 'output')],
+                            cwd=tmp_path, env=env, capture_output=True, text=True, timeout=20)
+    assert result.returncode != 0
+    assert 'RuntimeError: PROJECT_APP_REACHED' in result.stderr
+    assert "No module named 'app'" not in result.stderr
