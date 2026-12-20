@@ -1,7 +1,7 @@
 name: Native ASR retry pressure screen
 on:
   push:
-    branches: ['review/linkscribe-asr-retry-pressure-20261220']
+    branches: ['review/linkscribe-asr-retry-tools-20261220']
     paths:
       - tests/qa_asr_retry_pressure.py
       - tests/test_asr_retry_pressure.py
@@ -27,11 +27,22 @@ jobs:
           python-version: '3.11'
       - name: Install pinned native speech dependencies
         run: |
+          set -euo pipefail
           python -m pip install -r requirements.txt pytest httpx 'faster-whisper==1.2.1' 'numpy==2.4.6' 'ctranslate2==4.9.4' 'av==16.1.0'
           python -m pip check
+          packages=()
           if ! command -v espeak-ng >/dev/null && ! command -v espeak >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y espeak-ng
+            packages+=(espeak-ng)
+          fi
+          if ! command -v ffmpeg >/dev/null; then
+            packages+=(ffmpeg)
+          fi
+          if ((${#packages[@]})); then
+            sudo apt-get -o Acquire::Retries=2 update
+            sudo apt-get -o Acquire::Retries=2 install -y --no-install-recommends "${packages[@]}"
+          fi
+          if ! command -v espeak-ng; then
+            command -v espeak
           fi
           command -v ffmpeg
       - name: Verify source and prepare paired recordings
