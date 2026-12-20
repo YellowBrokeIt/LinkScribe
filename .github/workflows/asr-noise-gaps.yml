@@ -1,0 +1,97 @@
+name: Native large-v3 noisy-pause diagnosis
+on:
+  push:
+    branches: ['review/linkscribe-asr-noise-gaps-20261220']
+    paths:
+      - tests/qa_asr_noise_gaps.py
+      - tests/test_asr_noise_gaps.py
+      - tests/qa_asr_physical.py
+      - tests/test_asr_physical.py
+      - tests/test_asr_physical_model.py
+      - .github/workflows/asr-noise-gaps.yml
+permissions:
+  contents: read
+concurrency:
+  group: asr-noise-gaps-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      HF_HUB_DISABLE_TELEMETRY: '1'
+      ORT_DISABLE_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install same observed speech runtime
+        run: |
+          python -m pip install -r requirements.txt pytest httpx 'faster-whisper==1.2.1' 'numpy==2.4.6' 'ctranslate2==4.9.4' 'av==16.1.0'
+          python -m pip check
+      - name: Verify source and prepare exact paired recordings and pinned model
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          test -z "$(git status --porcelain --untracked-files=no)"
+          python -m pytest -q tests/test_asr_physical.py tests/test_asr_physical_model.py tests/test_bounded_mel_speech.py tests/test_asr_noise_gaps.py
+          python tests/qa_bounded_mel_speech.py prepare "$RUNNER_TEMP/mel-work" "$RUNNER_TEMP/mel-evidence"
+          mkdir -p "$RUNNER_TEMP/mel-evidence"
+          cp "$RUNNER_TEMP/mel-work/inputs.json" "$RUNNER_TEMP/mel-evidence/inputs.json"
+          export HF_HOME="$RUNNER_TEMP/mel-hf"
+          PYTHONPATH=tests python - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+          from importlib.metadata import version
+          from faster_whisper.utils import download_model
+          from smoke_real_asr_quality import sha256, checkpoint
+          plan = json.loads(Path('docs/large-v3-screen-2026-11-28/model-files.json').read_text())
+          assert plan['repo_id'] == 'Systran/faster-whisper-large-v3'
+          assert plan['revision'] == 'edaa852ec7e145841d8ffdb056a99866b5f0a478'
+          snapshot = Path(download_model('large-v3', revision=plan['revision']))
+          assert snapshot.name == plan['revision']
+          for spec in plan['files']:
+              if not spec['required_for_load']:
+                  continue
+              name = spec['filename']
+              assert (snapshot / name).stat().st_size == spec['bytes'] and sha256(snapshot / name) == spec['sha256'], name
+          inputs = json.loads((Path(os.environ['RUNNER_TEMP']) / 'mel-work/inputs.json').read_text())
+          assert inputs['en']['sha256'] == 'ea676fdcf66a25b11e5b4debb296cb6576fd75b581d0f1279b86ee57139e355b'
+          assert inputs['el']['sha256'] == '32665d572f707cb4a85507d701f6fb04704a67256205a7c4cd72103be28ad906'
+          refs = snapshot.parent.parent / 'refs'
+          refs.mkdir(exist_ok=True)
+          (refs / 'main').write_text(plan['revision'])
+          checkpoint(Path(os.environ['RUNNER_TEMP']) / 'mel-evidence/model.json', {
+              'model': plan, 'commit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
+              'runtime': {p: version(p) for p in ('faster-whisper', 'ctranslate2', 'numpy', 'av')},
+              'sources': {p: sha256(Path(p)) for p in ('app.py', 'tests/qa_bounded_mel_speech.py', 'tests/test_bounded_mel_speech.py', 'tests/qa_asr_physical.py', 'tests/test_asr_physical.py', 'tests/test_asr_physical_model.py', 'tests/qa_asr_noise_gaps.py', 'tests/test_asr_noise_gaps.py', 'docs/large-v3-screen-2026-11-28/model-files.json')}})
+          PY
+          python tests/qa_asr_noise_gaps.py prepare "$RUNNER_TEMP/mel-work" "$RUNNER_TEMP/noisy-work"
+          cp "$RUNNER_TEMP/noisy-work/inputs.json" "$RUNNER_TEMP/mel-evidence/noisy-inputs.json"
+      - name: Paired native recognition in separate capped processes
+        run: |
+          set -euo pipefail
+          failed=0
+          for variant in digital adaptive; do
+            sudo systemd-run --wait --pipe --collect --service-type=exec \
+              --unit=linkscribe-physical-large-$variant-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT} \
+              --property="User=$(id -un)" --property="WorkingDirectory=$PWD" \
+              --property=MemoryMax=7838314496 --property=MemorySwapMax=0 --property=CPUQuota=400% \
+              --setenv="HF_HOME=$RUNNER_TEMP/mel-hf" --setenv=HF_HUB_OFFLINE=1 \
+              --setenv=LINKSCRIBE_DEVICE=cpu --setenv=HF_HUB_DISABLE_TELEMETRY=1 \
+              --setenv=ORT_DISABLE_TELEMETRY=1 --setenv=PYTHONUNBUFFERED=1 \
+              /usr/bin/timeout --kill-after=10s 240s "$(command -v python)" \
+              tests/qa_asr_noise_gaps.py "$variant" "$RUNNER_TEMP/noisy-work" "$RUNNER_TEMP/mel-evidence/$variant" \
+              || failed=1
+          done
+          test "$failed" = 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linkscribe-asr-noise-gaps-${{ github.sha }}
+          path: ${{ runner.temp }}/mel-evidence/
+          if-no-files-found: warn
+          retention-days: 30
