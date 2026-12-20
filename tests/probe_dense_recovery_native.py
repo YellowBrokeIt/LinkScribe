@@ -33,6 +33,11 @@ def verify_request(body):
     if prior['messages'][0]['content'].count(hint) != 1:
         raise ValueError('Expected exactly one storage box guidance block')
     prior['messages'][0]['content'] = prior['messages'][0]['content'].replace(hint, '')
+    count_hint = ("Counting objects means μέτρησε or καταμέτρησε, not έλεγε or είπε. "
+                  "Keep the counted quantity attached to the counted objects. ")
+    if prior['messages'][0]['content'].count(count_hint) != 1:
+        raise ValueError('Expected exactly one counting guidance block')
+    prior['messages'][0]['content'] = prior['messages'][0]['content'].replace(count_hint, '')
     spec = prior['format']['properties']['translations']['items']
     exclusion = r'[^"\\'
     if spec['pattern'].count(exclusion) != 3:
@@ -41,7 +46,7 @@ def verify_request(body):
     digest = hashlib.sha256(json.dumps(prior, sort_keys=True, ensure_ascii=True,
                                        separators=(',', ':')).encode()).hexdigest()
     if digest != PARENT_REQUEST_SHA:
-        raise ValueError('Native recovery differs from captured request beyond delimiter classes and storage box guidance')
+        raise ValueError('Native recovery differs from captured request beyond delimiter classes, storage box and counting guidance')
 
 
 def run_probe(report, checkpoint):

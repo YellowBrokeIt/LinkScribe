@@ -14,7 +14,7 @@ PARAGRAPHS = CASE['segments'][0]['text'].split('\n\n')
 REFERENCES = CASE['reference_translations'][0].split('\n\n')
 
 
-@pytest.mark.parametrize('bad', [None, 'actual_echo', 'contrast', 'numbers', 'copy', 'count'])
+@pytest.mark.parametrize('bad', [None, 'actual_echo', 'contrast', 'numbers', 'copy', 'count', 'counted_prefix'])
 def test_permission_sentence_retry_after_actual_prefix(monkeypatch, bad):
     original = deepcopy(CASE['segments'])
     before = deepcopy(original)
@@ -30,6 +30,10 @@ def test_permission_sentence_retry_after_actual_prefix(monkeypatch, bad):
             digest = hashlib.sha256(json.dumps(request, ensure_ascii=False, sort_keys=True,
                                                separators=(',', ':')).encode()).hexdigest()
             assert digest == OBSERVED[i]['request_sha256']
+            # Preserve the captured request fingerprint and all raw evidence.
+            # Substitute a reference prefix only to isolate the later retry.
+            if i == 0 and bad != 'counted_prefix':
+                return {'translations': [REFERENCES[0]]}
             return deepcopy(OBSERVED[i]['reply'])
         items = json.loads(payload['messages'][1]['content'].split('JSON input: ', 1)[1])
         cores = [item['text'] for item in items]
@@ -61,13 +65,17 @@ def test_permission_sentence_retry_after_actual_prefix(monkeypatch, bad):
         return {'translations': [reply]}
 
     monkeypatch.setattr(ai, '_ollama', respond)
-    if bad:
+    if bad == 'counted_prefix':
+        with pytest.raises(ai.EnhancementError, match='counting objects into a speech act'):
+            ai.translate_segments(original, 'el', 'en')
+        assert len(calls) == 9
+    elif bad:
         with pytest.raises(ai.EnhancementError, match='translation|numeric value'):
             ai.translate_segments(original, 'el', 'en')
         assert len(calls) == 8
     else:
         result = ai.translate_segments(original, 'el', 'en')
         assert len(calls) == 9
-        expected = [OBSERVED[i]['reply']['translations'][0] for i in range(6)] + REFERENCES[-2:]
+        expected = REFERENCES[:1] + [OBSERVED[i]['reply']['translations'][0] for i in range(1, 6)] + REFERENCES[-2:]
         assert result == [{**original[0], 'text': '\n\n'.join(expected)}]
     assert original == before

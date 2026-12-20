@@ -14,14 +14,14 @@ CASE = next(case for case in json.loads((FIXTURES / 'translation_quality_cases.j
 PARAGRAPHS = CASE['segments'][0]['text'].split('\n\n')[:4]
 REFERENCES = CASE['reference_translations'][0].split('\n\n')[:4]
 REPLIES = CAPTURE['replies']
-# Preserve the real failed response. Later framing controls use a reference
-# replacement for the earlier, now-rejected completion-to-intention inversion.
+# Preserve the real failed responses. Later framing controls use explicit
+# reference replacements for the earlier rejected count and completion inversions.
 def _sentence_replies(text):
     parts = text.split('. ')
     return [part + '.' for part in parts[:-1]] + parts[-1:]
 
 
-FRAMING_PREFIX = REPLIES[:2] + [_sentence_replies(REFERENCES[1])] + REPLIES[3:4]
+FRAMING_PREFIX = [[REFERENCES[0]]] + REPLIES[1:2] + [_sentence_replies(REFERENCES[1])] + REPLIES[3:4]
 CORRECT = REFERENCES[-1].split('. ')
 CORRECT = [part + '.' for part in CORRECT[:-1]] + CORRECT[-1:]
 SOURCE = '\n\n'.join(PARAGRAPHS)
@@ -36,15 +36,24 @@ def test_raw_prefix_rejects_completed_action_inversion(monkeypatch):
     assert len(calls) == 3 and source == before
 
 
+def test_raw_count_prefix_rejected_after_later_framing(monkeypatch):
+    source = segments(SOURCE)
+    before = deepcopy(source)
+    calls = install(monkeypatch, REPLIES[:1] + FRAMING_PREFIX[1:] + [CORRECT])
+    with pytest.raises(ai.EnhancementError, match='counting objects into a speech act'):
+        ai.translate_segments(source, 'el', 'en')
+    assert len(calls) == 5 and source == before
+
+
 def test_corrected_prefix_and_alternative_framing(monkeypatch):
-    # Three captured replies, one reference replacement and four reference
+    # Two captured replies, two reference replacements and four reference
     # sentences. This isolates the later framing contract, not native quality.
     source = segments(SOURCE)
     before = deepcopy(source)
     calls = install(monkeypatch, FRAMING_PREFIX + [CORRECT])
     result = ai.translate_segments(source, 'el', 'en')
     assert source == before and len(calls) == 5
-    assert result == segments('\n\n'.join([REPLIES[0][0], REFERENCES[1], REPLIES[3][0], REFERENCES[-1]]))
+    assert result == segments('\n\n'.join([REFERENCES[0], REFERENCES[1], REPLIES[3][0], REFERENCES[-1]]))
     assert calls[-1]['response_schema']['properties']['translations']['minItems'] == 4
     assert calls[-1]['response_schema']['properties']['translations']['maxItems'] == 4
     payload = calls[-1]['messages'][1]['content'].split('JSON input: ', 1)[1]

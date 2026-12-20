@@ -1846,6 +1846,54 @@ def _check_translation_storage_box(segments, results, source, target):
             )
 
 
+# Explicit numeric enumeration is not a speech act. Match only a positive
+# substitution with the same quantity in an aligned sentence, not the absence
+# of a preferred Greek word. Other clauses may legitimately describe speech.
+_COUNTED_OBJECT_EN = re.compile(
+    r"\bcounted\s+([0-9]+)\s+(?!(?:as|among|of|out|or|and)\b)"
+    r"(?:[a-z][a-z'-]*\s+){0,3}[a-z][a-z'-]*s\b")
+_SPEECH_CONTEXT_EN = re.compile(
+    r"\b(?:say|says|said|saying|tell|tells|told|telling|speak|speaks|spoke|spoken|speaking|"
+    r"mention\w*|report\w*|stat(?:e|es|ed|ing)|read\w*|recit\w*|quot\w*|call\w*|"
+    r"announc\w*|declar\w*|list\w*|utter\w*|repeat\w*)\b")
+_SPOKEN_COUNT_EL = re.compile(
+    r"\b(?:ελεγε|ελεγα|ελεγεσ|ελεγαν|λεγαμε|λεγατε|ειπε|ειπα|ειπεσ|ειπαν|ειπαμε|ειπατε|λεει|λενε)"
+    r"\s+([0-9]+)\s+\w")
+_ENUMERATION_EL = re.compile(r"\b(?:μετρ|μετρη|καταμετρ|απαριθμ|αριθμ|υπολογ|καταγραφ|κατεγραψ)\w*")
+_COUNTED_OBJECT_GUIDANCE = (
+    "Counting objects means μέτρησε or καταμέτρησε, not έλεγε or είπε. "
+    "Keep the counted quantity attached to the counted objects. ")
+
+
+def _counted_object_value(text):
+    value = _normalized_duration_text(text)
+    if _SPEECH_CONTEXT_EN.search(value) or re.search(r'["“”«»]', value):
+        return None
+    matches = _COUNTED_OBJECT_EN.findall(value)
+    return matches[0] if len(matches) == 1 else None
+
+
+def _check_translation_counted_objects(segments, results, source, target):
+    if (source, target) != ("en", "el"):
+        return
+    for before, after in zip(segments, results):
+        originals = re.split(r"(?<=[.!?])\s+", before["text"].strip())
+        translations = re.split(r"(?<=[.!?])\s+", after["text"].strip())
+        if len(originals) != len(translations):
+            continue
+        for original, translation in zip(originals, translations):
+            count = _counted_object_value(original)
+            if count is None:
+                continue
+            translated = _normalized_duration_text(translation)
+            if (count in _SPOKEN_COUNT_EL.findall(translated)
+                    and not _ENUMERATION_EL.search(translated)):
+                raise EnhancementError(
+                    "The translation changed counting objects into a speech act. "
+                    "It was not saved as a completed translation; the original transcript remains available."
+                )
+
+
 # An explicit completed main-clause action is not a decision to perform it.
 # Limit the evidence to a small verb inventory, a simple source subject at
 # sentence start, and a matching target decision + subjunctive. Do not infer
@@ -2208,6 +2256,7 @@ def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, 
     _check_translation_publication_postponement([item["text"] for item in segments],
                                                [item["text"] for item in results], source, target)
     _check_translation_storage_box(segments, results, source, target)
+    _check_translation_counted_objects(segments, results, source, target)
     return results
 
 
@@ -4250,6 +4299,9 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                         + ("A physical storage box is κουτί αποθήκευσης or κιβώτιο αποθήκευσης. "
                            "Keep the container distinct from its contents and any label. "
                            if any(_STORAGE_BOX_EN.search(_normalized_duration_text(part)) for part in parts)
+                           else "")
+                        + (_COUNTED_OBJECT_GUIDANCE
+                           if any(_counted_object_value(part) is not None for part in parts)
                            else "")
                         + _color_retry_lexicon(parts, source, target) + numeric_guidance
                         + "Return only a JSON translations array of strings in source order. "
