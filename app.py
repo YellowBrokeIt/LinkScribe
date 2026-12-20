@@ -890,8 +890,24 @@ def _append_optional_warning(metadata: dict[str, Any], warnings: list[str],
     warnings.append(detail)
 
 
+def _recognition_progress(job_id: str | None, stage: str) -> None:
+    # Progress is ephemeral UI state. Never change a terminal job or persist a
+    # partial transcript merely because a native speech segment was accepted.
+    if job_id is not None:
+        with lock:
+            job = jobs.get(job_id)
+            if job is not None and job.status not in {"done", "error"}:
+                job.stage = stage
+
+
+def _speech_progress_clock(seconds: float) -> str:
+    hours, remainder = divmod(int(seconds), 3600)
+    minutes, seconds = divmod(remainder, 60)
+    return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
+
+
 def _recognize(path: Path, language: str, model: str, *, speaker_timing: bool = False,
-               timestamp_retry: bool = False) -> RecognitionResult:
+               timestamp_retry: bool = False, progress_job_id: str | None = None) -> RecognitionResult:
     try:
         audio = _decode_bounded_audio(str(path), sampling_rate=16000)
     except ReadableError:
@@ -925,6 +941,7 @@ def _recognize(path: Path, language: str, model: str, *, speaker_timing: bool = 
         native_intervals = []
         raw_segments = [] if speaker_timing else None
         all_marked_no_speech = True
+        last_reported_end = None
         for segment in segments:
             if not isinstance(segment.text, str):
                 raise ReadableError("The speech model returned invalid text.")
@@ -952,6 +969,17 @@ def _recognize(path: Path, language: str, model: str, *, speaker_timing: bool = 
                 public_start, public_end = start, end
             _append_timed_source(output, native_intervals, start, end, public_start, public_end,
                                  text, origin="The speech model")
+            # Native timestamps are evidence of the latest accepted speech,
+            # not a percentage of decoded audio or a promise of completion.
+            # Report only after text, bounds and chronology are admitted, and
+            # avoid locking or updating the UI on every small segment.
+            if (progress_job_id is not None and duration >= 60 and
+                    (last_reported_end is None or end >= last_reported_end + 15)):
+                last_reported_end = end
+                prefix = "Retrying speech recognition" if timestamp_retry else "Recognizing speech locally"
+                _recognition_progress(progress_job_id,
+                    f"{prefix}... latest recognized timestamp: {_speech_progress_clock(end)} / "
+                    f"{_speech_progress_clock(duration)} (not final)")
             if raw_segments is not None:
                 try:
                     raw_segments.append({"start": segment.start, "end": segment.end,
@@ -1007,6 +1035,7 @@ def _recognize(path: Path, language: str, model: str, *, speaker_timing: bool = 
         result.asr_provenance["timestamp_retry"] = True
         result.warnings.append("Speech recognition was retried once after an out-of-recording timestamp. Review the recovered transcript for accuracy.")
     if speaker_timing:
+        _recognition_progress(progress_job_id, "Aligning word timings for speaker labels...")
         try:
             timing = asr_timing.align_fixed_segments(engine, audio, result.language,
                                                      deepcopy(output), deepcopy(raw_segments),
@@ -1048,7 +1077,7 @@ def _recognize_job_audio(job_id: str, path: Path, language: str, model: str, *,
                          speaker_timing: bool = False) -> RecognitionResult:
     """Recover a transient native EOF failure once, never a partial transcript."""
     try:
-        return _recognize(path, language, model, speaker_timing=speaker_timing)
+        return _recognize(path, language, model, speaker_timing=speaker_timing, progress_job_id=job_id)
     except ASRStartOutsideRecording as exc:
         if exc.duration > ASR_TIMESTAMP_RETRY_MAX_SECONDS:
             raise
@@ -1056,7 +1085,8 @@ def _recognize_job_audio(job_id: str, path: Path, language: str, model: str, *,
     # native iterator or partial transcript during the next recognition pass.
     # Reuse the same acquired file and cached model; never reacquire a source.
     _set(job_id, stage="Retrying speech recognition after an invalid timestamp...")
-    return _recognize(path, language, model, speaker_timing=speaker_timing, timestamp_retry=True)
+    return _recognize(path, language, model, speaker_timing=speaker_timing, timestamp_retry=True,
+                      progress_job_id=job_id)
 
 
 def _millisecond_timecode(ms: int, subtitle_format: str) -> str:
