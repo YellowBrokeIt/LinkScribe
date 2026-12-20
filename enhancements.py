@@ -4260,6 +4260,21 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                     rf"^(?:{non_greek}[.]?)*[{greek_letters}]"
                     r"(?:(?:[.]?[^.\r\n…])*[.]?[^. \t\r\n…])?[.]$"
                 )
+                # A normal-stop permission recovery echoed the entire English
+                # sentence and its JSON id before the Greek answer. When every
+                # sentence opens with ordinary grammatical prose, there is no
+                # source-leading Latin name or identifier to preserve. Require
+                # Greek at the first lexical position, permitting a numeric or
+                # punctuation lead (e.g. "2 εθελοντές"). Keep the more flexible
+                # grammar for frames with potentially untranslated leading names.
+                greek_lead = permission_frame is not None and all(
+                    re.match(r"(?:The|A|An|Before|After|If|When|While|Although|Because|"
+                             r"In|On|At|During|Only|One|Two|Three|Four|Five|Six|Seven|"
+                             r"Eight|Nine|Ten|They|He|She|It|We)\s+[a-z]", part)
+                    for part in parts)
+                if greek_lead:
+                    ending_pattern = ending_pattern.replace(
+                        rf"(?:{non_greek}[.]?)*", r"[0-9 ,.'’«(–—-]*", 1)
                 maximum = max(160, 3 * max(map(len, parts)) + 32)
                 # Native schema-to-grammar converters may treat a negated
                 # character class as raw JSON-string characters. A literal
@@ -4304,6 +4319,8 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                            if any(_counted_object_value(part) is not None for part in parts)
                            else "")
                         + _color_retry_lexicon(parts, source, target) + numeric_guidance
+                        + ("Κάθε στοιχείο μόνο η ελληνική μετάφραση, χωρίς το αγγλικό πρωτότυπο, "
+                           "id, text ή βέλη αντιστοίχισης. " if greek_lead else "")
                         + "Return only a JSON translations array of strings in source order. "
                           "Write one complete translated sentence per entry, without commentary, repetition "
                           "or extra sentences. Close the array immediately after the last translation.")},
