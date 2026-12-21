@@ -18,7 +18,7 @@ def recognition_windows(audio, options, *, speaker_timing=False, timestamp_retry
 
 
 def transcribe_windows(native, audio, options, *, bound, speaker_timing=False,
-                       timestamp_retry=False):
+                       timestamp_retry=False, window_transform=None):
     """Return a native iterator/info pair, using original PCM on fallback.
 
     Callers must consume or close the iterator, as with the native API. No
@@ -27,6 +27,8 @@ def transcribe_windows(native, audio, options, *, bound, speaker_timing=False,
     """
     spans = recognition_windows(audio, options, speaker_timing=speaker_timing,
                                 timestamp_retry=timestamp_retry)
+    if spans is not None and window_transform is not None:
+        spans = window_transform(spans)
     if spans is None:
         return native(audio, **options)
 
