@@ -689,15 +689,18 @@
    $("result-meta").textContent=`${job.title} · ${job.language} · ${job.method.replaceAll("_"," ")} · ${job.segments} segments`;
    $("preview").textContent=job.preview||"(Empty preview)";
    const details=job.extras||{};
+   // The complete target list is authoritative; old job receipts only have
+   // the first target. Optional detail hydration must not hide valid exports.
+   const targets=Array.isArray(details.translation_languages)?details.translation_languages:(details.translation_language?[details.translation_language]:[]);
    const downloadRoot=job.fromLibrary?`/api/library/${encodeURIComponent(job.library_id)}`:`/api/jobs/${encodeURIComponent(job.id)}`;
-   renderDownloads($("downloads"),downloadRoot,{summary:details.summary,translation:details.translation_language,highlights:details.highlights});
+   renderDownloads($("downloads"),downloadRoot,{summary:details.summary,translation:targets,highlights:details.highlights});
    renderWarnings($("result-warnings"),job.warnings,job.library_id?region=>openEditor(job.library_id,0,null,region):null);
    $("result-actions").replaceChildren();
    if(job.library_id) addButton($("result-actions"),"Open in library / edit",()=>openEditor(job.library_id));
    renderSummary($("summary-result"),null,[],()=>{});
    renderHighlights($("highlights-result"),null,[],()=>{});
    root.hidden=false;if(scroll)root.scrollIntoView({behavior:"smooth",block:"start"});
-   if((details.summary||details.highlights||details.translation_language) && job.library_id){
+   if((details.summary||details.highlights||targets.length) && job.library_id){
      try {
        const record=savedRecord||await readStatus(`/api/library/${encodeURIComponent(job.library_id)}`);
        if(resultJob!==job)return;
@@ -729,7 +732,8 @@
    return {id,status:"done",library_id:id,fromLibrary:true,title:record.title,language:record.language,
      method:record.method,segments:record.segments.length,preview,warnings:record.processing_metadata?.warnings,
      extras:{summary:!!record.summary,highlights:!!record.highlights,
-       translation_language:Object.keys(record.translations||{})[0]||""}};
+       translation_language:Object.keys(record.translations||{})[0]||"",
+       translation_languages:Object.keys(record.translations||{})}};
  }
  async function trackJob(jobId){
    let failures=0;
@@ -1130,7 +1134,7 @@
        const saved=await api(`/api/library/${encodeURIComponent(id)}/generate/${kind}?expected_updated_at=${encodeURIComponent(expected)}`,{method:"POST"});
        if(tab==="library")loadLibrary();
        if(resultJob?.library_id===id && !$("results").hidden){
-         await showResults({...resultJob,extras:{...resultJob.extras,summary:!!saved.summary,translation_language:Object.keys(saved.translations||{})[0]||"",highlights:!!saved.highlights}},false);
+         await showResults({...resultJob,extras:{...resultJob.extras,summary:!!saved.summary,translation_language:Object.keys(saved.translations||{})[0]||"",translation_languages:Object.keys(saved.translations||{}),highlights:!!saved.highlights}},false);
        }
        // Reopening this same record during generation may have read the old
        // revision. Reconcile only that exact revision, never another record or
@@ -1195,6 +1199,7 @@
          preview:saved.segments.map(s=>(s.speaker?s.speaker+": ":"")+s.text).join("\n").slice(0,11000),
          extras:{...resultJob.extras,summary:!!saved.summary,highlights:!!saved.highlights,
            translation_language:Object.keys(saved.translations||{})[0]||"",
+           translation_languages:Object.keys(saved.translations||{}),
            speakers:saved.segments.some(s=>s.speaker)}},false);
      }
      if(!editing||editing.id!==id||editing.updated_at!==expected)return;

@@ -48,6 +48,9 @@ def test_dual_target_routes_and_restore(bilingual, tmp_path, monkeypatch):
     record = library.get(job.id)
     assert record["translations"] == outputs
     client = TestClient(app.app)
+    details = client.get(f"/api/jobs/{job.id}").json()["extras"]
+    assert details["translation_languages"] == ["en", "el"]
+    assert details["translation_language"] == "en"  # Legacy clients retain the first target.
     for prefix in (f"/api/jobs/{job.id}/download", f"/api/library/{job.id}/download"):
         # The old ambiguous route stays ambiguous; choose an exact language.
         for fmt in ("txt", "srt", "vtt", "json"):
@@ -127,7 +130,8 @@ def browser_page():
         };
         </script>"""
         html = html.replace("<script>\n(() => {", setup + "<script>\n(() => {", 1)
-        page.set_content(html)
+        before, after = html.rsplit("})();", 1)
+        page.set_content(before + "window.qaShowResults=showResults;})();" + after)
         page.locator("#tab-library").click()
         yield client, page, pw
         assert not errors, errors
@@ -196,6 +200,37 @@ def test_dual_target_browser_comparison_and_save_race(bilingual, browser_page):
     actual = client.get(f"/api/library/{job.id}").json()
     assert actual["segments"][-1]["text"] == "First saved correction."
     assert actual["translations"] == {}
+
+
+def test_dual_target_live_result_when_saved_detail_unavailable(bilingual, browser_page):
+    job, source, outputs = bilingual
+    client, page, pw = browser_page
+    page.locator("#tab-link").click()
+    details = client.get(f"/api/jobs/{job.id}").json()
+    # Fail only the optional hydration. The real status and download routes
+    # still use the app and SQLite; no model invocation or stored text change.
+    page.evaluate("""id=>{
+        const fetchOriginal=window.fetch;
+        window.fetch=(path, options)=>path===`/api/library/${id}`
+            ? Promise.resolve(new Response('{}',{status:503}))
+            : fetchOriginal(path,options);
+    }""", job.id)
+    page.evaluate("job=>window.qaShowResults(job)", details)
+    pw.expect(page.locator("#results")).to_be_visible()
+    pw.expect(page.locator("#result-actions")).to_contain_text("Saved details unavailable")
+    links = page.locator("#downloads a[href*='translation_']")
+    pw.expect(links).to_have_count(8)
+    for language in outputs:
+        name = "English" if language == "en" else "Greek"
+        for fmt in ("txt", "srt", "vtt", "json"):
+            link = page.locator("#downloads").get_by_role("link", name=f"↓ {name} {fmt.upper()}")
+            href = f"/api/jobs/{job.id}/download/translation_{language}_{fmt}"
+            pw.expect(link).to_have_attribute("href", href)
+            assert client.get(href).status_code == 200
+    for width in (390, 320):
+        page.set_viewport_size({"width": width, "height": 800})
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert library.get(job.id)["translations"] == outputs
 
 
 def test_retained_native_translation_presentation(tmp_path, monkeypatch, bilingual, browser_page):
