@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 import enhancements as ai
+from test_translation_permission_slot import MARKER, SOURCE_CLAUSE, REFERENCE_CLAUSE, PROJECTED_CLAUSE
 
 CASE = next(case for case in json.loads(
     (Path(__file__).parent / 'fixtures/translation_quality_cases.json').read_text(encoding='utf-8'))['cases']
@@ -276,11 +277,12 @@ def test_annotated_copied_paragraph_uses_existing_raw_retry(monkeypatch, outcome
             # The permission-status paragraph now also uses one framed request.
             assert outcome == 'success'
             assert [item['id'] for item in items] == list(range(4))
-            assert [item['text'] for item in items] == [part + '.' for part in originals[6][:-1].split('. ')]
+            assert [item['text'].replace(MARKER, SOURCE_CLAUSE) for item in items] == [part + '.' for part in originals[6][:-1].split('. ')]
+            assert items[-1]['text'].count(MARKER) == 1 and MARKER in payload['messages'][0]['content']
             schema = payload['response_schema']['properties']['translations']
             assert schema['minItems'] == schema['maxItems'] == 4
             assert len(wire.split('JSON input: ', 1)[1].encode('utf-8')) <= ai.MAX_JSON_TRANSLATION_INPUT_BYTES
-            return {'translations': [part + '.' for part in expected[6][:-1].split('. ')]}
+            return {'translations': [part.replace(REFERENCE_CLAUSE, MARKER) + '.' for part in expected[6][:-1].split('. ')]}
         assert len(items) == 1
         text = items[0]['text']
         if len(calls) == 3:
@@ -292,7 +294,7 @@ def test_annotated_copied_paragraph_uses_existing_raw_retry(monkeypatch, outcome
 
     monkeypatch.setattr(ai, '_ollama', reply)
     if outcome == 'success':
-        assert ai.translate_segments(source, 'el', 'en') == [{**source[0], 'text': CASE['reference_translations'][0]}]
+        assert ai.translate_segments(source, 'el', 'en') == [{**source[0], 'text': CASE['reference_translations'][0].replace(REFERENCE_CLAUSE, PROJECTED_CLAUSE)}]
         assert len(calls) == 9
     elif outcome in {'later_wrong_interview', 'later_collapsed'}:
         match = 'interview' if outcome == 'later_wrong_interview' else 'collapsed|substantial|incomplete'

@@ -61,10 +61,18 @@ def test_native_surplus_number_recovers_one_paragraph(monkeypatch, first_reply):
                 core = core.replace('[[LSREF_A]]', 'LA-27')
                 results.append(references[paragraphs.index(core)].replace('LA-27', '[[LSREF_A]]'))
             else:
-                results.append(lookup[core])
+                from test_translation_permission_slot import MARKER, SOURCE_CLAUSE, REFERENCE_CLAUSE
+                if MARKER in core:
+                    assert core.count(MARKER) == 1 and MARKER in payload['messages'][0]['content']
+                    result = lookup[core.replace(MARKER, SOURCE_CLAUSE)].replace(REFERENCE_CLAUSE, MARKER)
+                    assert result.count(MARKER) == 1
+                    results.append(result)
+                else:
+                    results.append(lookup[core])
         return {'translations': results}
     monkeypatch.setattr(ai, '_ollama', respond)
-    assert ai.translate_segments(original, 'el', 'en') == [{**original[0], 'text': CASE['reference_translations'][0]}]
+    from test_translation_permission_slot import REFERENCE_CLAUSE, PROJECTED_CLAUSE
+    assert ai.translate_segments(original, 'el', 'en') == [{**original[0], 'text': CASE['reference_translations'][0].replace(REFERENCE_CLAUSE, PROJECTED_CLAUSE)}]
     assert original == snapshot and len(calls) == len(paragraphs) + 1
     assert calls[1]['response_schema']['properties']['translations']['minItems'] == 4
     assert calls[1]['response_schema']['properties']['translations']['maxItems'] == 4

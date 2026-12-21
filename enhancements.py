@@ -3921,6 +3921,72 @@ def _spent_plain_sentence_parts(core: str, source: str, target: str):
     return split
 
 
+# Experimental source-bound glossary projection for an explicit subordinate
+# consent-status clause. The repeated native sentence-frame reply joined the
+# two states with a second complementizer despite the existing prompt. Preserve
+# the complete matched relation, not an isolated word or an inferred status.
+_SPENT_PERMISSION_MARKER = "[[LSPERM_A]]"
+_SPENT_PERMISSION_CLAUSE = re.compile(
+    r"(?<=\bthat )(?P<article>the )?(?P<noun>permission|approval|consent|authori[sz]ation) "
+    r"had been (?:granted|given|approved) (?:when|while|although|even though|but) "
+    r"it had (?:only|merely|just) been (?:requested|sought|asked for)(?=[,.]|$)", re.I)
+_SPENT_PERMISSION_NOUN_EL = {"permission": "η άδεια", "approval": "η έγκριση",
+                             "consent": "η συναίνεση", "authorization": "η εξουσιοδότηση",
+                             "authorisation": "η εξουσιοδότηση"}
+_SPENT_PERMISSION_HINT = (
+    "Copy [[LSPERM_A]] exactly once, in its own sentence entry, as a complete subordinate "
+    "clause after ότι. Do not translate the marker, add a second permission clause, or omit "
+    "the surrounding condition and action. ")
+
+
+def _protect_spent_permission_clause(parts, source, target):
+    if ((source, target) != ("en", "el") or any(
+            "lsperm" in part.casefold() or "[[" in part or "]]" in part for part in parts)):
+        return None
+    matches = [(index, match) for index, part in enumerate(parts)
+               for match in _SPENT_PERMISSION_CLAUSE.finditer(part)]
+    if len(matches) != 1:
+        return None
+    index, match = matches[0]
+    # Do not protect a short standalone assertion or an ambiguous sentence
+    # containing a second permission-status clause. Leave those to the model.
+    remaining = parts[index][:match.start()] + parts[index][match.end():]
+    if (_REQUESTED_PERMISSION_EN.search(_normalized_duration_text(remaining))
+            or sum(char.isalpha() for char in remaining) < 12):
+        return None
+    protected = list(parts)
+    protected[index] = (parts[index][:match.start()] + _SPENT_PERMISSION_MARKER
+                        + parts[index][match.end():])
+    if len(_translation_json(protected).encode("utf-8")) > MAX_JSON_TRANSLATION_INPUT_BYTES:
+        return None
+    replacement = _SPENT_PERMISSION_NOUN_EL[match.group("noun").lower()] + " είχε δοθεί ενώ είχε μόνο ζητηθεί"
+    return protected, (index, replacement)
+
+
+def _restore_spent_permission_clause(replies, ledger):
+    index, replacement = ledger
+    error = ("The translation did not preserve the protected requested and granted permission clause. "
+             "It was not saved as a completed translation; the original transcript remains available.")
+    restored = list(replies)
+    for i, reply in enumerate(restored):
+        if i == index:
+            if (reply.count(_SPENT_PERMISSION_MARKER) != 1
+                    or not re.search(r"(?<!\w)" + re.escape(_SPENT_PERMISSION_MARKER) + r"(?!\w)", reply)
+                    or not re.search(r"\bότι\s+" + re.escape(_SPENT_PERMISSION_MARKER), reply, re.I)):
+                raise EnhancementError(error)
+            remainder = reply.replace(_SPENT_PERMISSION_MARKER, "")
+            if not re.search(r"[Α-Ωα-ωΆΈΉΊΌΎΏάέήίόύώϊϋΐΰ]", remainder):
+                raise EnhancementError(error)
+            # Reject an explicitly duplicated grant/request relation outside
+            # the slot; the decoded result is validated again after projection.
+            if _has_requested_permission_contrast_el(_normalized_duration_text(remainder)):
+                raise EnhancementError(error)
+            restored[i] = reply.replace(_SPENT_PERMISSION_MARKER, replacement)
+        if "lsperm" in restored[i].casefold():
+            raise EnhancementError(error)
+    return restored
+
+
 def _check_duration_recovery(translated, required, target):
     """A retry must explicitly restore each detected elapsed relation, not just its number."""
     for index, pairs in required.items():
@@ -4145,6 +4211,9 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                 "items": {"type": "string", "pattern": ending_pattern},
                 "minItems": len(parts), "maxItems": len(parts),
             }}}
+            permission_slot = (_protect_spent_permission_clause(parts, source, target)
+                               if plain_frame else None)
+            request_parts = permission_slot[0] if permission_slot is not None else parts
             sentence_messages = [
                 {"role": "system", "content": messages[0]["content"] +
                  " All entries are consecutive sentences of one paragraph. Use surrounding "
@@ -4156,8 +4225,9 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                     "είχε δοθεί ενώ είχε μόνο ζητηθεί. Do not join the states "
                     "with a second ότι or treat them as equivalent."
                     if plain_frame and any(_REQUESTED_PERMISSION_EN.search(_normalized_duration_text(part))
-                                           for part in parts) else "")},
-                {"role": "user", "content": f"Translate each text into {target_name}. Keep all content, never summarize. JSON input: {_translation_json(parts)}"},
+                                           for part in parts) else "")
+                 + (_SPENT_PERMISSION_HINT if permission_slot is not None else "")},
+                {"role": "user", "content": f"Translate each text into {target_name}. Keep all content, never summarize. JSON input: {_translation_json(request_parts)}"},
             ]
             sentence_payload = {"task": "translation", "messages": sentence_messages,
                                 "response_schema": sentence_schema}
@@ -4171,6 +4241,8 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
             if (not isinstance(replies, list) or len(replies) != len(parts)
                     or any(not isinstance(x, str) or not x.strip() for x in replies)):
                 raise EnhancementError("Ollama could not return the expected number of translations. Try a better language model.")
+            if permission_slot is not None:
+                replies = _restore_spent_permission_clause(replies, permission_slot[1])
             for before, after in zip(parts, replies):
                 _validate_translation_text(after)
                 # This frame admits complete declarative source sentences only.

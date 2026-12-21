@@ -6,6 +6,7 @@ import json
 import enhancements as ai
 import pytest
 from test_translation_surplus_number_recovery import CASE, OBSERVED
+from test_translation_permission_slot import MARKER, SOURCE_CLAUSE, REFERENCE_CLAUSE, PROJECTED_CLAUSE
 
 PARAGRAPHS = CASE['segments'][0]['text'].split('\n\n')
 REFERENCES = CASE['reference_translations'][0].split('\n\n')
@@ -38,14 +39,17 @@ def test_one_spent_permission_frame(monkeypatch, bad):
         cores = [item['text'] for item in items]
         if len(calls) == 1:
             return {'translations': [OBSERVED]}
-        if ' '.join(cores) == SOURCE:
+        if ' '.join(cores).replace(MARKER, SOURCE_CLAUSE) == SOURCE:
             assert len(cores) == 4
             assert 'είχε δοθεί ενώ είχε μόνο ζητηθεί' in payload['messages'][0]['content']
             assert len(ai._translation_json(cores).encode()) <= ai.MAX_JSON_TRANSLATION_INPUT_BYTES
             spec = payload['response_schema']['properties']['translations']
             assert spec['minItems'] == spec['maxItems'] == 4
             assert 'pattern' in spec['items']
-            answers = [lookup[core] for core in cores]
+            assert cores[-1].count(MARKER) == 1 and MARKER in payload['messages'][0]['content']
+            answers = [lookup[core.replace(MARKER, SOURCE_CLAUSE)] for core in cores]
+            answers[-1] = answers[-1].replace(REFERENCE_CLAUSE, MARKER)
+            assert answers[-1].count(MARKER) == 1
             if bad == 'contrast':
                 answers[-1] = ACTUAL.split('. ')[-1]
             if bad == 'numbers':
@@ -60,7 +64,7 @@ def test_one_spent_permission_frame(monkeypatch, bad):
             ai.translate_segments(source, 'el', 'en')
         assert len(calls) == len(PARAGRAPHS)
     else:
-        assert ai.translate_segments(source, 'el', 'en') == [{**source[0], 'text': CASE['reference_translations'][0]}]
+        assert ai.translate_segments(source, 'el', 'en') == [{**source[0], 'text': CASE['reference_translations'][0].replace(REFERENCE_CLAUSE, PROJECTED_CLAUSE)}]
         assert len(calls) == len(PARAGRAPHS) + 1
     assert source == before
 
