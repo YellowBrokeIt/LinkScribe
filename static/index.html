@@ -704,6 +704,8 @@
    root.hidden=false;if(scroll)root.scrollIntoView({behavior:"smooth",block:"start"});
    if((details.summary||details.highlights||targets.length) && job.library_id){
      try {
+       // Recovery and editor mutations can supply the already confirmed saved
+       // snapshot. Do not fetch it again and risk losing committed details.
        const record=savedRecord||await readStatus(`/api/library/${encodeURIComponent(job.library_id)}`);
        if(resultJob!==job)return;
        renderDownloads($("downloads"),downloadRoot,{summary:!!record.summary,translation:Object.keys(record.translations||{}),highlights:!!record.highlights});
@@ -1121,7 +1123,7 @@
      renderEditorSummary(saved);
      renderHighlights($("editor-highlights-result"),saved.highlights,saved.segments,index=>{editorPage=Math.floor(index/perPage);showEditorPage();$("editor-rows").scrollIntoView({behavior:"smooth",block:"start"});});
      $("editor-message").textContent=dirty?"Highlights saved for the earlier source. Your unsaved edits are still here; saving source changes will clear those highlights.":"Source highlights saved. Review them with the full transcript.";
-     if(resultJob?.library_id===id)await showResults({...resultJob,extras:{...resultJob.extras,highlights:!!saved.highlights}},false);
+     if(resultJob?.library_id===id&&!$("results").hidden)await showResults({...resultJob,extras:{...resultJob.extras,highlights:!!saved.highlights}},false,saved);
    }catch(e){if(editing?.id===id&&editing.updated_at===expected)$("editor-message").textContent="Could not create highlights: "+e.message;}
    finally{editorHighlighting=false;$("editor-save").disabled=editorSaving||editorGenerating;$("editor-highlights").disabled=editorDirty||editorSaving||editorGenerating;updateEditorGenerationControls();}
  });
@@ -1136,7 +1138,7 @@
        const saved=await api(`/api/library/${encodeURIComponent(id)}/generate/${kind}?expected_updated_at=${encodeURIComponent(expected)}`,{method:"POST"});
        if(tab==="library")loadLibrary();
        if(resultJob?.library_id===id && !$("results").hidden){
-         await showResults({...resultJob,extras:{...resultJob.extras,summary:!!saved.summary,translation_language:Object.keys(saved.translations||{})[0]||"",translation_languages:Object.keys(saved.translations||{}),highlights:!!saved.highlights}},false);
+         await showResults({...resultJob,extras:{...resultJob.extras,summary:!!saved.summary,translation_language:Object.keys(saved.translations||{})[0]||"",translation_languages:Object.keys(saved.translations||{}),highlights:!!saved.highlights}},false,saved);
        }
        // Reopening this same record during generation may have read the old
        // revision. Reconcile only that exact revision, never another record or
@@ -1202,7 +1204,7 @@
          extras:{...resultJob.extras,summary:!!saved.summary,highlights:!!saved.highlights,
            translation_language:Object.keys(saved.translations||{})[0]||"",
            translation_languages:Object.keys(saved.translations||{}),
-           speakers:saved.segments.some(s=>s.speaker)}},false);
+           speakers:saved.segments.some(s=>s.speaker)}},false,saved);
      }
      if(!editing||editing.id!==id||editing.updated_at!==expected)return;
      const reopened=session!==editorSession;
