@@ -692,7 +692,9 @@
    // The complete target list is authoritative; old job receipts only have
    // the first target. Optional detail hydration must not hide valid exports.
    const targets=Array.isArray(details.translation_languages)?details.translation_languages:(details.translation_language?[details.translation_language]:[]);
-   const downloadRoot=job.fromLibrary?`/api/library/${encodeURIComponent(job.library_id)}`:`/api/jobs/${encodeURIComponent(job.id)}`;
+   // Completed job receipts bind their own immutable saved row. Use that
+   // durable route even before the live job expires or the server restarts.
+   const downloadRoot=job.library_id&&job.library_id===job.id?`/api/library/${encodeURIComponent(job.library_id)}`:`/api/jobs/${encodeURIComponent(job.id)}`;
    renderDownloads($("downloads"),downloadRoot,{summary:details.summary,translation:targets,highlights:details.highlights});
    renderWarnings($("result-warnings"),job.warnings,job.library_id?region=>openEditor(job.library_id,0,null,region):null);
    $("result-actions").replaceChildren();

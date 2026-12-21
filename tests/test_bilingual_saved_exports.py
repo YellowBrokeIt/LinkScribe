@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import time
 from pathlib import Path
 import zipfile
 
@@ -224,13 +225,38 @@ def test_dual_target_live_result_when_saved_detail_unavailable(bilingual, browse
         name = "English" if language == "en" else "Greek"
         for fmt in ("txt", "srt", "vtt", "json"):
             link = page.locator("#downloads").get_by_role("link", name=f"↓ {name} {fmt.upper()}")
-            href = f"/api/jobs/{job.id}/download/translation_{language}_{fmt}"
+            href = f"/api/library/{job.id}/download/translation_{language}_{fmt}"
             pw.expect(link).to_have_attribute("href", href)
             assert client.get(href).status_code == 200
     for width in (390, 320):
         page.set_viewport_size({"width": width, "height": 800})
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert library.get(job.id)["translations"] == outputs
+
+
+def test_visible_completed_downloads_survive_job_expiry(bilingual, browser_page):
+    job, source, outputs = bilingual
+    client, page, pw = browser_page
+    page.locator("#tab-link").click()
+    details = client.get(f"/api/jobs/{job.id}").json()
+    page.evaluate("job=>window.qaShowResults(job)", details)
+    pw.expect(page.locator("#results")).to_be_visible()
+    links = page.locator("#downloads a")
+    pw.expect(links).to_have_count(13)
+    urls = links.evaluate_all("links=>links.map(a=>a.getAttribute('href'))")
+    original = {url: client.get(url).content for url in urls}
+    assert all(original.values())
+    job.finished_at = time.time() - app.JOB_TTL - 1
+    assert client.get(f"/api/jobs/{job.id}").status_code == 404
+    assert job.id not in app.jobs
+    for url in urls:
+        response = client.get(url)
+        assert response.status_code == 200, url
+        assert response.content == original[url]
+        assert url.startswith(f"/api/library/{job.id}/download/")
+    assert library.get(job.id)["translations"] == outputs
+    assert client.delete(f"/api/library/{job.id}").status_code == 200
+    assert all(client.get(url).status_code == 404 for url in urls)
 
 
 def test_retained_native_translation_presentation(tmp_path, monkeypatch, bilingual, browser_page):
@@ -291,7 +317,7 @@ def test_completed_link_result_specific_target(bilingual, browser_page, monkeypa
     page.locator("#submit").click()
     pw.expect(page.locator("#results")).to_be_visible(timeout=20000)
     record = next(item for item in client.get("/api/library").json()["items"] if item["title"] != "Bilingual record")
-    root = f"/api/jobs/{record['id']}/download"
+    root = f"/api/library/{record['id']}/download"
     for fmt in ("txt", "srt", "vtt", "json"):
         link = page.locator("#downloads").get_by_role("link", name=f"↓ Greek {fmt.upper()}")
         pw.expect(link).to_have_attribute("href", f"{root}/translation_el_{fmt}")

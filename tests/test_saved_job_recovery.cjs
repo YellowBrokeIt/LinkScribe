@@ -33,9 +33,15 @@ async function run(html){
   `);
   const assert=(ok,message)=>{if(!ok)throw Error(message);};
   const checks=[
-    ["normal live result unchanged",async()=>{
+    ["normal live result uses its durable saved download root",async()=>{
       const h=harness(id,async()=>done,other);await h.track();const s=h.state();
-      assert(s.calls.join()===live&&s.downloads[0].root===live&&s.clears.length===1,"normal live path");
+      assert(s.calls.join()===live&&s.downloads[0].root===library&&s.clears.length===1,"normal live path");
+    }],
+    ["unbound or foreign library identity does not change the download root",async()=>{
+      for(const library_id of [null,other]){
+        const h=harness(id,async()=>({...done,library_id}),other);await h.track();
+        assert(h.state().downloads[0].root===live,"unbound/foreign download root");
+      }
     }],
     ["expired completed job recovers exact library row",async()=>{
       const h=harness(id,async url=>{if(url===live)throw missing();return record;},other);
