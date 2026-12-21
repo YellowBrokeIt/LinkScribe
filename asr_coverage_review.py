@@ -1,0 +1,124 @@
+"""Conservative advisory review of exact digital pauses and ASR timestamps.
+
+This is not speech detection, a quality score, a new decoder, or proof that a
+transcript is complete. It never removes, edits, or retries recognized text.
+"""
+from bisect import bisect_left, bisect_right
+import math
+from numbers import Real
+
+import numpy as np
+
+RATE = 16000
+FRAME = RATE // 50
+MIN_PAUSE = 30  # 600 ms, exact digital zero only
+MIN_ISLAND = 2 * RATE
+TOLERANCE = RATE // 4
+SCAN_FRAMES = 1500
+MAX_REGIONS = 3
+
+
+def _islands(audio):
+    """Return nonzero groups separated by long zero runs; bounded block scans."""
+    count = len(audio) // FRAME
+    active_start = last_active = None
+    islands = []
+    for first in range(0, count, SCAN_FRAMES):
+        block = audio[first*FRAME:min(count, first+SCAN_FRAMES)*FRAME]
+        if not np.isfinite(block).all():
+            return None
+        flags = np.any(block.reshape(-1, FRAME), axis=1)
+        for index in np.flatnonzero(flags):
+            index = first + int(index)
+            if last_active is None or index-last_active-1 >= MIN_PAUSE:
+                if last_active is not None:
+                    islands.append((active_start*FRAME, (last_active+1)*FRAME))
+                active_start = index
+            last_active = index
+    tail = audio[count*FRAME:]
+    if not np.isfinite(tail).all():
+        return None
+    if tail.any():
+        if last_active is None or count-last_active-1 >= MIN_PAUSE:
+            if last_active is not None:
+                islands.append((active_start*FRAME, (last_active+1)*FRAME))
+            active_start = count
+        islands.append((active_start*FRAME, len(audio)))
+    elif last_active is not None:
+        islands.append((active_start*FRAME, (last_active+1)*FRAME))
+    return islands
+
+
+def review_regions(audio, segments):
+    """Return up to three chronological (start_sample, end_sample, reason) hints.
+
+    A missing island must be almost entirely outside all recognized intervals.
+    A stretched repeat must be much longer than the exact same recognized text
+    elsewhere and contain substantial parts of multiple separated sound groups.
+    Continuous background audio and unsupported inputs are not assessed.
+    """
+    if (not isinstance(audio, np.ndarray) or audio.ndim != 1 or
+            audio.dtype != np.float32 or not 10*RATE <= len(audio) <= 7200*RATE or
+            not isinstance(segments, list) or not 0 < len(segments) <= 30000):
+        return []
+    rows, shortest, merged = [], {}, []
+    previous = -1
+    for s in segments:
+        if not isinstance(s, dict):
+            return []
+        a, b, text = s.get('start'), s.get('end'), s.get('text')
+        if (not all(isinstance(v, Real) and not isinstance(v, bool) and math.isfinite(v)
+                    for v in (a, b)) or not 0 <= a < b <= len(audio)/RATE or a < previous or
+                not isinstance(text, str) or not text.strip()):
+            return []
+        previous = a
+        a, b = math.floor(a*RATE), min(len(audio), math.ceil(b*RATE))
+        # Only exact case/space-normalized text, no fuzzy or language assumptions.
+        key = ' '.join(text.casefold().split()) if len(text) <= 1024 else ''
+        if len(key.split()) >= 5:
+            shortest[key] = min(shortest.get(key, b-a), b-a)
+        rows.append((a, b, key))
+        if merged and a <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(b, merged[-1][1]))
+        else:
+            merged.append((a, b))
+    islands = _islands(audio)
+    if not islands or len(islands) < 2:
+        return []
+    islands = [(a, b) for a,b in islands if b-a >= MIN_ISLAND]
+    if not islands:
+        return []
+    starts, ends = zip(*islands)
+    hints = []
+    # Each candidate must have no meaningful overlap with the UNION of cues.
+    j = 0
+    for a, b in islands:
+        while j < len(merged) and merged[j][1] <= a+TOLERANCE:
+            j += 1
+        if j == len(merged) or merged[j][0] >= b-TOLERANCE:
+            hints.append((a, b, 'uncovered_sound'))
+    for a, b, key in rows:
+        short = shortest.get(key, b-a)
+        if b-a < max(short*2.5, short+5*RATE):
+            continue
+        # For disjoint qualifying islands only the first and last may be
+        # partial. These bounds count intersections of at least MIN_ISLAND.
+        lo = bisect_left(ends, a+MIN_ISLAND)
+        hi = bisect_right(starts, b-MIN_ISLAND)
+        if hi-lo >= 2:
+            hints.append((a, b, 'stretched_repeat'))
+    return sorted(hints)[:MAX_REGIONS]
+
+
+def review_warning(audio, segments):
+    regions = review_regions(audio, segments)
+    if not regions:
+        return None
+    def clock(sample, *, end=False):
+        seconds = (sample+RATE-1)//RATE if end else sample//RATE
+        hours, remainder = divmod(seconds, 3600)
+        minutes, seconds = divmod(remainder, 60)
+        return f'{hours:02}:{minutes:02}:{seconds:02}'
+    times = ', '.join(f'{clock(a)}–{clock(b, end=True)}' for a,b,_ in regions)
+    return (f'Review audio at {times}: sound may be missing from the transcript or may be non-speech. '
+            'Original recognized text retained.')

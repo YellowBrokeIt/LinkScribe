@@ -15,7 +15,7 @@ import sys
 import zipfile
 
 RUNTIME = (
-    'app.py', 'asr_timing.py', 'batch_store.py', 'desktop_launcher.py',
+    'app.py', 'asr_timing.py', 'asr_coverage_review.py', 'batch_store.py', 'desktop_launcher.py',
     'diagnostics.py', 'diarization.py', 'enhancements.py', 'library.py',
     'library_backup.py', 'marian_translation.py', 'runtime_check.py',
     'source_highlights.py', 'sources.py', 'translation_weekdays.py',

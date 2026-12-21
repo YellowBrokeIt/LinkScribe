@@ -46,6 +46,7 @@ import library_backup
 import diagnostics
 from desktop_launcher import installation_id
 import asr_timing
+import asr_coverage_review
 from sources import Source, parse_source
 from runtime_check import runtime_details, yt_dlp_js_options
 from enhancements import EnhancementError, assign_speakers, translate_segments, summarize_segments
@@ -1131,6 +1132,15 @@ def _recognize(path: Path, language: str, model: str, *, speaker_timing: bool = 
     if timestamp_retry:
         result.asr_provenance["timestamp_retry"] = True
         result.warnings.append("Speech recognition was retried once after an out-of-recording timestamp. Review the recovered transcript for accuracy.")
+    # Advisory only: never replace admitted text or alter recognition options.
+    # A missing diagnostic must not turn a successfully recognized job into an error.
+    try:
+        coverage_warning = asr_coverage_review.review_warning(audio, output)
+        if coverage_warning:
+            _append_optional_warning({"asr": result.asr_provenance}, result.warnings,
+                                     coverage_warning, "Some audio may require transcript review.", 8)
+    except Exception as exc:
+        print(f"[LinkScribe] Optional coverage review unavailable ({type(exc).__name__})")
     if speaker_timing:
         _recognition_progress(progress_job_id, "Aligning word timings for speaker labels...")
         try:
