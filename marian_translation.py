@@ -391,6 +391,63 @@ def _text_units(text: str, source: str):
         yield True, sentence
 
 
+# The Greek subject is often omitted from a subsequent sentence. Preserve
+# nearby context without guessing or rewriting the translated actor. These
+# are conservative grouping cues, not a Greek grammatical parser.
+_GREEK_EXPLICIT_SUBJECT = re.compile(
+    r"^[ \t]*(?:[^,\r\n.!?;;]{1,60},[ \t]+)?[ΟοΗη][ \t]+"
+    r"[Α-ΩΆΈΉΊΌΎΏα-ωάέήίόύώϊϋΐΰ][α-ωάέήίόύώϊϋΐΰ]+[ \t]+[α-ωάέήίόύώϊϋΐΰ]"
+)
+_GREEK_NEGATIVE_CONTINUATION = re.compile(
+    r"^Δεν[ \t]+(?!(?:πρέπει|υπάρχει|χρειάζεται|γίνεται|είναι)\b)[α-ωάέήίόύώϊϋΐΰ]"
+)
+_GREEK_PAST_CONTINUATION = re.compile(
+    r"^[Α-ΩΆΈΉΊΌΎΏ][α-ωάέήίόύώϊϋΐΰ]+(?:σε|ξε|ψε|θηκε|τηκε|στηκε|χτηκε)\b"
+)
+
+
+def _context_text_units(text: str, source: str, tokenizer):
+    """Keep selected two-sentence Greek inputs within the original token cap.
+
+    This is a context experiment, not coreference resolution. Do not join
+    quoted text, lines or separate transcript segments. The model translates
+    original source text only; the final validators remain unchanged.
+    """
+    units = _text_units(text, source)
+    if source != "el":
+        yield from units
+        return
+    pending = None
+    quoted = False
+    for translate, unit in units:
+        if not translate:
+            if pending is not None:
+                yield True, pending
+                pending = None
+            quoted = not quoted
+            yield False, unit
+            continue
+        if quoted:
+            yield True, unit
+            continue
+        if pending is not None:
+            candidate = pending + unit
+            if (pending.rstrip().endswith(".")
+                    and not any(c in pending or c in unit.strip() for c in "\r\n\"'«»“”‘’")
+                    and _GREEK_EXPLICIT_SUBJECT.match(pending)
+                    and (_GREEK_NEGATIVE_CONTINUATION.match(unit.lstrip())
+                         or _GREEK_PAST_CONTINUATION.match(unit.lstrip()))
+                    and len(tokenizer.encode(candidate.strip(), out_type=str)) <= MAX_SOURCE_TOKENS
+                    and len(tokenizer.encode(candidate, out_type=str)) <= MAX_SOURCE_TOKENS):
+                yield True, candidate
+                pending = None
+                continue
+            yield True, pending
+        pending = unit
+    if pending is not None:
+        yield True, pending
+
+
 def _translate_batch(engine, source_tokenizer, target_tokenizer, texts: list[str]) -> list[str]:
     """One observable real inference boundary, also used by evaluation tooling."""
     tokens = [source_tokenizer.encode(text, out_type=str) for text in texts]
@@ -551,7 +608,7 @@ def translate_segments(segments: list[dict[str, Any]], source: str, target: str)
         batch.clear()
 
     for index, segment in enumerate(segments):
-        for translate, unit in _text_units(segment["text"], source):
+        for translate, unit in _context_text_units(segment["text"], source, source_sp):
             if not translate or not unit.strip():
                 parts[index].append(admit(index, unit))
                 continue
