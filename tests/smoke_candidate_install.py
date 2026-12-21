@@ -81,7 +81,7 @@ def extract_candidate(artifact_dir: Path, destination: Path,
             if not item.is_dir():
                 files.add(name)
         required = {"LinkScribe/start_linux.sh", "LinkScribe/requirements.txt",
-                    "LinkScribe/app.py", "LinkScribe/asr_timing.py",
+                    "LinkScribe/app.py", "LinkScribe/asr_timing.py", "LinkScribe/asr_coverage_review.py",
                     "LinkScribe/static/index.html", "LinkScribe/launch.sh",
                     "LinkScribe/desktop_launcher.py"}
         if not required.issubset(files):

@@ -46,7 +46,6 @@ import library_backup
 import diagnostics
 from desktop_launcher import installation_id
 import asr_timing
-import asr_coverage_review
 from sources import Source, parse_source
 from runtime_check import runtime_details, yt_dlp_js_options
 from enhancements import EnhancementError, assign_speakers, translate_segments, summarize_segments
@@ -1135,6 +1134,7 @@ def _recognize(path: Path, language: str, model: str, *, speaker_timing: bool = 
     # Advisory only: never replace admitted text or alter recognition options.
     # A missing diagnostic must not turn a successfully recognized job into an error.
     try:
+        import asr_coverage_review
         coverage_warning = asr_coverage_review.review_warning(audio, output)
         if coverage_warning:
             _append_optional_warning({"asr": result.asr_provenance}, result.warnings,
