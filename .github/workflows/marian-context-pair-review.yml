@@ -18,9 +18,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      LINKSCRIBE_TRANSLATION_BACKEND: marian
-      LINKSCRIBE_TRANSLATION_THREADS: '4'
-      LINKSCRIBE_TRANSLATION_CACHE: ${{ runner.temp }}/linkscribe-marian-models
       HF_HUB_DISABLE_TELEMETRY: '1'
     steps:
       - uses: actions/checkout@v4
@@ -37,6 +34,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          export LINKSCRIBE_TRANSLATION_BACKEND=marian LINKSCRIBE_TRANSLATION_THREADS=4
+          export LINKSCRIBE_TRANSLATION_CACHE="$RUNNER_TEMP/linkscribe-marian-models"
           evidence="$RUNNER_TEMP/linkscribe-marian-context-evidence"
           mkdir -p "$evidence"
           /usr/bin/time -v -o "$evidence/setup-resource.txt" python -m marian_translation --pair el-en
@@ -44,6 +43,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          export LINKSCRIBE_TRANSLATION_BACKEND=marian LINKSCRIBE_TRANSLATION_THREADS=4
+          export LINKSCRIBE_TRANSLATION_CACHE="$RUNNER_TEMP/linkscribe-marian-models"
           evidence="$RUNNER_TEMP/linkscribe-marian-context-evidence"
           /usr/bin/time -v -o "$evidence/evaluation-resource.txt" env PYTHONPATH=. python tests/probe_marian_context_pair.py --output "$evidence"
       - uses: actions/upload-artifact@v4
