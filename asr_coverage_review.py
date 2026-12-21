@@ -49,8 +49,8 @@ def _islands(audio):
     return islands
 
 
-def review_regions(audio, segments):
-    """Return up to three chronological (start_sample, end_sample, reason) hints.
+def _all_review_regions(audio, segments):
+    """Collect chronological (start_sample, end_sample, reason) hints.
 
     A missing island must be almost entirely outside all recognized intervals.
     A stretched repeat must be much longer than the exact same recognized text
@@ -107,11 +107,16 @@ def review_regions(audio, segments):
         hi = bisect_right(starts, b-MIN_ISLAND)
         if hi-lo >= 2:
             hints.append((a, b, 'stretched_repeat'))
-    return sorted(hints)[:MAX_REGIONS]
+    return sorted(hints)
+
+
+def review_regions(audio, segments):
+    """Return up to three chronological hints for bounded consumers."""
+    return _all_review_regions(audio, segments)[:MAX_REGIONS]
 
 
 def review_warning(audio, segments):
-    regions = review_regions(audio, segments)
+    regions = _all_review_regions(audio, segments)
     if not regions:
         return None
     def clock(sample, *, end=False):
@@ -119,6 +124,7 @@ def review_warning(audio, segments):
         hours, remainder = divmod(seconds, 3600)
         minutes, seconds = divmod(remainder, 60)
         return f'{hours:02}:{minutes:02}:{seconds:02}'
-    times = ', '.join(f'{clock(a)}–{clock(b, end=True)}' for a,b,_ in regions)
+    times = ', '.join(f'{clock(a)}–{clock(b, end=True)}' for a,b,_ in regions[:MAX_REGIONS])
+    extra = ' More possible review areas are not listed.' if len(regions) > MAX_REGIONS else ''
     return (f'Review audio at {times}: sound may be missing from the transcript or may be non-speech. '
-            'Original recognized text retained.')
+            'Original recognized text retained.' + extra)
