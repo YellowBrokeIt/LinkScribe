@@ -1,0 +1,82 @@
+name: Native ASR targeted recovery proposals
+on:
+  push:
+    branches: ['review/linkscribe-asr-targeted-recovery-20261221']
+    paths:
+      - .github/workflows/asr-targeted-recovery.yml
+permissions:
+  contents: read
+concurrency:
+  group: asr-targeted-recovery-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  screen:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      HF_HUB_DISABLE_TELEMETRY: '1'
+      ORT_DISABLE_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install unchanged pinned native dependencies
+        run: |
+          set -euo pipefail
+          python -m pip install -r requirements.txt pytest httpx 'faster-whisper==1.2.1' 'numpy==2.4.6' 'ctranslate2==4.9.4' 'av==16.1.0'
+          python -m pip check
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get -o Acquire::Retries=2 update
+            sudo apt-get -o Acquire::Retries=2 install -y --no-install-recommends ffmpeg
+          fi
+      - name: Verify source and local proposal contract before acquisition
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          test -z "$(git status --porcelain --untracked-files=no)"
+          python -m pytest -q tests/test_asr_targeted_recovery.py tests/test_asr_coverage_review.py
+          HF_HUB_OFFLINE=1 LINKSCRIBE_DEVICE=cpu PYTHONPATH=tests python -c 'import qa_asr_targeted_recovery, qa_bounded_mel_speech, app, ctranslate2'
+          mkdir -p "$RUNNER_TEMP/targeted-evidence"
+          export HF_HOME="$RUNNER_TEMP/targeted-hf"
+          PYTHONPATH=tests python - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+          from importlib.metadata import version
+          from faster_whisper.utils import download_model
+          from smoke_real_asr_quality import sha256, checkpoint
+          plan = json.loads(Path('docs/speaker-current-head-2026-12-11/hosted-plan.json').read_text())['models']['recognizer']
+          assert plan['revision'] == '536b0662742c02347bc0e980a01041f333bce120'
+          snapshot = Path(download_model('small', revision=plan['revision']))
+          assert snapshot.name == plan['revision']
+          for name, spec in plan['files'].items():
+              assert (snapshot / name).stat().st_size == spec['bytes'] and sha256(snapshot / name) == spec['sha256'], name
+          refs = snapshot.parent.parent / 'refs'
+          refs.mkdir(exist_ok=True)
+          (refs / 'main').write_text(plan['revision'])
+          checkpoint(Path(os.environ['RUNNER_TEMP']) / 'targeted-evidence/model.json', {
+              'model': plan, 'commit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
+              'runtime': {p: version(p) for p in ('faster-whisper', 'ctranslate2', 'numpy', 'av')},
+              'sources': {p: sha256(Path(p)) for p in ('app.py', 'asr_coverage_review.py', 'asr_targeted_recovery.py', 'tests/test_asr_targeted_recovery.py', 'tests/qa_asr_targeted_recovery.py', 'tests/qa_bounded_mel_speech.py', 'tests/smoke_real_asr_quality.py', '.github/workflows/asr-targeted-recovery.yml')}})
+          PY
+      - name: Native baseline and bounded proposals under original CPU and RAM caps
+        run: |
+          set -euo pipefail
+          sudo systemd-run --wait --pipe --collect --service-type=exec \
+            --unit=linkscribe-targeted-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT} \
+            --property="User=$(id -un)" --property="WorkingDirectory=$PWD" \
+            --property=MemoryMax=7838314496 --property=MemorySwapMax=0 --property=CPUQuota=400% \
+            --setenv="HF_HOME=$RUNNER_TEMP/targeted-hf" --setenv=HF_HUB_OFFLINE=1 \
+            --setenv=LINKSCRIBE_DEVICE=cpu --setenv=HF_HUB_DISABLE_TELEMETRY=1 \
+            --setenv=ORT_DISABLE_TELEMETRY=1 --setenv=PYTHONUNBUFFERED=1 \
+            /usr/bin/timeout --kill-after=10s 420s "$(command -v python)" \
+            tests/qa_asr_targeted_recovery.py "$RUNNER_TEMP/targeted-work" "$RUNNER_TEMP/targeted-evidence"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linkscribe-asr-targeted-${{ github.sha }}
+          path: ${{ runner.temp }}/targeted-evidence/
+          if-no-files-found: warn
+          retention-days: 30
