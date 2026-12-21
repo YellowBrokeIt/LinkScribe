@@ -1,0 +1,108 @@
+name: Native ASR conservative bilingual windows
+on:
+  push:
+    branches: ['review/linkscribe-asr-safe-native-20261221']
+    paths:
+      - asr_safe_windows.py
+      - asr_window_recognition.py
+      - tests/test_asr_safe_windows.py
+      - tests/test_asr_window_recognition.py
+      - tests/qa_asr_safe_native.py
+      - tests/test_asr_safe_native_qa.py
+      - .github/workflows/asr-safe-native.yml
+permissions:
+  contents: read
+concurrency:
+  group: asr-safe-native-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
+    env:
+      HF_HUB_DISABLE_TELEMETRY: '1'
+      ORT_DISABLE_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install pinned native speech dependencies
+        run: |
+          set -euo pipefail
+          python -m pip install -r requirements.txt pytest httpx 'faster-whisper==1.2.1' 'numpy==2.4.6' 'ctranslate2==4.9.4' 'av==16.1.0'
+          python -m pip check
+          packages=()
+          if ! command -v espeak-ng >/dev/null && ! command -v espeak >/dev/null; then
+            packages+=(espeak-ng)
+          fi
+          if ! command -v ffmpeg >/dev/null; then
+            packages+=(ffmpeg)
+          fi
+          if ((${#packages[@]})); then
+            sudo apt-get -o Acquire::Retries=2 update
+            sudo apt-get -o Acquire::Retries=2 install -y --no-install-recommends "${packages[@]}"
+          fi
+          if ! command -v espeak-ng; then
+            command -v espeak
+          fi
+          command -v ffmpeg
+      - name: Verify sources, retained prefix geometry and bilingual inputs
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          test -z "$(git status --porcelain --untracked-files=no)"
+          python -m pytest -q tests/test_asr_retry_pressure.py tests/test_bounded_mel_speech.py tests/test_asr_fanout_prefix.py tests/test_asr_physical_prefix.py tests/test_asr_safe_windows.py tests/test_asr_window_recognition.py tests/test_asr_safe_native_qa.py
+          # Test the actual direct-script import path before acquiring the model.
+          env -u PYTHONPATH HF_HUB_OFFLINE=1 LINKSCRIBE_DEVICE=cpu python tests/qa_asr_safe_native.py preflight
+          mkdir -p "$RUNNER_TEMP/retry-evidence"
+          python tests/qa_asr_safe_native.py prepare "$RUNNER_TEMP/retry-work" "$RUNNER_TEMP/retry-evidence"
+          python -c 'import json,sys; m=json.load(open(sys.argv[1])); assert m["historical_input_match"], "Historical prefix hash mismatch; retain manifest before inference"' "$RUNNER_TEMP/retry-evidence/prefix.json"
+          export HF_HOME="$RUNNER_TEMP/retry-hf"
+          PYTHONPATH=tests python - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+          from importlib.metadata import version
+          from faster_whisper.utils import download_model
+          from smoke_real_asr_quality import sha256, checkpoint
+          plan = json.loads(Path('docs/speaker-current-head-2026-12-11/hosted-plan.json').read_text())['models']['recognizer']
+          assert plan['revision'] == '536b0662742c02347bc0e980a01041f333bce120'
+          snapshot = Path(download_model('small', revision=plan['revision']))
+          assert snapshot.name == plan['revision']
+          for name, spec in plan['files'].items():
+              assert (snapshot / name).stat().st_size == spec['bytes'] and sha256(snapshot / name) == spec['sha256'], name
+          refs = snapshot.parent.parent / 'refs'
+          refs.mkdir(exist_ok=True)
+          (refs / 'main').write_text(plan['revision'])
+          checkpoint(Path(os.environ['RUNNER_TEMP']) / 'retry-evidence/model.json', {
+              'model': plan, 'commit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
+              'runtime': {p: version(p) for p in ('faster-whisper', 'ctranslate2', 'numpy', 'av')},
+              'sources': {p: sha256(Path(p)) for p in ('app.py', 'tests/qa_asr_retry_pressure.py', 'tests/test_asr_retry_pressure.py', 'tests/qa_bounded_mel_speech.py', 'tests/smoke_real_asr_quality.py', 'tests/qa_asr_fanout_prefix.py', 'tests/test_asr_fanout_prefix.py', 'tests/qa_asr_physical_prefix.py', 'tests/test_asr_physical_prefix.py', 'asr_safe_windows.py', 'asr_window_recognition.py', 'tests/test_asr_safe_windows.py', 'tests/test_asr_window_recognition.py', 'tests/qa_asr_safe_native.py', 'tests/test_asr_safe_native_qa.py', '.github/workflows/asr-safe-native.yml')}})
+          PY
+      - name: Native paired screen under original CPU and RAM caps
+        run: |
+          set -euo pipefail
+          failed=0
+          for variant in baseline candidate; do
+            sudo systemd-run --wait --pipe --collect --service-type=exec \
+              --unit=linkscribe-retry-$variant-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT} \
+              --property="User=$(id -un)" --property="WorkingDirectory=$PWD" \
+              --property=MemoryMax=7838314496 --property=MemorySwapMax=0 --property=CPUQuota=400% \
+              --setenv="HF_HOME=$RUNNER_TEMP/retry-hf" --setenv=HF_HUB_OFFLINE=1 \
+              --setenv=LINKSCRIBE_DEVICE=cpu --setenv=HF_HUB_DISABLE_TELEMETRY=1 \
+              --setenv=ORT_DISABLE_TELEMETRY=1 --setenv=PYTHONUNBUFFERED=1 \
+              /usr/bin/timeout --kill-after=10s 420s "$(command -v python)" \
+              tests/qa_asr_safe_native.py "$variant" "$RUNNER_TEMP/retry-work" "$RUNNER_TEMP/retry-evidence" \
+              || failed=1
+          done
+          test "$failed" = 0
+          python tests/qa_asr_safe_native.py compare "$RUNNER_TEMP/retry-work" "$RUNNER_TEMP/retry-evidence"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linkscribe-asr-safe-native-${{ github.sha }}
+          path: ${{ runner.temp }}/retry-evidence/
+          if-no-files-found: warn
+          retention-days: 30
