@@ -1184,6 +1184,16 @@
      if(!retry){
        operation.receipt=await api(`/api/library/${encodeURIComponent(id)}`,{method:"PUT",headers:{"Content-Type":"application/json"},body});
        operation.pending=true;editorLastSave=operation;
+       // The editor's saved enhancements are invalidated at acknowledgement,
+       // not when the follow-up read eventually completes. Keep unsaved source
+       // fields and the expected revision intact for read-only recovery.
+       if(operation.receipt.source_changed&&editing?.id===id&&editing.updated_at===expected){
+         editing.translations={};editing.summary=null;editing.highlights=null;
+         renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{});
+         renderEditorTranslations();renderEditorSummary(editing);
+         renderHighlights($("editor-highlights-result"),null,[],()=>{});
+         updateEditorGenerationControls();
+       }
        // The acknowledgement already invalidated derived output. Do not keep
        // showing the earlier source or its downloads while the revision GET
        // is pending (or unavailable). A successful refresh restores the view.
