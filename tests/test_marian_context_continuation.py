@@ -23,7 +23,9 @@ def observed_inputs(monkeypatch, text, language='el', limit=256):
         seen.extend(''.join(value) for value in tokens)
         assert all(0 < len(value) <= limit for value in tokens)
         assert options['max_input_length'] == 0
-        return [SimpleNamespace(hypotheses=[['translated', '</s>']]) for _ in tokens]
+        # Preserve a negative marker in this synthetic transport-only reply.
+        return [SimpleNamespace(hypotheses=[[('not translated' if 'Δεν' in ''.join(value) else 'translated'), '</s>']])
+                for value in tokens]
 
     engine = SimpleNamespace(translate_batch=infer)
     monkeypatch.setattr(mt, '_load_model', lambda *args: (engine, tokenizer, tokenizer))

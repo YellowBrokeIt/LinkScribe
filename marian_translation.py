@@ -448,21 +448,70 @@ def _context_text_units(text: str, source: str, tokenizer):
         yield True, pending
 
 
-def _translate_batch(engine, source_tokenizer, target_tokenizer, texts: list[str]) -> list[str]:
+# Detect one narrow failure of contextual decoding: an explicitly negative
+# second sentence following an affirmative sentence disappears (or loses its
+# negation). This is a conservative signal, not a meaning validator.
+_GREEK_NEGATION = re.compile(r"\b(?:δεν|δε|μην|μη|ούτε|όχι|κανείς|κανένας|τίποτα|ποτέ|χωρίς)\b", re.I)
+_ENGLISH_NEGATION = re.compile(
+    r"\b(?:no|not|never|neither|nor|none|nobody|nothing|nowhere|without|cannot|"
+    r"refus\w*|declin\w*|fail\w*\s+to)\b|n['’]t\b", re.I)
+
+
+def _negative_context_omission(original: str, translated: str, source: str, target: str) -> bool:
+    if (source, target) != ("el", "en"):
+        return False
+    units = list(_sentence_units(original, source))
+    return (len(units) == 2 and _GREEK_EXPLICIT_SUBJECT.match(units[0]) is not None
+            and _GREEK_NEGATIVE_CONTINUATION.match(units[1].lstrip()) is not None
+            and not _GREEK_NEGATION.search(units[0]) and not _ENGLISH_NEGATION.search(translated))
+
+
+def _extends_with_negation(prefix: str, candidate: str) -> bool:
+    # Do not move the negation into the already decoded affirmative clause.
+    # Permit different sentence punctuation, but never rewrite model output.
+    stem = prefix.rstrip().rstrip(".!?;:")
+    if not stem:
+        return False
+    match = re.match(re.escape(stem) + r"(?=(?:[.!?;:,]\s+|\s+))", candidate, re.I)
+    return bool(match and _ENGLISH_NEGATION.search(candidate[match.end():]))
+
+
+def _translate_batch(engine, source_tokenizer, target_tokenizer, texts: list[str], *,
+                     continuation_prefix: str | None = None) -> list[str]:
     """One observable real inference boundary, also used by evaluation tooling."""
     tokens = [source_tokenizer.encode(text, out_type=str) for text in texts]
     if not tokens or any(not item or len(item) > MAX_SOURCE_TOKENS for item in tokens):
         raise TranslationError("A translation input exceeded the tokenizer limit.")
+    if continuation_prefix is not None and len(texts) != 1:
+        raise TranslationError("A contextual translation retry must contain one input.")
+    options = dict(beam_size=4, length_penalty=1.0, max_decoding_length=MAX_TARGET_TOKENS,
+                   max_input_length=0, return_end_token=True)
+    if continuation_prefix is not None:
+        # One bounded n-best retry, with the same model, source and beam size.
+        options["num_hypotheses"] = 4
     try:
-        outputs = engine.translate_batch(tokens, beam_size=4, length_penalty=1.0,
-                                         max_decoding_length=MAX_TARGET_TOKENS, max_input_length=0,
-                                         return_end_token=True)
+        outputs = engine.translate_batch(tokens, **options)
     except (RuntimeError, ValueError, MemoryError) as exc:
         raise TranslationError("The local translator could not finish. The original transcript is retained.") from exc
     if len(outputs) != len(texts):
         raise TranslationError("The local translator returned an incomplete batch.")
     translated = []
     for output in outputs:
+        if continuation_prefix is not None:
+            for hypothesis in output.hypotheses[:4]:
+                if not hypothesis or hypothesis[-1] != "</s>" or len(hypothesis) >= MAX_TARGET_TOKENS:
+                    continue
+                text = target_tokenizer.decode(hypothesis[:-1]).strip()
+                if (text and len(text.encode("utf-8")) <= MAX_OUTPUT_BYTES
+                        and _extends_with_negation(continuation_prefix, text)):
+                    translated.append(text)
+                    break
+            else:
+                raise TranslationError(
+                    "The contextual translation lost an explicit negation. "
+                    "No bounded alternative preserved the preceding clause and negation; "
+                    "the original transcript is retained.")
+            continue
         hypothesis = output.hypotheses[0] if output.hypotheses else []
         if not hypothesis or hypothesis[-1] != "</s>" or len(hypothesis) >= MAX_TARGET_TOKENS:
             raise TranslationError("The local translator reached its output limit or returned incomplete text; the original transcript is retained.")
@@ -602,6 +651,9 @@ def translate_segments(segments: list[dict[str, Any]], source: str, target: str)
             return
         translated = _translate_batch(engine, source_sp, target_sp, [text for _, _, _, text, _ in batch])
         for (index, position, before, original, after), text in zip(batch, translated):
+            if _negative_context_omission(original, text, source, target):
+                text = _translate_batch(engine, source_sp, target_sp, [original],
+                                        continuation_prefix=text)[0]
             text = _repair_audio_mute(original, text, source, target)
             text = _repair_aris_subject(original, text, source, target)
             parts[index][position] = admit(index, before + text + after)

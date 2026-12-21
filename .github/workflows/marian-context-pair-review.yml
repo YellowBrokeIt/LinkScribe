@@ -1,12 +1,14 @@
-name: LinkScribe Greek continuation context comparison
+name: LinkScribe Greek negation recovery comparison
 on:
   push:
-    branches: [review/linkscribe-marian-context-continuation-20261221]
+    branches: [review/linkscribe-marian-negation-retry-20261222]
     paths:
       - '.github/workflows/marian-context-pair-review.yml'
       - 'marian_translation.py'
       - 'tests/probe_marian_context_pair.py'
       - 'tests/test_marian_context_continuation.py'
+      - 'tests/test_marian_context_negation_retry.py'
+      - 'tests/evaluate_translation_quality.py'
   workflow_dispatch:
 permissions:
   contents: read
@@ -29,7 +31,7 @@ jobs:
       - name: Install pinned native runtime and verify controlled tests
         run: |
           python -m pip install ctranslate2==4.9.1 sentencepiece==0.2.1 numpy pyyaml pytest
-          PYTHONPATH=. python -m pytest -q tests/test_marian_context_continuation.py tests/test_translation_evaluation.py tests/test_marian_translation.py
+          PYTHONPATH=. python -m pytest -q tests/test_marian_context_continuation.py tests/test_marian_context_negation_retry.py tests/test_translation_evaluation.py tests/test_marian_translation.py
       - name: Prepare only the pinned public Greek-to-English weights
         shell: bash
         run: |
