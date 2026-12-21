@@ -189,6 +189,9 @@ def test_actual_recovery_deadline_uses_bounded_request(monkeypatch):
             hint = 'In this relation, treated as means θεωρείται or εκλαμβάνεται, not αντισταθεί (resist). '
             assert prior['messages'][0]['content'].count(hint) == 1
             prior['messages'][0]['content'] = prior['messages'][0]['content'].replace(hint, '')
+            count_hint = ai._INITIAL_COUNTED_OBJECT_GUIDANCE
+            assert prior['messages'][0]['content'].count(count_hint) == 1
+            prior['messages'][0]['content'] = prior['messages'][0]['content'].replace(count_hint, '')
             assert fingerprint(prior) == 'a8694fff88203505eef284aefe96642d6fdf98d66d839eff169b0b5b8c5170b2'
             return {'done': True, 'done_reason': 'stop', 'message': {
                 'role': 'assistant', 'content': json.dumps({'translations': [OBSERVED]})}}

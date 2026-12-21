@@ -26,7 +26,13 @@ def test_permission_sentence_retry_after_actual_prefix(monkeypatch, bad):
         calls.append(deepcopy(payload))
         i = len(calls) - 1
         if i < 7:
-            request = {'messages': payload['messages'], 'schema': payload['response_schema']}
+            request = {'messages': deepcopy(payload['messages']), 'schema': payload['response_schema']}
+            # Replay the historical request after removing only the new first
+            # request guidance; no other payload change is admitted.
+            if i == 0:
+                hint = ai._INITIAL_COUNTED_OBJECT_GUIDANCE
+                assert request['messages'][0]['content'].count(hint) == 1
+                request['messages'][0]['content'] = request['messages'][0]['content'].replace(hint, '')
             digest = hashlib.sha256(json.dumps(request, ensure_ascii=False, sort_keys=True,
                                                separators=(',', ':')).encode()).hexdigest()
             assert digest == OBSERVED[i]['request_sha256']

@@ -33,8 +33,8 @@ def test_native_bad_recovery_keeps_source_and_unloads(monkeypatch):
     with pytest.raises(ai.EnhancementError, match='counting objects into a speech act'):
         ai.translate_segments(source, 'el', 'en')
     assert source == snapshot and len(calls) == 2 and controls
-    assert 'Counting objects' not in calls[0]['messages'][0]['content']
-    assert 'Counting objects' in calls[1]['messages'][0]['content']
+    assert calls[0]['messages'][0]['content'].count(ai._INITIAL_COUNTED_OBJECT_GUIDANCE) == 1
+    assert calls[1]['messages'][0]['content'].count(ai._COUNTED_OBJECT_GUIDANCE) == 1
 
 
 @pytest.mark.parametrize('before,after', [
@@ -69,3 +69,36 @@ def test_correct_or_ambiguous_context_not_rejected(before, after):
 def test_other_language_directions_not_changed():
     ai._check_translation_counted_objects([{'text': 'She counted 4 boxes.'}],
                                           [{'text': 'Είπε 4 κουτιά.'}], 'en', 'en')
+
+
+@pytest.mark.parametrize('before,expected', [
+    ('Maria counted 17 recorded interviews. Only 3 speakers had agreed.', True),
+    ('They counted 4 boxes. They said yes.', True),
+    ('They counted 4 boxes and said 4 words.', False),
+    ('He said 12 books.', False),
+    ('She counted 4 as valid votes.', False),
+    ('He wrote "Maria counted 17 interviews".', False),
+    ('She counted on 4 friends.', False),
+])
+def test_first_request_count_guidance_is_sentence_local(before, expected):
+    hint = ai._initial_counted_object_guidance([before], 'en', 'el')
+    assert (ai._INITIAL_COUNTED_OBJECT_GUIDANCE in hint) is expected
+    assert ai._initial_counted_object_guidance([before], 'el', 'en') == ''
+
+
+def test_native_count_failure_ordinary_request_gets_guidance(monkeypatch):
+    # Actual first response from 980a085 artifact 17424824253 (first sentence).
+    original = [{'text': 'At the start of the community archive meeting, Maria counted 17 recorded interviews.',
+                 'start': 0.5, 'end': 10.5, 'speaker': 'Speaker 1'}]
+    snapshot = deepcopy(original)
+    observed = 'Στην αρχή της συνάντησης του κοινωνικού αρχείου, Μαρία έλεγε 17 ηχογραφήσεις.'
+    calls, controls = install(monkeypatch, [[observed]])
+    with pytest.raises(ai.EnhancementError, match='counting objects into a speech act'):
+        ai.translate_segments(original, 'el', 'en')
+    assert original == snapshot and len(calls) == 1 and controls
+    assert calls[0]['messages'][0]['content'].count(ai._INITIAL_COUNTED_OBJECT_GUIDANCE) == 1
+    assert 'έλεγε' not in ai._INITIAL_COUNTED_OBJECT_GUIDANCE
+    correct = 'Στην αρχή της συνάντησης του κοινοτικού αρχείου, η Μαρία μέτρησε 17 ηχογραφημένες συνεντεύξεις.'
+    calls, controls = install(monkeypatch, [[correct]])
+    assert ai.translate_segments(original, 'el', 'en') == [{**original[0], 'text': correct}]
+    assert original == snapshot and len(calls) == 1 and controls

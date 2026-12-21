@@ -49,7 +49,13 @@ def test_exact_failure_reaches_validated_recovery(monkeypatch, bad):
         assert timeout == 240
         calls.append(deepcopy(payload))
         if len(calls) == 1:
-            assert digest(payload) == INITIAL_SHA
+            # The first request now adds one positive counting hint. Preserve
+            # the recorded fingerprint of all other request fields.
+            prior = deepcopy(payload)
+            hint = ai._INITIAL_COUNTED_OBJECT_GUIDANCE
+            assert prior['messages'][0]['content'].count(hint) == 1
+            prior['messages'][0]['content'] = prior['messages'][0]['content'].replace(hint, '')
+            assert digest(prior) == INITIAL_SHA
             translations = [INITIAL]
         elif len(calls) == 2:
             assert digest(payload) == RECOVERY_SHA
