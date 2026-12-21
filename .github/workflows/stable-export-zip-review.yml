@@ -1,0 +1,37 @@
+name: LinkScribe ZIP export regression review
+on:
+  push:
+    branches: ['review/linkscribe-stable-export-http-20261221']
+permissions:
+  contents: read
+jobs:
+  zip-export:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - name: Install app and browser dependencies
+        run: |
+          python -m pip install -r requirements.txt playwright==1.57.0 pytest
+          python -m playwright install --with-deps chromium
+      - name: Exercise original expiry regression and new deterministic archives
+        env:
+          PYTHONPATH: .
+        run: |
+          LINKSCRIBE_BROWSER_EXECUTABLE="$(python - <<'PY'
+          from playwright.sync_api import sync_playwright
+          with sync_playwright() as playwright:
+              print(playwright.chromium.executable_path)
+          PY
+          )" python -m pytest -q -rs tests/test_bilingual_saved_exports.py -k 'visible_completed_downloads_survive_job_expiry or export_archives_are_clock_independent' --junitxml=zip-export-results.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: zip-export-regression
+          path: zip-export-results.xml
+          if-no-files-found: warn
+          retention-days: 30
