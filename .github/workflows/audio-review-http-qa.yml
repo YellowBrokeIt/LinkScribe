@@ -1,0 +1,48 @@
+name: LinkScribe audio review HTTP QA
+on:
+  push:
+    branches: ['review/linkscribe-audio-review-http-20261221']
+    paths:
+      - '.github/workflows/audio-review-http-qa.yml'
+      - 'tests/test_audio_review_http.py'
+      - 'tests/test_audio_review_browser.py'
+      - 'static/index.html'
+permissions:
+  contents: read
+jobs:
+  review-http:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - name: Install ordinary app and browser dependencies
+        run: |
+          python -m pip install -r requirements.txt pytest httpx playwright==1.57.0
+          python -m playwright install --with-deps chromium
+      - name: Exercise actual HTTP upload, review, restart and backup
+        env:
+          PYTHONPATH: .
+        run: |
+          mkdir -p qa-audio-review
+          export LINKSCRIBE_BROWSER_EXECUTABLE="$(python - <<'PY'
+          from playwright.sync_api import sync_playwright
+          with sync_playwright() as playwright:
+              print(playwright.chromium.executable_path)
+          PY
+          )"
+          test -x "$LINKSCRIBE_BROWSER_EXECUTABLE"
+          python -m pytest -q -rs tests/test_audio_review_http.py tests/test_audio_review_browser.py --basetemp=qa-audio-review/state --junitxml=qa-audio-review/results.xml
+      - name: Retain diagnostic logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: audio-review-http-${{ github.sha }}
+          path: |
+            qa-audio-review/results.xml
+            qa-audio-review/state/**/server-*.log
+          if-no-files-found: warn
+          retention-days: 30
