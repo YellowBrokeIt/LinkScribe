@@ -10,11 +10,12 @@ import pytest
 from test_translation_surplus_number_recovery import CASE
 
 OBSERVED = json.loads((Path(__file__).parent / 'fixtures/permission_retry_365cdc4.json').read_text(encoding='utf-8'))['observed']
+ACTUAL_ECHO = json.loads((Path(__file__).parent / 'fixtures/permission_retry_f97676a.json').read_text(encoding='utf-8'))['reply']
 PARAGRAPHS = CASE['segments'][0]['text'].split('\n\n')
 REFERENCES = CASE['reference_translations'][0].split('\n\n')
 
 
-@pytest.mark.parametrize('bad', [None, 'actual_echo', 'contrast', 'numbers', 'copy', 'count', 'counted_prefix'])
+@pytest.mark.parametrize('bad', [None, 'actual_echo', 'actual_wrapped_echo', 'contrast', 'numbers', 'copy', 'count', 'counted_prefix'])
 def test_permission_sentence_retry_after_actual_prefix(monkeypatch, bad):
     original = deepcopy(CASE['segments'])
     before = deepcopy(original)
@@ -35,10 +36,13 @@ def test_permission_sentence_retry_after_actual_prefix(monkeypatch, bad):
             if i == 0 and bad != 'counted_prefix':
                 return {'translations': [REFERENCES[0]]}
             return deepcopy(OBSERVED[i]['reply'])
-        items = json.loads(payload['messages'][1]['content'].split('JSON input: ', 1)[1])
-        cores = [item['text'] for item in items]
+        wire = payload['messages'][1]['content']
         if i == 7:
-            assert ' '.join(cores) == PARAGRAPHS[-2] and len(cores) == 4
+            assert wire == PARAGRAPHS[-2]
+            cores, separators = ai._complete_declarative_parts(wire, 'en')
+            assert len(cores) == 4
+            assert cores[0] + ''.join(s + c for s, c in zip(separators, cores[1:])) == wire
+            assert 'όχι JSON' in payload['messages'][0]['content']
             assert 'είχε δοθεί ενώ είχε μόνο ζητηθεί' in payload['messages'][0]['content']
             spec = payload['response_schema']['properties']['translations']
             assert spec['minItems'] == spec['maxItems'] == 4
@@ -48,6 +52,8 @@ def test_permission_sentence_retry_after_actual_prefix(monkeypatch, bad):
             assert all(re.fullmatch(spec['items']['pattern'], reply) for reply in replies)
             if bad == 'actual_echo':
                 return deepcopy(OBSERVED[7]['reply'])
+            if bad == 'actual_wrapped_echo':
+                return deepcopy(ACTUAL_ECHO)
             if bad == 'contrast':
                 replies[-1] = 'Η άδεια είχε δοθεί ότι είχε ζητηθεί.'
             if bad == 'numbers':
@@ -57,6 +63,8 @@ def test_permission_sentence_retry_after_actual_prefix(monkeypatch, bad):
             if bad == 'count':
                 replies.pop()
             return {'translations': replies}
+        items = json.loads(wire.split('JSON input: ', 1)[1])
+        cores = [item['text'] for item in items]
         assert i == 8 and len(cores) == 1
         assert cores[0].replace('[[LSREF_A]]', 'LA-27') == PARAGRAPHS[-1]
         reply = REFERENCES[-1]

@@ -4310,6 +4310,17 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                     {"role": "user", "content": "Translate each text into Greek. Keep all content, never summarize. JSON input: "
                      + _translation_json(parts)},
                 ]
+                if permission_frame is not None:
+                    # Native replies echoed the entire English sentence twice,
+                    # including the input id/text wrapper, before translating it.
+                    # Keep the same bounded source, output schema and retry,
+                    # but use raw prose with positional sentence instructions.
+                    framed_messages[0]["content"] += (
+                        f" Το μήνυμα χρήστη περιέχει ακριβώς {len(parts)} προτάσεις του πρωτοτύπου, όχι JSON. "
+                        "Μετάφρασε κάθε πρόταση σε ένα στοιχείο του πίνακα translations, με την ίδια σειρά. "
+                        "Return only the Greek translations, not the source sentences, identifiers or arrows."
+                    )
+                    framed_messages[1]["content"] = cores[0]
                 # The actual 1245-token recovery did not finish in 240s.
                 # Use the same source-sized token budget as other complete
                 # sentence frames; do not extend the deadline or retry count.

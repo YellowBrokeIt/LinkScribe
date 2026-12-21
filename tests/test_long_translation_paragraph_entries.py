@@ -163,18 +163,16 @@ def test_dense_paragraph_retry_isolates_source(monkeypatch, outcome):
     def reply(payload):
         calls.append(deepcopy(payload))
         wire = payload['messages'][1]['content']
-        items = json.loads(wire.split('JSON input: ', 1)[1])
         schema = payload['response_schema']['properties']['translations']
         if len(calls) == 8:
             # The permission-aware recovery now frames the copied paragraph
             # in one request. Preserve its exact sentences and numeric roles.
             parts = [part + '.' for part in originals[-2][:-1].split('. ')]
             assert len(parts) == 4
-            assert [item['id'] for item in items] == list(range(4))
-            assert [item['text'] for item in items] == parts
-            assert ' '.join(parts) == originals[-2]
+            assert wire == originals[-2] == ' '.join(parts)
             assert schema['minItems'] == schema['maxItems'] == 4
-            assert len(wire.split('JSON input: ', 1)[1].encode()) <= ai.MAX_JSON_TRANSLATION_INPUT_BYTES
+            assert len(ai._translation_json(parts).encode()) <= ai.MAX_JSON_TRANSLATION_INPUT_BYTES
+            assert 'όχι JSON' in payload['messages'][0]['content']
             assert 'είχε δοθεί ενώ είχε μόνο ζητηθεί' in payload['messages'][0]['content']
             if outcome == 'split_reply':
                 return {'translations': actual_split}
@@ -188,6 +186,7 @@ def test_dense_paragraph_retry_isolates_source(monkeypatch, outcome):
             if outcome == 'wrong_permission':
                 translated[-1] = translated[-1].replace('ενώ αυτή είχε απλώς ζητηθεί', 'ότι αυτή είχε απλώς ζητηθεί')
             return {'translations': translated}
+        items = json.loads(wire.split('JSON input: ', 1)[1])
         assert schema['minItems'] == schema['maxItems'] == 1
         assert len(items) == 1
         assert len(ai._translation_json([items[0]['text']]).encode()) <= 1000
