@@ -102,6 +102,10 @@
     .library-item button {flex-shrink:0}
     .secondary-actions, .editor-actions {display:flex; flex-wrap:wrap; gap:12px; margin-top:13px; align-items:center}
     .warnings {background:#3b2a2d; border:1px solid #a77560; border-radius:9px; padding:12px; color:#ffd5b0; margin-top:15px; font-size:13px; white-space:pre-wrap; overflow-wrap:anywhere}
+    .review-actions {display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+    .review-actions .copy {max-width:100%;white-space:normal;text-align:start;overflow-wrap:anywhere}
+    .review-position {margin:8px 0 0}
+    .review-position:empty {margin:0}
     .summary-result {border-top:1px solid var(--stroke); padding-top:14px; margin-top:16px; color:var(--text); line-height:1.7; min-width:0; overflow-wrap:anywhere}
     .summary-result .summary-prose {white-space:pre-wrap}
     .summary-result h3,.summary-result h4 {margin:12px 0 6px}
@@ -512,10 +516,79 @@
    }
  }
  function addButton(target,title,handler){const button=document.createElement("button");button.className="copy";button.type="button";button.textContent=title;button.addEventListener("click",handler);target.appendChild(button);return button;}
- function renderWarnings(target,warnings){
+ // The advisory is saved as text in older and current library records. Only
+ // the exact bounded ASR warning format creates navigation; arbitrary warning
+ // text is never interpreted as markup or as a source location.
+ function audioReviewRegions(warnings){
+   const regions=new Map();
+   if(!Array.isArray(warnings))return [];
+   const notice=/^Review audio at (.+): sound may be missing from the transcript or may be non-speech\. Original recognized text retained\.( More possible review areas are not listed\.)?$/;
+   const time=/^(\d{2}):([0-5]\d):([0-5]\d)$/;
+   function seconds(value){const m=time.exec(value);return m?Number(m[1])*3600+Number(m[2])*60+Number(m[3]):NaN;}
+   for(const warning of warnings){
+     if(typeof warning!=="string"||warning.length>256||/[\r\n]/.test(warning))continue;
+     const match=notice.exec(warning);
+     if(!match)continue;
+     const ranges=match[1].split(", ");
+     if(ranges.length>3)continue;
+     const parsed=ranges.map(label=>{
+       const parts=label.split("–");
+       if(parts.length!==2)return null;
+       const start=seconds(parts[0]),end=seconds(parts[1]);
+       return Number.isFinite(start)&&Number.isFinite(end)&&start<end&&end<=7200?{start,end,label}:null;
+     });
+     if(parsed.some(region=>!region))continue;
+     for(const region of parsed){
+       regions.set(region.label,region);
+       if(regions.size===3)return [...regions.values()];
+     }
+   }
+   return [...regions.values()];
+ }
+ function hasAudioReviewRegion(warnings,region){
+   return audioReviewRegions(warnings).some(item=>item.label===region.label&&item.start===region.start&&item.end===region.end);
+ }
+ function reviewSourceContext(segments,start){
+   // Search original times, not a row number captured before an asynchronous
+   // library read. Prefer a containing half-open interval, otherwise choose
+   // the nearest boundary (earlier row on ties). A gap is not recognized text.
+   if(!Array.isArray(segments)||!Number.isFinite(start))return null;
+   let nearest=null,distance=Infinity;
+   for(const [index,s] of segments.entries()){
+     if(!s||!Number.isFinite(s.start)||!Number.isFinite(s.end)||s.start<0||s.end<s.start)continue;
+     if(s.start<=start&&start<s.end)return {index,contains:true};
+     const gap=Math.min(Math.abs(start-s.start),Math.abs(start-s.end));
+     if(gap<distance){nearest={index,contains:false};distance=gap;}
+   }
+   return nearest;
+ }
+ function renderWarnings(target,warnings,onReview=null){
    const lines=Array.isArray(warnings)?[...new Set(warnings.filter(w=>typeof w==="string"&&w.trim()))]:[];
    target.hidden=!lines.length;
    target.textContent=lines.length?"Processing warnings\n"+lines.join("\n"):"";
+   const regions=onReview?audioReviewRegions(lines):[];
+   if(!regions.length)return;
+   const note=document.createElement("p");note.className="review-position";
+   note.textContent="These times are audio review hints, not confirmed missing speech. Open nearby transcript text, then check the original recording separately.";
+   const actions=document.createElement("div");actions.className="review-actions";
+   for(const region of regions)addButton(actions,"Transcript context · "+region.label,()=>onReview(region));
+   const position=document.createElement("p");position.className="review-position";
+   position.setAttribute("role","status");position.setAttribute("aria-atomic","true");
+   target.append(note,actions,position);
+ }
+ function jumpEditorReview(region){
+   if(!editing||!hasAudioReviewRegion(editing.processing_metadata?.warnings,region))return;
+   const position=$("editor-warnings").querySelector('[role="status"]');
+   const context=reviewSourceContext(editing.segments,region.start);
+   if(position)position.textContent=!context?"No saved transcript segment is available for this review hint.":
+     (context.contains?"Showing saved segment ":"No saved segment covers the start of this hint; showing nearest segment ")+
+     `${context.index+1} for ${region.label}. Check the original audio.`;
+   if(context)jumpEditorSource(context.index);
+ }
+ function renderEditorWarnings(saved){
+   renderWarnings($("editor-warnings"),saved.processing_metadata?.warnings,region=>{
+     if(editing?.id===saved.id)jumpEditorReview(region);
+   });
  }
  function sourceTime(value){const total=Math.floor(value);return String(Math.floor(total/60)).padStart(2,"0")+":"+String(total%60).padStart(2,"0");}
  function renderSummary(target,summary,segments,onSource){
@@ -618,7 +691,7 @@
    const details=job.extras||{};
    const downloadRoot=job.fromLibrary?`/api/library/${encodeURIComponent(job.library_id)}`:`/api/jobs/${encodeURIComponent(job.id)}`;
    renderDownloads($("downloads"),downloadRoot,{summary:details.summary,translation:details.translation_language,highlights:details.highlights});
-   renderWarnings($("result-warnings"),job.warnings);
+   renderWarnings($("result-warnings"),job.warnings,job.library_id?region=>openEditor(job.library_id,0,null,region):null);
    $("result-actions").replaceChildren();
    if(job.library_id) addButton($("result-actions"),"Open in library / edit",()=>openEditor(job.library_id));
    renderSummary($("summary-result"),null,[],()=>{});
@@ -692,7 +765,7 @@
      const group=document.createElement("div");const name=document.createElement("strong");name.textContent=item.title;
      const warned=item.status==="done"&&(item.warnings||[]).length;
      const meta=document.createElement("small");meta.textContent=`${warned?"Transcript saved with warnings":item.status} · ${item.error||item.stage}`;
-     const warnings=document.createElement("div");warnings.className="warnings";renderWarnings(warnings,item.warnings);
+     const warnings=document.createElement("div");warnings.className="warnings";renderWarnings(warnings,item.warnings,item.library_id?region=>openEditor(item.library_id,0,null,region):null);
      group.append(name,meta,warnings);row.appendChild(group);
      if(item.library_id) addButton(row,"Open",()=>openEditor(item.library_id));
      list.appendChild(row);
@@ -982,7 +1055,7 @@
    $("editor-prev").disabled=editorPage===0;
    $("editor-next").disabled=last>=editing.segments.length;
  }
- async function openEditor(id,sourceIndex=0,chapterStart=null){
+ async function openEditor(id,sourceIndex=0,chapterStart=null,reviewRegion=null){
    if(editorDirty&&!confirm("Discard your unsaved edits and open the saved transcript?"))return;
    const session=++editorSession,revision=editorRevision;
    try{
@@ -998,20 +1071,24 @@
        $("editor-message").textContent="Newer edits were kept. Save or discard them before opening another transcript.";
        return;
      }
+     if(reviewRegion&&saved.id!==id)throw Error("Saved transcript identity could not be confirmed.");
      editing=saved;rememberEditorSource(saved);editorRevision=0;
+     const reviewBound=!reviewRegion||hasAudioReviewRegion(saved.processing_metadata?.warnings,reviewRegion);
      const chapterBound=chapterStart===null||saved.segments[sourceIndex]?.start===chapterStart;
      if(!chapterBound)sourceIndex=0;
      editorPage=Math.floor(Math.max(0,Math.min(sourceIndex,editing.segments.length-1))/perPage);editorDirty=false;
      $("editor-highlights").disabled=editorSaving||editorGenerating||editorHighlighting||editorNeedsSavedRefresh();$("editor-save").disabled=editorSaving||editorGenerating||editorHighlighting;updateEditorGenerationControls();
      $("edit-title").value=editing.title;
-     $("editor-message").textContent=chapterBound?"":"The saved source changed; the requested chapter could not be located.";
+     $("editor-message").textContent=!reviewBound?"The saved warning changed; the requested review interval is no longer available.":
+       chapterBound?"":"The saved source changed; the requested chapter could not be located.";
      $("editor").hidden=false;
      renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{summary:!!editing.summary,translation:Object.keys(editing.translations||{}),highlights:!!editing.highlights});
-     renderWarnings($("editor-warnings"),editing.processing_metadata?.warnings);
+     renderEditorWarnings(saved);
      renderEditorSummary(saved);
      renderHighlights($("editor-highlights-result"),editing.highlights,saved.segments,index=>{editorPage=Math.floor(index/perPage);showEditorPage();$("editor-rows").scrollIntoView({behavior:"smooth",block:"start"});});
      showEditorPage();
-     if(chapterStart!==null&&chapterBound)jumpEditorSource(sourceIndex);
+     if(reviewRegion&&reviewBound){$("editor").scrollIntoView({behavior:"smooth",block:"start"});jumpEditorReview(reviewRegion);}
+     else if(chapterStart!==null&&chapterBound)jumpEditorSource(sourceIndex);
      else $("editor").scrollIntoView({behavior:"smooth",block:"start"});
    }catch(e){if(session===editorSession)showStatus("Cannot open transcript",e.message,true,false);}
  }
@@ -1034,7 +1111,7 @@
        editing=saved;rememberEditorSource(saved);$("edit-title").value=editing.title;showEditorPage();
      }
      renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{summary:!!saved.summary,translation:Object.keys(saved.translations||{}),highlights:!!saved.highlights});
-     renderWarnings($("editor-warnings"),saved.processing_metadata?.warnings);
+     renderEditorWarnings(saved);
      renderEditorSummary(saved);
      renderHighlights($("editor-highlights-result"),saved.highlights,saved.segments,index=>{editorPage=Math.floor(index/perPage);showEditorPage();$("editor-rows").scrollIntoView({behavior:"smooth",block:"start"});});
      $("editor-message").textContent=dirty?"Highlights saved for the earlier source. Your unsaved edits are still here; saving source changes will clear those highlights.":"Source highlights saved. Review them with the full transcript.";
@@ -1072,7 +1149,7 @@
          $("editor-message").textContent="Local output saved. Check it against the original transcript.";
        }
        renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{summary:!!saved.summary,translation:Object.keys(saved.translations||{}),highlights:!!saved.highlights});
-       renderWarnings($("editor-warnings"),saved.processing_metadata?.warnings);
+       renderEditorWarnings(saved);
        renderEditorSummary(saved);
      }catch(e){if(editing?.id===id&&session===editorSession)$("editor-message").textContent="Local output not created: "+e.message;}
      finally{editorGenerating=false;$("editor-save").disabled=editorSaving;$("editor-highlights").disabled=editorDirty||editorSaving||editorHighlighting;updateEditorGenerationControls();}
@@ -1137,7 +1214,7 @@
        $("edit-title").value=editing.title;showEditorPage();
      }
      renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{summary:!!saved.summary,translation:Object.keys(saved.translations||{}),highlights:!!saved.highlights});
-     renderWarnings($("editor-warnings"),saved.processing_metadata?.warnings);
+     renderEditorWarnings(saved);
      renderEditorSummary(saved);
      renderHighlights($("editor-highlights-result"),saved.highlights,saved.segments,index=>{editorPage=Math.floor(index/perPage);showEditorPage();$("editor-rows").scrollIntoView({behavior:"smooth",block:"start"});});
      rememberEditorSource(saved);
