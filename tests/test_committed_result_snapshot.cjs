@@ -80,6 +80,17 @@ async function run(html){
   assert(h.$("preview").textContent==="Edited"&&h.$("downloads").children.length===5,"refresh did not restore new source");
   assert(h.state().editing.updated_at===2&&!h.state().editorLastSave.pending,"saved revision not reconciled");
  }]);
+ checks.push(["source-changing acknowledgement clears editor enhancements before revision read completes",async()=>{
+  const h=harness("save",{sourceChanged:true,stall:true});await h.prime();
+  const pending=h.run();await h.readEntered;
+  let cleared=false;
+  try{
+   const state=h.state();cleared=state.editing.summary===null&&state.editing.highlights===null&&Object.keys(state.editing.translations).length===0&&state.editing.updated_at===1&&h.$("editor-downloads").children.length===5&&h.$("editor-highlights-result").data===null;
+  }finally{h.rejectRead(Error("saved version unavailable"));await pending;}
+  assert(cleared,"editor still advertises invalidated enhancements during read");
+  await h.run();
+  assert(h.writes.length===1&&h.reads.length===2&&h.state().editing.updated_at===2,"refresh repeated write or lost revision");
+ }]);
  checks.push(["title-only acknowledgement preserves existing result during a failed revision read",async()=>{
   const h=harness("save",{stall:true});await h.prime();const pending=h.run();await h.readEntered;
   const preserved=h.$("downloads").children.length===17&&h.$("summary-result").data?.summary==="Old summary"&&h.$("preview").textContent==="Original";
