@@ -1184,6 +1184,14 @@
      if(!retry){
        operation.receipt=await api(`/api/library/${encodeURIComponent(id)}`,{method:"PUT",headers:{"Content-Type":"application/json"},body});
        operation.pending=true;editorLastSave=operation;
+       // The acknowledgement already invalidated derived output. Do not keep
+       // showing the earlier source or its downloads while the revision GET
+       // is pending (or unavailable). A successful refresh restores the view.
+       if(operation.receipt.source_changed&&!$("results").hidden&&resultJob?.library_id===id){
+         await showResults({...resultJob,title:"Saved transcript (refresh pending)",
+           preview:"Changes saved. Refresh the saved version to see the updated transcript.",
+           extras:{...resultJob.extras,summary:false,highlights:false,translation_language:"",translation_languages:[]}},false);
+       }
      }
      const receipt=operation.receipt;
      const saved=await readStatus(`/api/library/${encodeURIComponent(id)}`);
