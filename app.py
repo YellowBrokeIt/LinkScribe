@@ -1378,10 +1378,20 @@ def _exports(record: dict[str, Any], *, requested: str | None = None,
     return contents
 
 
+def _write_export_member(archive: zipfile.ZipFile, name: str, data: bytes | str) -> None:
+    # These are generated exports, not original filesystem files. A fixed ZIP
+    # timestamp avoids inventing modification times and keeps unchanged exports
+    # byte-stable across downloads, job expiry and restart on the same runtime.
+    info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+    info.create_system = 3  # Stable Unix metadata on every host.
+    info.external_attr = 0o600 << 16
+    archive.writestr(info, data, compress_type=archive.compression)
+
+
 def _write_transcript_zip(contents: dict[str, bytes], stream: BinaryIO) -> None:
     with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for name, data in contents.items():
-            archive.writestr(name, data)
+            _write_export_member(archive, name, data)
 
 
 def _valid_highlights(record: dict[str, Any]) -> dict[str, Any] | None:
@@ -1736,7 +1746,7 @@ def _write_batch_archive(batch_id: str, stream: BinaryIO) -> None:
                         entry["warnings"].append("Transcript saved before batch acknowledgement; recovered for export only.")
                     for filename, content in available.items():
                         if filename.endswith((".txt", ".srt", ".vtt", ".json", ".md")):
-                            archive.writestr(f"{prefix}/{filename}", content)
+                            _write_export_member(archive, f"{prefix}/{filename}", content)
                 elif item["status"] == "done":
                     entry["status"] = "error"
                     entry["error"] = "Transcript was removed from the library after processing."
@@ -1751,7 +1761,7 @@ def _write_batch_archive(batch_id: str, stream: BinaryIO) -> None:
                 manifest["batch_status_warning"] = stored["journal_warning"]
             if stored.get("timestamp_warning"):
                 manifest["batch_timestamp_warning"] = stored["timestamp_warning"]
-            archive.writestr("batch-report.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+            _write_export_member(archive, "batch-report.json", json.dumps(manifest, ensure_ascii=False, indent=2))
 
 def _batch_archive(batch_id: str) -> bytes:
     """In-memory archive helper for callers that explicitly require bytes."""

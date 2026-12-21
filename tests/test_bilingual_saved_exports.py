@@ -418,3 +418,59 @@ def test_single_target_editor_full_saved_workflow(bilingual, browser_page, tmp_p
     pw.expect(page.locator("#editor-highlights-result")).to_be_visible()
     pw.expect(page.locator("#editor-translation-note")).to_be_hidden()
     pw.expect(page.locator('#editor-downloads a[href*="/download/translation_"]')).to_have_count(0)
+
+
+@pytest.mark.parametrize("archive_kind", ["job", "library", "batch"])
+def test_export_archives_are_clock_independent(bilingual, monkeypatch, archive_kind):
+    """Repeated downloads preserve bytes, not just members, across clock changes."""
+    from types import SimpleNamespace
+
+    job, _, outputs = bilingual
+    record = library.get(job.id)
+    components = app._exports(record, include_zip=False)
+    if archive_kind == "batch":
+        batch_id, failed_id = "a" * 32, "b" * 32
+        app.batch_store.create(batch_id, [
+            {"id": job.id, "source": record["source"], "title": record["title"]},
+            {"id": failed_id, "source": "owned:unavailable", "title": "Failed item"},
+        ], {})
+        assert app.batch_store.mark_item(job.id, "done", library_id=job.id) == "done"
+        app.batch_store.mark_item(failed_id, "error", error="Acquisition failed")
+        app.batch_store.mark_batch(batch_id, "done")
+        url = f"/api/batches/{batch_id}/download"
+        expected = {f"01_{job.id[:8]}/{name}": data for name, data in components.items()}
+    else:
+        root = "jobs" if archive_kind == "job" else "library"
+        url = f"/api/{root}/{job.id}/download/zip"
+        expected = components
+
+    # Change only the ZIP module's clock, not the job TTL or SQLite timestamps.
+    # No sleep or dependency on crossing a two-second DOS timestamp boundary.
+    clock = [1700000000]
+    monkeypatch.setattr(zipfile, "time", SimpleNamespace(
+        time=lambda: clock[0], localtime=time.gmtime))
+    client = TestClient(app.app)
+    first = client.get(url)
+    assert first.status_code == 200
+    clock[0] = 1760000000
+    if archive_kind != "job":
+        app.jobs.clear()
+        app.batches.clear()
+    second = client.get(url)
+    assert second.status_code == 200
+    assert second.content == first.content
+    with zipfile.ZipFile(io.BytesIO(second.content)) as archive:
+        assert archive.testzip() is None
+        actual = {name: archive.read(name) for name in archive.namelist()}
+        if archive_kind == "batch":
+            report = json.loads(actual.pop("batch-report.json"))
+            assert report["total"] == report["completed"] == 2
+            assert report["failed"] == 1
+            assert report["items"][0]["library_id"] == job.id
+            assert report["items"][1]["error"] == "Acquisition failed"
+        assert actual == expected
+        assert all(info.compress_type == zipfile.ZIP_DEFLATED
+                   and info.date_time == (1980, 1, 1, 0, 0, 0)
+                   for info in archive.infolist())
+    assert library.get(job.id) == record
+    assert record["translations"] == outputs
