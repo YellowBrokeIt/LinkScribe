@@ -1,7 +1,7 @@
 name: LinkScribe browser QA
 on:
   push:
-    branches: [master, 'feature/**', 'review/linkscribe-browser-contract-20261216', 'staging/linkscribe-browser-upload-diagnostics-20261220']
+    branches: [master, 'feature/**', 'review/linkscribe-browser-contract-20261216', 'staging/linkscribe-browser-upload-diagnostics-20261220', 'review/linkscribe-editor-warning-regression-20261221']
   workflow_dispatch:
 permissions:
   contents: read
