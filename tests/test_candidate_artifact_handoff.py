@@ -88,13 +88,15 @@ def test_retry_cleans_only_partial_download_and_waits_once(tmp_path):
 
 
 @pytest.mark.skipif(sys.platform == 'win32', reason='Workflow executes Bash on Ubuntu')
-def test_exact_id_download_layout_reaches_archive_validator(tmp_path):
+@pytest.mark.parametrize('missing_coverage', [False, True])
+def test_exact_id_download_layout_reaches_archive_validator(tmp_path, missing_coverage):
     # The actual ab9d500 job downloaded by ID to the artifact-name subdirectory
     # (merge-multiple=false), then failed looking for manifest.json in its parent.
     # Recreate that layout with a real manifest-bound ZIP; run the exact shell
     # step using an extraction-only shim to avoid installing dependencies.
     from test_candidate_archive import make_artifact, COMMIT, REPOSITORY
-    artifact, destination = make_artifact(tmp_path)
+    artifact, destination = make_artifact(
+        tmp_path, omit={"asr_coverage_review.py"} if missing_coverage else ())
     download_root = tmp_path / 'linkscribe-candidate'
     download_root.mkdir()
     artifact.rename(download_root / f'linkscribe-candidate-{COMMIT}')
@@ -118,7 +120,7 @@ def test_exact_id_download_layout_reaches_archive_validator(tmp_path):
         'args = p.parse_args(sys.argv[2:])\n'
         'result = namespace["extract_candidate"](args.artifact_dir, '
         'Path(os.environ["TEST_DESTINATION"]), args.expected_commit, args.repository)\n'
-        'assert result["members"] == 7\n', encoding='utf-8')
+        'assert result["members"] == 8\n', encoding='utf-8')
     step = next(s for s in jobs()['install-source-archive']['steps']
                 if s.get('name') == 'Verify provenance and install from the downloaded archive')
     env = {**os.environ, 'RUNNER_TEMP': str(tmp_path), 'CANDIDATE_COMMIT': COMMIT,
@@ -127,5 +129,16 @@ def test_exact_id_download_layout_reaches_archive_validator(tmp_path):
            'PATH': f'{bin_dir}:{os.environ["PATH"]}'}
     completed = subprocess.run(['bash', '-eu', '-c', step['run']],
                                cwd=WORKFLOW.parents[2], env=env, capture_output=True, text=True)
-    assert completed.returncode == 0, completed.stderr
-    assert (destination / 'LinkScribe/app.py').is_file()
+    if missing_coverage:
+        assert completed.returncode != 0
+        assert 'missing required application files' in completed.stderr
+        assert not list(destination.iterdir())
+    else:
+        assert completed.returncode == 0, completed.stderr
+        assert {str(p.relative_to(destination).as_posix())
+                for p in destination.rglob('*') if p.is_file()} == {
+            'LinkScribe/app.py', 'LinkScribe/asr_timing.py',
+            'LinkScribe/asr_coverage_review.py', 'LinkScribe/requirements.txt',
+            'LinkScribe/start_linux.sh', 'LinkScribe/static/index.html',
+            'LinkScribe/launch.sh', 'LinkScribe/desktop_launcher.py',
+        }

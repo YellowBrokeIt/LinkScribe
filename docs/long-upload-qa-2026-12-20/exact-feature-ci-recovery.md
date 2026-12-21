@@ -1,0 +1,19 @@
+# Exact-feature CI recovery — 21 December 2026
+
+Parent dd01cd1f993ab518cd2a1bccd428bcd671265cad, draft PR #2. Read docs/V1-RELEASE-GATES.md and targeted-recovery-result-and-advisory.md. Retrieved the actual candidate source artifact 17406809861 from run 50728040907, verified outer ZIP SHA256 89328d44adcb79da2fab2c4b2516c82007e56985a9a81028a18acd9102db2fb2, manifest source and Git archive comment, and inner ZIP SHA256 4c00069ab4acd6540ef158195797b5c0580c60208c90c0954a90ad147d6ab350. 4016 members. Direct git DNS failed; source recovered without resetting.
+
+## Failure and repair
+Actual Ubuntu/macOS and independent Python 3.11/3.13 logs all fail test_exact_id_download_layout_reaches_archive_validator: the extraction-only shim still expected seven members after coverage review became the eighth required file. Windows passed (5660 tests, 152 skipped, 68 subtests; Bash-specific handoff skipped). Fresh Linux install and actual source-archive install passed. The independent real-upload and real-model jobs were skipped due to failed prerequisite tests, and the summary-shard aggregator failed because its artifact was never produced. Do not count those jobs as passed.
+
+Local exact-source parent replay: 1 failed, 18 passed, 10 subtests; identical assertion. Candidate corrects the expected count and asserts the exact eight extracted paths. Added negative handoff case with missing coverage module: requires the actual workflow shell step to fail with the validator's missing-files error and leave extraction empty. Actual workflow, validator, application and required files remain unchanged. Candidate local command:
+`python -m pytest -q tests/test_candidate_artifact_handoff.py tests/test_candidate_archive.py tests/test_asr_coverage_review.py tests/test_asr_coverage_overflow.py --disable-warnings`
+46 passed, 10 subtests, 2.48 seconds. Coverage/upload boundary tests use simulated recognition, not native ASR. Exact tested blob b1614eee1234bd1ba9c2b5fed4731aad85f7a5b3. No full local native suite claim.
+
+## Actual independent evidence (parent)
+- [Cross-platform](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/50728040971): Ubuntu 5719 passed, 1 failed; macOS 5696 passed, 1 failed; Windows passed. Independent API suites same assertion.
+- [Browser](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/50728040995): passed actual upload, highlights, editing, search, partial-batch handling, warning persistence, backup and speaker presentation checks; no uncaught JS errors.
+- [Installation](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/50728040907): actual 4016-member archive installation passed.
+- [Independent QA](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/50728040913): real upload/Ollama skipped, fresh Linux passed; summary coverage artifact absent.
+- [Live links](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/50728040925): Dailymotion acquisition, transcription, persistence and exports passed; three initial YouTube/Vimeo fixtures failed; follow-up provider job failed. Silence and white-noise passed. Strict tail checker failed 1 of 28 checks. Downloaded artifact 17408130154 and verified ZIP SHA256 79fa3fea95544649020940f368cfffd7ec4d8d7c8a67c3aa3a89aeec3052b9db. The actual segment “The world's changed Celia.” spans 509.18–520.18 seconds, crossing the required 510-second window boundary. The anchor failed despite the phrase being present. All other 27 checks passed. Do not widen the window, count this as an accuracy pass or alter timestamps to satisfy the checker. Word timing and acoustic boundary quality remain open.
+
+Next: exact-feature hosted prerequisite verification is necessary to unblock the real integration suites; do not duplicate already queued workflows. Investigate acoustic timing rather than editing the frozen checker; continue genuine Greek summary/model quality work. Version 0.3.0, no stable merge or gate closure. No provider restriction bypass.
