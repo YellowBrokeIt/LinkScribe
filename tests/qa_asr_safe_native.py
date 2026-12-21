@@ -12,7 +12,8 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from asr_safe_windows import RATE, safe_windows
+from asr_safe_windows import RATE, MAX_SPAN, safe_windows
+from asr_grouped_windows import coalesce_windows
 from asr_window_recognition import transcribe_windows
 
 CASES = ('en', 'el', 'en_noise')
@@ -30,8 +31,12 @@ def noisy_pcm(samples, seed):
     return np.clip(samples.astype(np.int32) + noise, -32768, 32767).astype('<i2')
 
 
+def group(spans):
+    return coalesce_windows(spans, max_samples=MAX_SPAN)
+
+
 def call_plan(audio, language, digest):
-    spans = safe_windows(audio, language)
+    spans = group(safe_windows(audio, language))
     return {'admitted': spans is not None, 'calls': [
         {'samples': b-a, 'sha256': digest(audio[a:b])}
         for a,b in (spans or [(0,len(audio))])]}
@@ -87,7 +92,7 @@ def run(work, evidence, variant):
     def observed(audio, **kwargs):
         production.append(dict(kwargs))
         if variant=='baseline': return observed_native(audio, **kwargs)
-        return transcribe_windows(observed_native, audio, kwargs, bound=app._bounded_asr_interval)
+        return transcribe_windows(observed_native, audio, kwargs, bound=app._bounded_asr_interval, window_transform=group)
     def observed_decode(*args, **kwargs):
         raw=decode(*args, **kwargs); decoded.append(dict(samples=len(raw),sha256=digest(raw))); return raw
     engine.transcribe, app._decode_bounded_audio = observed, observed_decode
