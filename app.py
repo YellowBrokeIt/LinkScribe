@@ -2608,16 +2608,43 @@ async def generate_library_enhancement(item_id: str, kind: str, expected_updated
     if kind not in {"en", "el", "summary"}:
         raise HTTPException(400, "Unsupported saved enhancement.")
     await run_in_threadpool(_generation_source, item_id, kind, expected_updated_at)
-    if not _saved_generation_slot.acquire(blocking=False):
+    slot = _saved_generation_slot
+    if not slot.acquire(blocking=False):
         raise HTTPException(429, "A saved transcript is already queued for local generation. Try again when it finishes.")
+    dispatch_lock = threading.Lock()
+    started = False
+    rejected = False
+
+    def dispatch():
+        nonlocal started
+        with dispatch_lock:
+            if rejected:
+                return
+            started = True
+        try:
+            return _generate_saved_enhancement(item_id, kind, expected_updated_at)
+        finally:
+            # Once started, the worker owns the slot even if submit raised.
+            slot.release()
+
     try:
-        future = pool.submit(_generate_saved_enhancement, item_id, kind, expected_updated_at)
+        future = pool.submit(dispatch)
     except Exception:
-        _saved_generation_slot.release()
+        with dispatch_lock:
+            if started:
+                raise HTTPException(503, "Local generation dispatch could not be confirmed. Reload the saved transcript before retrying.") from None
+            # An executor can enqueue a callback before failing to start a
+            # thread. Fence it before relinquishing the generation slot.
+            rejected = True
+        slot.release()
         raise HTTPException(503, "The local worker is unavailable. Try again.") from None
-    # A disconnected browser may cancel a queued future; release its slot even
-    # if it never runs. A running model still owns the slot until it finishes.
-    future.add_done_callback(lambda _: _saved_generation_slot.release())
+    # A cancelled queued future never enters dispatch and owns its slot until
+    # cancellation. A running future releases it in dispatch's finally block.
+    def release_cancelled(done):
+        if done.cancelled():
+            slot.release()
+
+    future.add_done_callback(release_cancelled)
     return await asyncio.wrap_future(future)
 
 
