@@ -6714,6 +6714,8 @@ def _restore_greek_confirmed_schedule_point(segments: list[dict[str, Any]],
     by an explicit replacement of the earlier proposed date. Never infer that
     the event occurred, change the date, or replace a legitimate confirmation
     meeting. The original source sentence is returned verbatim, not paraphrased.
+    A corroborated standalone date/time meeting error in the prose can be
+    projected using the same binding, within the original compact schema.
     """
     months = (r"Ιανουαρίου|Φεβρουαρίου|Μαρτίου|Απριλίου|Μαΐου|Ιουνίου|"
               r"Ιουλίου|Αυγούστου|Σεπτεμβρίου|Οκτωβρίου|Νοεμβρίου|Δεκεμβρίου")
@@ -6763,7 +6765,31 @@ def _restore_greek_confirmed_schedule_point(segments: list[dict[str, Any]],
         return response
     restored = list(points)
     restored[index] = sentence
-    return {**response, "key_points": restored}
+    # The same misdescription can survive in the main prose even after the
+    # key point is repaired. Require that point's independently bound date
+    # and time before replacing one complete, unqualified standalone sentence.
+    # A real meeting on that date may coexist with the venue confirmation;
+    # in that case preserve the prose rather than guess which event it means.
+    summary = response["summary"]
+    bare = re.compile(
+        rf"(?:\A|(?<=[.!?;…])\s+)(?P<sentence>Συνάντηση (?:(?:τις|την|στις) )?"
+        rf"{re.escape(bound['date'])} (?:στις )?{re.escape(bound['clock'])}\.)(?=\s|$)")
+    occurrences = list(bare.finditer(summary))
+    meeting_on_date = any(
+        bound["date"].casefold() in turn.casefold()
+        and re.search(r"(?<!\w)(?:συνάντησ\w*|συνεδρίασ\w*|ραντεβού)(?!\w)", turn, re.I)
+        for turn in turns)
+    if (len(occurrences) == 1 and not meeting_on_date
+            and not re.search(r'[«»“”„‟"‘’]', summary)
+            and sentence.casefold() not in summary.casefold()):
+        start, end = occurrences[0].span("sentence")
+        candidate_summary = summary[:start] + sentence + summary[end:]
+        # Do not consume the native schema's reserved terminal character.
+        spec = _greek_compact_synthesis_schema()["properties"]["summary"]
+        if (len(candidate_summary.rstrip('»”"’)]')) < spec["maxLength"] - 1
+                and re.fullmatch(spec["pattern"], candidate_summary)):
+            summary = candidate_summary
+    return {**response, "summary": summary, "key_points": restored}
 
 
 def _corrected_schedule_source_note(excerpt: str, original: str) -> bool:
