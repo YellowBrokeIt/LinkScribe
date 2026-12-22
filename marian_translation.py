@@ -487,8 +487,13 @@ def _translate_batch(engine, source_tokenizer, target_tokenizer, texts: list[str
     options = dict(beam_size=4, length_penalty=1.0, max_decoding_length=MAX_TARGET_TOKENS,
                    max_input_length=0, return_end_token=True)
     if continuation_prefix is not None:
-        # One bounded n-best retry, with the same model, source and beam size.
+        # Native evidence: unconstrained n-best repeated the omission. Force
+        # only the already decoded affirmative clause; never insert negation.
+        prefix_tokens = target_tokenizer.encode(continuation_prefix, out_type=str)
+        if not prefix_tokens or len(prefix_tokens) >= MAX_TARGET_TOKENS:
+            raise TranslationError("The contextual translation prefix exceeded its token limit; the original transcript is retained.")
         options["num_hypotheses"] = 4
+        options["target_prefix"] = [prefix_tokens]
     try:
         outputs = engine.translate_batch(tokens, **options)
     except (RuntimeError, ValueError, MemoryError) as exc:
@@ -500,6 +505,8 @@ def _translate_batch(engine, source_tokenizer, target_tokenizer, texts: list[str
         if continuation_prefix is not None:
             for hypothesis in output.hypotheses[:4]:
                 if not hypothesis or hypothesis[-1] != "</s>" or len(hypothesis) >= MAX_TARGET_TOKENS:
+                    continue
+                if hypothesis[:len(prefix_tokens)] != prefix_tokens:
                     continue
                 text = target_tokenizer.decode(hypothesis[:-1]).strip()
                 if (text and len(text.encode("utf-8")) <= MAX_OUTPUT_BYTES

@@ -52,7 +52,8 @@ def test_retained_native_omission_retries_without_modifying_input(monkeypatch):
     assert source == before
     assert len(calls) == 2
     assert calls[0][0] == calls[1][0] == [SOURCE.split(' ')]
-    assert calls[1][1] == {**calls[0][1], 'num_hypotheses': 4}
+    assert calls[1][1] == {**calls[0][1], 'num_hypotheses': 4,
+                           'target_prefix': [FIRST.split(' ')]}
     assert calls[1][1]['max_input_length'] == 0
     assert calls[1][1]['max_decoding_length'] == mt.MAX_TARGET_TOKENS
     assert calls[1][1]['return_end_token'] is True
