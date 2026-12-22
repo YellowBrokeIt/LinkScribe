@@ -39,6 +39,15 @@ def duplicate_count_excerpt(case):
     return EARLIER_LABEL + '[45.5s] [speaker="Speaker 1"] ' + sentence
 
 
+def pending_consent_excerpt(case):
+    """Independent expectation of the complete original permission turn."""
+    part = next(p for p in case['segments'] if p['start'] == 765.5)
+    assert part['speaker'] == 'Speaker 1'
+    assert part['text'].endswith('δεν παρουσίασε τις 12 εκκρεμείς περιπτώσεις σαν να είχαν απορριφθεί οριστικά.')
+    return ('\n\nΔιευκρίνιση από την πηγή (αυτούσια, όχι περίληψη):\n'
+            '[765.5s] [speaker="Speaker 1"] ' + part['text'])
+
+
 def digest(value):
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True,
                                      separators=(',', ':')).encode()).hexdigest()
@@ -139,7 +148,7 @@ def test_actual_success_preserves_final_scope_and_assigned_actions(monkeypatch, 
     assert len(events) == len(captured) == 33 and events[-1]['phase'] == 'unload'
     assert '[Original closing transcript excerpt]' not in events[-2]['request']['messages'][-1]['content']
     assert source == CASE['segments']
-    assert saved == {**original, 'summary': original['summary'] + LABEL + closing + EARLIER_LABEL + VOLUNTEER + qualification_excerpt(case) + duplicate_count_excerpt(case)}
+    assert saved == {**original, 'summary': original['summary'] + LABEL + closing + EARLIER_LABEL + VOLUNTEER + qualification_excerpt(case) + duplicate_count_excerpt(case) + pending_consent_excerpt(case)}
     assert 'δεν επέτρεπε αυτόματα να διανεμηθεί' in closing
     assert 'Ο Ευθύμης θα έλεγχε' in closing and 'παρέμεναν επόμενες ενέργειες.' in closing
     assert qa.source_requests_preserve_source(case, chunks, events)
@@ -147,7 +156,10 @@ def test_actual_success_preserves_final_scope_and_assigned_actions(monkeypatch, 
     assert qa.synthesis_inputs_preserved(chunks, effective)
     assert qa.greek_closing_source_projection_preserved(case, chunks, effective, saved)
     for wrong in (original['summary'], saved['summary'].replace(qualification_excerpt(case), '', 1),
-                  saved['summary'].removesuffix(duplicate_count_excerpt(case)),
+                  saved['summary'].replace(duplicate_count_excerpt(case), '', 1),
+                  saved['summary'].removesuffix(pending_consent_excerpt(case)),
+                  saved['summary'].replace('[765.5s]', '[766.5s]'),
+                  saved['summary'].replace('δεν ερμήνευσε τη σιωπή', 'ερμήνευσε τη σιωπή'),
                   saved['summary'].replace('24 επιπλέον', '25 επιπλέον'),
                   saved['summary'].replace('[45.5s]', '[46.5s]'),
                   saved['summary'].replace('καμία πληρωμή', 'μία πληρωμή'),

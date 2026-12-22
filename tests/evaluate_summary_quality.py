@@ -1716,6 +1716,46 @@ def expected_greek_duplicate_count_excerpt(case, chunks, prior_summary):
     return addition if len(excerpt.encode("utf-8")) <= 420 and len(prior_summary + addition) <= 12000 else ""
 
 
+def expected_greek_pending_consent_excerpt(case, chunks, synthesis, prior_summary):
+    """Independently recover the whole source turn behind an admitted count note."""
+    candidates = []
+    paragraphs = synthesis.split("\n\n")
+    normalize = lambda value: " ".join(unicodedata.normalize("NFC", value).casefold().split())
+    for position, group in enumerate(chunks):
+        for part in group:
+            index = part["source_index"]
+            original = case["segments"][index]
+            speech = part["text"]
+            if (speech != original["text"] or part["start"] != original["start"]
+                    or part.get("speaker") != original.get("speaker")
+                    or sum(p["source_index"] == index for g in chunks for p in g) != 1
+                    or any(mark in speech for mark in '«»“”„‟"‘')
+                    or re.search(r"\b(?:αν|εάν|ίσως|υποθετικ\w*|παράδειγμα)\b", speech, re.I)):
+                continue
+            prefix = expected_source_request([{**part, "text": ""}])[len(f"[{part['start']:.1f}s] "):]
+            for note in paragraphs:
+                if paragraphs.count(note) != 1 or not note.startswith(prefix):
+                    continue
+                selected = note[len(prefix):]
+                if not selected or speech.count(selected) != 1 or not expected_permission_count_contrast(selected):
+                    continue
+                for sentence in re.findall(r"\S.*?[.!?;…](?=\s|$)", speech.split(selected, 1)[1], re.S):
+                    if re.fullmatch(r"[^.!?;…]*?\bδεν\s+(?:ερμήνευσε|ερμήνευσαν|θεώρησε|θεώρησαν)\s+"
+                            r"τη\s+σιωπή\s+ως\s+συγκατάθεση\s+και\s+δεν\s+"
+                            r"(?:παρουσίασε|παρουσίασαν|θεώρησε|θεώρησαν)\s+τις\s+[1-9][0-9]{0,5}\s+"
+                            r"εκκρεμείς\s+περιπτώσεις\s+σαν\s+να\s+είχαν\s+απορριφθεί\s+οριστικά\.",
+                            sentence, re.I):
+                        candidates.append((position, part, sentence))
+    if len(candidates) != 1:
+        return ""
+    position, part, sentence = candidates[0]
+    if position == len(chunks) - 1 or normalize(sentence) in normalize(prior_summary):
+        return ""
+    raw = expected_source_request([part])
+    addition = "\n\nΔιευκρίνιση από την πηγή (αυτούσια, όχι περίληψη):\n" + raw
+    return addition if len(raw.encode("utf-8")) <= 1600 and len(prior_summary + addition) <= 12000 else ""
+
+
 def expected_greek_schedule_projection(case, response):
     """Independently verify the source-bound compact schedule correction.
 
@@ -1816,6 +1856,7 @@ def greek_closing_source_projection_preserved(case, chunks, effective, summary):
         expected += expected_lost_greek_volunteer_excerpt(case, chunks, effective, text, expected)
         expected += expected_compact_source_qualification(case, chunks, text, expected)
         expected += expected_greek_duplicate_count_excerpt(case, chunks, expected)
+        expected += expected_greek_pending_consent_excerpt(case, chunks, text, expected)
         return len(expected) <= 12000 and summary.get("summary") == expected
     except (AttributeError, IndexError, KeyError, TypeError, ValueError):
         return False

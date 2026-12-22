@@ -5606,6 +5606,8 @@ def summarize_segments(segments: list[dict[str, Any]],
             result["summary"] = _retain_compact_source_qualification(
                 result["summary"], chunks, selected_contexts, synthesis_input)
         result["summary"] = _retain_greek_duplicate_count_context(result["summary"], chunks)
+        result["summary"] = _retain_greek_pending_consent_context(
+            result["summary"], chunks, synthesis_input)
     return result
 
 
@@ -5944,6 +5946,50 @@ def _retain_greek_duplicate_count_context(summary: str, chunks: list[list[dict[s
     excerpt = _summary_prefix(part) + sentence
     combined = summary + "\n\nΠρογενέστερο απόσπασμα πηγής (αυτούσιο, όχι περίληψη):\n" + excerpt
     return combined if len(excerpt.encode("utf-8")) <= 420 and len(combined) <= 12000 else summary
+
+
+def _retain_greek_pending_consent_context(summary, chunks, synthesis_input):
+    """Keep an explicit non-equivalence qualification with its selected counts.
+
+    This is separately labelled original evidence, not generated prose or a
+    consent inference. Require the exact admitted count note in synthesis and
+    one complete, unquoted earlier source turn with both negative distinctions.
+    The note must match the original text and speaker exactly; generated notes
+    without that source binding cannot qualify.
+    """
+    pattern = re.compile(
+        r"(?:\A|(?<=[.!?;…])\s+)(?P<sentence>[^.!?;…]*?\bδεν\s+"
+        r"(?:ερμήνευσε|ερμήνευσαν|θεώρησε|θεώρησαν)\s+τη\s+σιωπή\s+ως\s+συγκατάθεση\s+"
+        r"και\s+δεν\s+(?:παρουσίασε|παρουσίασαν|θεώρησε|θεώρησαν)\s+τις\s+"
+        r"[1-9][0-9]{0,5}\s+εκκρεμείς\s+περιπτώσεις\s+σαν\s+να\s+είχαν\s+"
+        r"απορριφθεί\s+οριστικά\.)(?=\s|$)", re.I)
+    indices = Counter(part["source_index"] for group in chunks for part in group)
+    candidates = []
+    paragraphs = Counter(synthesis_input.split("\n\n"))
+    for position, group in enumerate(chunks):
+        for part in group:
+            original = part["text"]
+            if (indices[part["source_index"]] != 1
+                    or re.search(r'\b(?:αν|εάν|ίσως|υποθετικ\w*|παράδειγμα)\b', original, re.I)):
+                continue
+            prefix = _summary_prefix(part).split("] ", 1)[1]
+            for note, count in paragraphs.items():
+                if count != 1 or not note.startswith(prefix):
+                    continue
+                excerpt = note[len(prefix):]
+                if not _permission_count_source_note(excerpt, original):
+                    continue
+                tail = original.split(excerpt, 1)[1]
+                for match in pattern.finditer(tail):
+                    candidates.append((position, part, match["sentence"].strip()))
+    if len(candidates) != 1:
+        return summary
+    position, part, qualification = candidates[0]
+    if position == len(chunks) - 1 or _greek_status_text(qualification) in _greek_status_text(summary):
+        return summary
+    raw = _summary_excerpt([part])
+    combined = summary + "\n\nΔιευκρίνιση από την πηγή (αυτούσια, όχι περίληψη):\n" + raw
+    return combined if len(raw.encode("utf-8")) <= MAX_SUMMARY_INPUT_BYTES // 2 and len(combined) <= 12000 else summary
 
 
 def _retain_compact_source_qualification(
