@@ -115,7 +115,7 @@ def test_quoted_direct_summary_rejects_actual_oversize_and_preserves_input(monke
     system = body['messages'][0]['content']
     assert 'Ξεχώρισε παράθεση από απόφαση' in system
     assert 'Κάθε γεγονός μόνο μία φορά' in system
-    assert 'Σύνδεσε διορθώσεις με τελικά στοιχεία' in system
+    assert 'Στις διορθώσεις παλιό και νέο· ρητές αρνήσεις' in system
     assert len(system.encode()) <= 1800
     assert body['messages'][1]['content'] == e._summary_excerpt(e._summary_source_chunks(source, source_language='el')[0])
     assert body['options']['num_predict'] == 1024 and calls[0]['timeout_seconds'] == 240
