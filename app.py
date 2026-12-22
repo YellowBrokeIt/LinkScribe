@@ -1038,6 +1038,7 @@ def _recognize(path: Path, language: str, model: str, *, speaker_timing: bool = 
         native_intervals = []
         raw_segments = [] if speaker_timing else None
         all_marked_no_speech = True
+        no_speech_scores = []
         last_reported_end = None
         for segment in segments:
             if not isinstance(segment.text, str):
@@ -1066,6 +1067,8 @@ def _recognize(path: Path, language: str, model: str, *, speaker_timing: bool = 
                 public_start, public_end = start, end
             _append_timed_source(output, native_intervals, start, end, public_start, public_end,
                                  text, origin="The speech model")
+            no_speech_scores.append(probability if type(probability) in (int, float)
+                                    and 0 <= probability <= 1 else None)
             # Native timestamps are evidence of the latest accepted speech,
             # not a percentage of decoded audio or a promise of completion.
             # Report only after text, bounds and chronology are admitted, and
@@ -1135,7 +1138,7 @@ def _recognize(path: Path, language: str, model: str, *, speaker_timing: bool = 
     # A missing diagnostic must not turn a successfully recognized job into an error.
     try:
         import asr_coverage_review
-        coverage_warning = asr_coverage_review.review_warning(audio, output)
+        coverage_warning = asr_coverage_review.review_warning(audio, output, no_speech_scores=no_speech_scores)
         if coverage_warning:
             _append_optional_warning({"asr": result.asr_provenance}, result.warnings,
                                      coverage_warning, "Some audio may require transcript review.", 8)

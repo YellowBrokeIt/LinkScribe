@@ -1,4 +1,4 @@
-"""Conservative advisory review of exact digital pauses and ASR timestamps.
+"""Conservative advisory review of digital pauses and native ASR cues.
 
 This is not speech detection, a quality score, a new decoder, or proof that a
 transcript is complete. It never removes, edits, or retries recognized text.
@@ -110,13 +110,60 @@ def _all_review_regions(audio, segments):
     return sorted(hints)
 
 
+def _repeat_review_regions(audio, segments, no_speech_scores):
+    """Flag consecutive exact repeats with strong native non-speech scores.
+
+    This is advisory, not a calibrated speech detector. Keep every cue, even
+    punctuation-only cues. Gaps, low/unknown scores and different text break a
+    run; require four cues spanning at least six seconds of admitted time.
+    """
+    if (not isinstance(audio, np.ndarray) or audio.ndim != 1 or
+            audio.dtype != np.float32 or not 0 < len(audio) <= 7200*RATE or
+            not isinstance(segments, list) or not 0 < len(segments) <= 30000 or
+            not isinstance(no_speech_scores, list) or len(no_speech_scores) != len(segments)):
+        return []
+    hints = []
+    key, start, end, count = '', 0, 0, 0
+    previous_start = -1
+
+    def finish():
+        if count >= 4 and end-start >= 6*RATE:
+            hints.append((start, end, 'high_no_speech_repeat'))
+
+    for row, score in zip(segments, no_speech_scores):
+        if not isinstance(row, dict):
+            return []
+        a, b, text = row.get('start'), row.get('end'), row.get('text')
+        if (not all(isinstance(v, Real) and not isinstance(v, bool) and math.isfinite(v)
+                    for v in (a, b)) or not 0 <= a < b <= len(audio)/RATE or a < previous_start or
+                not isinstance(text, str) or not text.strip()):
+            return []
+        previous_start = a
+        a, b = math.floor(a*RATE), min(len(audio), math.ceil(b*RATE))
+        # Do not let an invalid score or unbounded text establish a repeat.
+        candidate = (' '.join(text.casefold().split()) if len(text) <= 1024 and
+                     type(score) in (int, float) and 0.8 <= score <= 1 else '')
+        if not candidate or candidate != key or a > end + RATE//2:
+            finish()
+            key, start, end, count = candidate, a, b, int(bool(candidate))
+        else:
+            end = max(end, b)
+            count += 1
+    finish()
+    return hints
+
+
 def review_regions(audio, segments):
     """Return up to three chronological hints for bounded consumers."""
     return _all_review_regions(audio, segments)[:MAX_REGIONS]
 
 
-def review_warning(audio, segments):
+def review_warning(audio, segments, *, no_speech_scores=None):
     regions = _all_review_regions(audio, segments)
+    if no_speech_scores is not None:
+        repeats = _repeat_review_regions(audio, segments, no_speech_scores)
+        # Deduplicate exact spans while preserving the original chronological cap.
+        regions = sorted({(a, b): (a, b, reason) for a, b, reason in regions + repeats}.values())
     if not regions:
         return None
     def clock(sample, *, end=False):
