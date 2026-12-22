@@ -1973,6 +1973,16 @@ def _restore_pending_batches() -> None:
         batch = None
         reserved: list[Job] = []
         created_directories: set[Path] = set()
+        dispatch_state = {"started": False, "cancelled": False}
+
+        def dispatch(identifier, *args, state=dispatch_state):
+            # Bind a distinct state for each recovered batch, including callbacks
+            # queued until a later loop iteration starts an executor thread.
+            with lock:
+                if state["cancelled"]:
+                    return
+                state["started"] = True
+            _guarded_batch(identifier, *args)
 
         def reserve_directory(path: Path) -> None:
             try:
@@ -2043,13 +2053,17 @@ def _restore_pending_batches() -> None:
                     # Interrupted downloads must not survive skipped items or
                     # interfere with yt-dlp's non-overwriting retry behavior.
                     _cleanup_job_inputs(jobs[identifier])
-            pool.submit(_guarded_batch, batch_id, links, mode, language, model,
+            pool.submit(dispatch, batch_id, links, mode, language, model,
                         speakers, target, summary, highlights)
         except Exception as exc:
-            print(f"[LinkScribe] Cannot recover batch {batch_id}: {type(exc).__name__}: {exc}")
-            # No worker owns these reservations if recovery failed before
-            # submission. Release only objects created by this attempt.
             with lock:
+                # A failed submit can still have enqueued or started its worker.
+                # Fence a late callback before releasing any of its state.
+                if dispatch_state["started"]:
+                    print(f"[LinkScribe] Recovery dispatch unconfirmed for batch {batch_id}: {type(exc).__name__}")
+                    continue
+                dispatch_state["cancelled"] = True
+                print(f"[LinkScribe] Cannot recover batch {batch_id}: {type(exc).__name__}: {exc}")
                 for job in reserved:
                     if jobs.get(job.id) is job:
                         del jobs[job.id]

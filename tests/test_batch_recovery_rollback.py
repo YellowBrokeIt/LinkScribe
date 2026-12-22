@@ -111,3 +111,73 @@ def test_successful_recovery_retains_owned_jobs(recovery):
     assert not (app.DATA_DIR / FIRST / 'audio.webm.part').exists()
     assert (app.DATA_DIR / FIRST / 'retained-export.txt').read_bytes() == b'previous user export'
     assert (active.workdir / 'input.wav').read_bytes() == b'unrelated upload'
+
+
+def test_started_recovery_callback_keeps_its_reservations(recovery, monkeypatch):
+    import threading
+
+    active, submitted = recovery
+    calls = []
+
+    def worker(batch_id, *args):
+        calls.append(batch_id)
+        batch_store.mark_batch(batch_id, 'working')
+        app.batches[batch_id].status = 'working'
+        for identifier in app.batches[batch_id].job_ids:
+            (app.jobs[identifier].workdir / 'owned.txt').write_text('worker owns this')
+
+    def submit(fn, batch_id, *args):
+        submitted.append(batch_id)
+        thread = threading.Thread(target=fn, args=(batch_id, *args))
+        thread.start()
+        thread.join(timeout=5)
+        assert not thread.is_alive()
+        if batch_id == BAD:
+            raise RuntimeError('late recovery acknowledgement failure')
+
+    monkeypatch.setattr(app, '_guarded_batch', worker)
+    monkeypatch.setattr(app.pool, 'submit', submit)
+    app._restore_pending_batches()
+    assert calls == submitted == [BAD, GOOD]
+    assert set(app.batches) == {BAD, GOOD}
+    assert set(app.jobs) == {ACTIVE, FIRST, SECOND, NEXT}
+    assert app.jobs[ACTIVE] is active
+    for batch_id in (BAD, GOOD):
+        assert batch_store.get(batch_id)['status'] == 'working'
+        for identifier in app.batches[batch_id].job_ids:
+            assert (app.jobs[identifier].workdir / 'owned.txt').read_text() == 'worker owns this'
+
+
+def test_recovery_fences_only_the_failed_executor_callback(recovery, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    active, submitted = recovery
+    calls = []
+
+    def worker(batch_id, *args):
+        calls.append(batch_id)
+        batch_store.mark_batch(batch_id, 'working')
+        app.batches[batch_id].status = 'working'
+
+    monkeypatch.setattr(app, '_guarded_batch', worker)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        monkeypatch.setattr(app, 'pool', executor)
+        original = executor._adjust_thread_count
+        attempts = []
+
+        def fail_first_start():
+            attempts.append(True)
+            if len(attempts) == 1:
+                raise RuntimeError('recovery thread startup failure after enqueue')
+            original()
+
+        monkeypatch.setattr(executor, '_adjust_thread_count', fail_first_start)
+        app._restore_pending_batches()
+        executor.submit(lambda: None).result(timeout=5)
+    assert calls == [GOOD]
+    assert set(app.batches) == {GOOD}
+    assert set(app.jobs) == {ACTIVE, NEXT}
+    assert app.jobs[ACTIVE] is active
+    assert batch_store.get(BAD)['status'] == 'error'
+    assert batch_store.get(GOOD)['status'] == 'working'
+    assert (app.DATA_DIR / FIRST / 'retained-export.txt').read_bytes() == b'previous user export'
