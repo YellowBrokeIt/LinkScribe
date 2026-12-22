@@ -1,0 +1,9 @@
+# Compact consent note ambiguity — 22 December 2026
+
+Exact candidate parent: 5d9f9745dbee9e03d40acf90cef02802e74a5138. Feature/PR head at review: 66fa053f45a71aea369377782dbaed9f5b245370. Release gates and latest continuation #7938303801 read.
+
+The compact synthesis strips recording offsets. The previous projection counted only turns that themselves contained the negative qualification. If the same speaker repeated the exact permission-count text elsewhere without that qualification, the selected note could have come from either turn, yet the helper assigned the qualification to one. Four constructed controls reproduced this flaw (same speaker, quoted duplicate, hypothetical duplicate, final-group duplicate); different-speaker and partial-text controls still qualify. The actual retained development fixture's exact count selection appears in only one original turn, at 765.5s, so this conservative guard does not suppress that known case.
+
+Production now checks unique occurrence of the selected text with the same serialized speaker prefix across all source parts before associating the qualification. The independent evaluator separately enumerates all matches. No new model requests, changes to generated text, thresholds, or source corpus. Six repository regression controls cover competing and distinct source passages.
+
+Local extracted production-function pytest: prior 3/7, corrected 7/7. This is a focused test with the actual retained source turn and constructed duplicate controls, not a full native run. Direct Git DNS resolution remains unavailable. The existing actual parent summary job 157358154748 completed with a failed Greek direct quotation evaluation; raw workflow logs and artifact publication were checked. No claim that this change repairs the 865/644-character direct summary failure. The lexical association is intentionally conservative and may suppress otherwise useful evidence when the source repeats it. No release gate is closed.

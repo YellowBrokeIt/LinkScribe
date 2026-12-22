@@ -77,3 +77,24 @@ def test_refuses_unbound_or_redundant_projection(kind):
         summary += ' ' + QUALIFICATION
     assert e._retain_greek_pending_consent_context(summary, chunks, note) == summary
     assert qa.expected_greek_pending_consent_excerpt(case, chunks, note, summary) == ''
+
+
+@pytest.mark.parametrize('kind', ['same_speaker', 'quoted_duplicate', 'hypothetical_duplicate',
+                                  'closing_duplicate', 'different_speaker', 'partial_duplicate'])
+def test_compact_note_requires_unique_source_even_without_qualification(kind):
+    case, chunks, part, note = context()
+    other = {**part, 'start': 766.5, 'source_index': len(case['segments']), 'text': COUNTS}
+    if kind == 'quoted_duplicate':
+        other['text'] = '«' + COUNTS + '»'
+    elif kind == 'hypothetical_duplicate':
+        other['text'] = 'Υποθετικό παράδειγμα. ' + COUNTS
+    elif kind == 'different_speaker':
+        other['speaker'] = 'Speaker 2'
+    elif kind == 'partial_duplicate':
+        other['text'] = COUNTS[:-1]
+    case['segments'].append(dict(other))
+    group = chunks[-1] if kind == 'closing_duplicate' else next(g for g in chunks if part in g)
+    group.append(other)
+    addition = LABEL + e._summary_excerpt([part]) if kind in {'different_speaker', 'partial_duplicate'} else ''
+    assert e._retain_greek_pending_consent_context(RAW, chunks, note) == RAW + addition
+    assert qa.expected_greek_pending_consent_excerpt(case, chunks, note, RAW) == addition

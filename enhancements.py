@@ -5979,6 +5979,11 @@ def _retain_greek_pending_consent_context(summary, chunks, synthesis_input):
                 excerpt = note[len(prefix):]
                 if not _permission_count_source_note(excerpt, original):
                     continue
+                # Compact synthesis notes omit offsets. Reject a second possible
+                # source before considering its qualification or quote status.
+                if sum(other["text"].count(excerpt) for g in chunks for other in g
+                       if _summary_prefix(other).split("] ", 1)[1] == prefix) != 1:
+                    continue
                 tail = original.split(excerpt, 1)[1]
                 for match in pattern.finditer(tail):
                     candidates.append((position, part, match["sentence"].strip()))

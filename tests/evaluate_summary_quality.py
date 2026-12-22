@@ -1739,6 +1739,17 @@ def expected_greek_pending_consent_excerpt(case, chunks, synthesis, prior_summar
                 selected = note[len(prefix):]
                 if not selected or speech.count(selected) != 1 or not expected_permission_count_contrast(selected):
                     continue
+                # Independently search all source parts, including otherwise
+                # ineligible turns, because the compact note has no offset.
+                occurrences = 0
+                for other_group in chunks:
+                    for other in other_group:
+                        other_prefix = expected_source_request([{**other, "text": ""}])
+                        other_prefix = other_prefix[len(f"[{other['start']:.1f}s] "):]
+                        if other_prefix == prefix:
+                            occurrences += other["text"].count(selected)
+                if occurrences != 1:
+                    continue
                 for sentence in re.findall(r"\S.*?[.!?;…](?=\s|$)", speech.split(selected, 1)[1], re.S):
                     if re.fullmatch(r"[^.!?;…]*?\bδεν\s+(?:ερμήνευσε|ερμήνευσαν|θεώρησε|θεώρησαν)\s+"
                             r"τη\s+σιωπή\s+ως\s+συγκατάθεση\s+και\s+δεν\s+"
