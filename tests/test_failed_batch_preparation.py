@@ -128,7 +128,7 @@ def test_all_failed_archive_and_restart(isolated):
 
 
 @pytest.mark.skipif(not os.environ.get("LINKSCRIBE_BROWSER_EXECUTABLE"), reason="Explicit Chromium executable required")
-def test_prepare_failed_links_in_real_browser(isolated):
+def test_prepare_failed_links_in_real_browser(isolated, monkeypatch):
     from playwright import sync_api as pw
     bid, links = _all_failed_batch(isolated)
     client, calls = isolated
@@ -187,13 +187,19 @@ def test_prepare_failed_links_in_real_browser(isolated):
         for width in (390, 320):
             page.set_viewport_size({"width": width, "height": 800})
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        # Observe the actual scheduled callback reaching the worker boundary,
+        # rather than requiring the executor to receive a particular function.
+        forwarded = []
+        monkeypatch.setattr(app, "_guarded_batch", lambda *args: forwarded.append(args))
         page.locator("#consent").check()
         page.locator("#submit").click()
         pw.expect(page.locator("#status-title")).to_have_text("Batch in progress")
-        assert len(calls) == 1 and calls[0][0] is app._guarded_batch
-        _, args = calls[0]
+        assert len(calls) == 1 and not forwarded
+        dispatch, args = calls[0]
         assert args[0] != bid and [source.url for source in args[1]] == links
         assert args[2:5] == ("audio", "el", "small")
+        dispatch(*args)
+        assert forwarded == [args]
         assert batch_store.get(bid) == old
         assert not errors, errors
         browser.close()
