@@ -413,7 +413,8 @@ def _start_job(job: Job, worker, *args: Any) -> dict[str, str]:
 
     try:
         pool.submit(dispatch, job.id, worker, *args)
-    except RuntimeError:
+    except Exception as exc:
+        print(f"[LinkScribe] Standalone dispatch failed: {type(exc).__name__}")
         with lock:
             # Executor.submit can fail after putting a callback in its queue
             # (for example if starting a worker thread fails). Cancel that

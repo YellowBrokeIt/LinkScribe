@@ -78,7 +78,8 @@ def test_rejected_dispatch_allows_explicit_retry(site, monkeypatch, kind, failur
 
 
 @pytest.mark.parametrize('kind', ['link', 'upload'])
-def test_started_callback_keeps_receipt_on_submit_exception(site, monkeypatch, kind):
+@pytest.mark.parametrize('error_type', [RuntimeError, OSError, MemoryError])
+def test_started_callback_keeps_receipt_on_submit_exception(site, monkeypatch, kind, error_type):
     client, media, calls = site
     def run_then_raise(fn, *args):
         # A submission error does not prove that no callback began.
@@ -86,7 +87,7 @@ def test_started_callback_keeps_receipt_on_submit_exception(site, monkeypatch, k
         t.start()
         t.join(timeout=5)
         assert not t.is_alive()
-        raise RuntimeError('owned late dispatch fault')
+        raise error_type('owned late dispatch fault')
     monkeypatch.setattr(app, 'pool', SimpleNamespace(submit=run_then_raise))
     response = post(client, kind)
     assert response.status_code == 503
@@ -116,13 +117,14 @@ def test_release_storage_fault_remains_uncertain(site, monkeypatch, kind):
 
 
 @pytest.mark.parametrize('kind', ['link', 'upload'])
-def test_real_executor_thread_start_failure_does_not_run_stale_callback(site, monkeypatch, kind):
+@pytest.mark.parametrize('error_type', [RuntimeError, OSError, MemoryError])
+def test_real_executor_thread_start_failure_does_not_run_stale_callback(site, monkeypatch, kind, error_type):
     client, media, calls = site
     with ThreadPoolExecutor(max_workers=1) as executor:
         monkeypatch.setattr(app, 'pool', executor)
         adjust = executor._adjust_thread_count
         def fail_to_start():
-            raise RuntimeError('owned thread start fault')
+            raise error_type('owned thread start fault')
         # CPython has already enqueued the work item when this raises.
         with monkeypatch.context() as fault:
             fault.setattr(executor, '_adjust_thread_count', fail_to_start)
