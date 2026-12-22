@@ -1005,6 +1005,10 @@ def _speech_progress_clock(seconds: float) -> str:
 
 def _recognize(path: Path, language: str, model: str, *, speaker_timing: bool = False,
                timestamp_retry: bool = False, progress_job_id: str | None = None) -> RecognitionResult:
+    # A previous speaker-only job may have retained its encoder. Release it
+    # before decoding or constructing the next recognizer; keep the VAD and
+    # any compatible recognizer cache for consecutive speech-only jobs.
+    _release_audio_models(speaker_only=True)
     try:
         audio = _decode_bounded_audio(str(path), sampling_rate=16000)
     except ReadableError:
@@ -1224,12 +1228,16 @@ def _subtitle_interval_ms(segment: dict[str, Any]) -> tuple[int, int]:
     return start_ms, end_ms
 
 
-def _release_audio_models(*, recognizer_only: bool = False) -> None:
-    """Release recognition before speakers, or all audio models before text AI."""
-    caches = [_whisper_model]
+def _release_audio_models(*, recognizer_only: bool = False, speaker_only: bool = False) -> None:
+    """Release the outgoing audio engine, or all audio models before text AI."""
+    if recognizer_only and speaker_only:
+        raise ValueError("Select only one audio model cache to release.")
+    caches = [] if speaker_only else [_whisper_model]
     if not recognizer_only:
-        for module_name, function_name in (("diarization", "_encoder"),
-                                            ("faster_whisper.vad", "get_vad_model")):
+        optional = [("diarization", "_encoder")]
+        if not speaker_only:
+            optional.append(("faster_whisper.vad", "get_vad_model"))
+        for module_name, function_name in optional:
             module = sys.modules.get(module_name)
             if module is not None:
                 caches.append(getattr(module, function_name, None))
