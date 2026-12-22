@@ -639,6 +639,20 @@ def _download_source_audio(job_id: str, source: Source) -> tuple[Path, str]:
     except OSError as exc:
         raise ReadableError("Cannot access the temporary media directory.") from exc
     video_url = source.url
+    # Some fragmented or unknown-length transfers report no exact size before
+    # downloading. Stop at the first observed breach as well as checking EOF.
+    # Estimates are not evidence of bytes already written.
+    limit_exceeded = False
+
+    def check_transfer_size(progress):
+        nonlocal limit_exceeded
+        if progress.get("status") in {"downloading", "finished"}:
+            count = progress.get("downloaded_bytes")
+            if type(count) is int and count > MAX_BYTES:
+                limit_exceeded = True
+            if limit_exceeded:
+                raise ReadableError("The downloaded audio is over 150 MB.")
+
     options: dict[str, Any] = {
         "format": "bestaudio/best",
         "outtmpl": str(job.workdir / "audio.%(ext)s"),
@@ -648,6 +662,7 @@ def _download_source_audio(job_id: str, source: Source) -> tuple[Path, str]:
         "socket_timeout": 25,
         "retries": 2,
         "max_filesize": MAX_BYTES,
+        "progress_hooks": [check_transfer_size],
         "overwrites": False,
     }
     if os.getenv("LINKSCRIBE_USE_SYSTEM_CERTS") == "1":
@@ -703,9 +718,13 @@ def _download_source_audio(job_id: str, source: Source) -> tuple[Path, str]:
                 title = f"{source.provider} video"
             # Download the metadata we validated; download(url) extracts it again.
             ydl.process_ie_result(info, download=True)
+        if limit_exceeded:
+            raise ReadableError("The downloaded audio is over 150 MB.")
     except ReadableError:
         raise
     except Exception as exc:
+        if limit_exceeded:
+            raise ReadableError("The downloaded audio is over 150 MB.") from exc
         raise ReadableError(_provider_download_message(source, exc)) from exc
 
     try:
