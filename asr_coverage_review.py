@@ -158,20 +158,35 @@ def review_regions(audio, segments):
     return _all_review_regions(audio, segments)[:MAX_REGIONS]
 
 
+def _navigation_regions(regions):
+    """Coalesce overlapping displayed ranges before applying the UI cap.
+
+    Keep raw sample-level diagnostic evidence separate. Navigation uses whole
+    seconds, so deduplicate at that precision; merely touching ranges remain
+    distinct. The union covers every original displayed interval.
+    """
+    merged = []
+    for a, b, _ in sorted(regions):
+        start, end = a//RATE, (b+RATE-1)//RATE
+        if merged and start < merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+        else:
+            merged.append((start, end))
+    return merged
+
+
 def review_warning(audio, segments, *, no_speech_scores=None):
     regions = _all_review_regions(audio, segments)
     if no_speech_scores is not None:
-        repeats = _repeat_review_regions(audio, segments, no_speech_scores)
-        # Deduplicate exact spans while preserving the original chronological cap.
-        regions = sorted({(a, b): (a, b, reason) for a, b, reason in regions + repeats}.values())
+        regions += _repeat_review_regions(audio, segments, no_speech_scores)
+    regions = _navigation_regions(regions)
     if not regions:
         return None
-    def clock(sample, *, end=False):
-        seconds = (sample+RATE-1)//RATE if end else sample//RATE
+    def clock(seconds):
         hours, remainder = divmod(seconds, 3600)
         minutes, seconds = divmod(remainder, 60)
         return f'{hours:02}:{minutes:02}:{seconds:02}'
-    times = ', '.join(f'{clock(a)}–{clock(b, end=True)}' for a,b,_ in regions[:MAX_REGIONS])
+    times = ', '.join(f'{clock(a)}–{clock(b)}' for a,b in regions[:MAX_REGIONS])
     extra = ' More possible review areas are not listed.' if len(regions) > MAX_REGIONS else ''
     return (f'Review audio at {times}: sound may be missing from the transcript or may be non-speech. '
             'Original recognized text retained.' + extra)
