@@ -120,9 +120,40 @@ def test_ambiguous_or_over_cap_summary_not_rewritten(summary):
 def test_source_with_real_meeting_same_day_not_rewritten(meeting):
     raw = deepcopy(ACTUAL)
     projected = e._restore_greek_confirmed_schedule_point([{'text': SOURCE}, {'text': meeting}], raw)
-    assert projected['summary'] == raw['summary']
+    assert projected == raw
 
 
 def test_bare_meeting_without_corroborating_misdescribed_point_not_rewritten():
     raw = {'summary': 'Συνάντηση 3 Νοεμβρίου 17:30.', 'key_points': ['Η αίθουσα επιβεβαιώθηκε.']}
     assert e._restore_greek_confirmed_schedule_point([{'text': SOURCE}], raw) == raw
+
+
+@pytest.mark.parametrize('extra', [
+    'Συναντήσεις στις 03 Νοεμβρίου.',
+    'Η συνάντηση της 3ης Νοεμβρίου.',
+    'ΣΥΝΑΝΤΗΣΗ ΣΤΙΣ 3 ΝΟΕΜΒΡΙΟΥ.',
+    'Συναντήσεις στις 3\u00a0Νοεμβρίου.',
+    'Συνάντηση 3 Νοεμβρίου.',
+])
+def test_same_date_variant_preserves_both_fields(extra):
+    raw = {'summary': 'Συνάντηση 3 Νοεμβρίου 17:30.', 'key_points': [BAD]}
+    original = deepcopy(raw)
+    projected = e._restore_greek_confirmed_schedule_point(
+        [{'text': SOURCE}, {'text': extra}], raw)
+    assert projected == original and raw == original
+
+
+@pytest.mark.parametrize('extra', [
+    'Συνάντηση στις 13 Νοεμβρίου.',
+    'Συνεδρίαση στις 23 Νοεμβρίου.',
+    'Συνάντηση στις 3 Δεκεμβρίου.',
+    'Η ανακοίνωση για τις 3 Νοεμβρίου.',
+])
+def test_distinct_date_or_nonmeeting_does_not_block_projection(extra):
+    raw = {'summary': 'Συνάντηση 3 Νοεμβρίου 17:30.', 'key_points': [BAD]}
+    original = deepcopy(raw)
+    projected = e._restore_greek_confirmed_schedule_point(
+        [{'text': SOURCE}, {'text': extra}], raw)
+    assert projected == {'summary': CONFIRMED, 'key_points': [CONFIRMED]}
+    assert raw == original
+    e._validate_greek_compact_synthesis(projected)

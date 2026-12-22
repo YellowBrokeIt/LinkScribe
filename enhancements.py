@@ -6763,6 +6763,19 @@ def _restore_greek_confirmed_schedule_point(segments: list[dict[str, Any]],
             or any(sentence.casefold() == point.strip().casefold()
                    for i, point in enumerate(points) if i != index)):
         return response
+    # A same-day meeting can be genuine even without the explicit phrase
+    # "for confirmation". Reject both projections if the original text has
+    # that ambiguity. Compare complete day tokens, not date substrings.
+    day, month = bound["date"].split(" ", 1)
+    def folded(value):
+        return "".join(char for char in unicodedata.normalize("NFD", value.casefold())
+                       if not unicodedata.combining(char))
+    day_pattern = rf"0?{day}" if len(day) == 1 else day
+    same_date = re.compile(rf"(?<!\w){day_pattern}(?:ησ|η|ου|ο)?\s+{re.escape(folded(month))}(?!\w)")
+    meeting_word = re.compile(r"(?<!\w)(?:συναντησ\w*|συνεδριασ\w*|ραντεβου)(?!\w)")
+    if any(same_date.search(folded(turn)) and meeting_word.search(folded(turn))
+           for turn in turns):
+        return response
     restored = list(points)
     restored[index] = sentence
     # The same misdescription can survive in the main prose even after the
@@ -6775,11 +6788,7 @@ def _restore_greek_confirmed_schedule_point(segments: list[dict[str, Any]],
         rf"(?:\A|(?<=[.!?;…])\s+)(?P<sentence>Συνάντηση (?:(?:τις|την|στις) )?"
         rf"{re.escape(bound['date'])} (?:στις )?{re.escape(bound['clock'])}\.)(?=\s|$)")
     occurrences = list(bare.finditer(summary))
-    meeting_on_date = any(
-        bound["date"].casefold() in turn.casefold()
-        and re.search(r"(?<!\w)(?:συνάντησ\w*|συνεδρίασ\w*|ραντεβού)(?!\w)", turn, re.I)
-        for turn in turns)
-    if (len(occurrences) == 1 and not meeting_on_date
+    if (len(occurrences) == 1
             and not re.search(r'[«»“”„‟"‘’]', summary)
             and sentence.casefold() not in summary.casefold()):
         start, end = occurrences[0].span("sentence")
