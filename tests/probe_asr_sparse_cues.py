@@ -93,12 +93,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--record', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--word-timestamps', action='store_true')
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     args.output.mkdir(parents=True, exist_ok=False)
     target = args.output / 'comparison.json'
     report = {'complete': False, 'semantic_quality': 'unreviewed', 'production_changed': False,
-              'reference_supplied_to_decoder': False, 'crops': [], 'model_events': []}
+              'reference_supplied_to_decoder': False, 'crops': [], 'model_events': [],
+              'word_timestamp_experiment': args.word_timestamps}
 
     def save():
         temp = target.with_suffix('.tmp')
@@ -107,6 +109,7 @@ def main():
 
     save()
     try:
+        from sparse_word_evidence import project_word_evidence
         import check_asr_dailymotion_tail_followup as frozen
         import smoke_real_links as observer
         from probe_asr_temperature_followup import run_arm, SEED, VERSIONS
@@ -165,10 +168,18 @@ def main():
                     entry['recognition'] = item
                     save()
                 result = run_arm(app, engine, crop, media, language, 'baseline',
-                                 ctranslate2.set_random_seed, observer.evidence_value, checkpoint)
+                                 ctranslate2.set_random_seed, observer.evidence_value, checkpoint,
+                                 word_timestamps=args.word_timestamps)
                 assert observer.array_evidence(crop) == before
                 assert observer.array_evidence(audio) == identity
-                entry['proposal'] = propose(rows, window, result, language)
+                timing_result = result
+                if args.word_timestamps:
+                    effective = result.get('info', {}).get('transcription_options', {})
+                    timing_result = (project_word_evidence(result, rows[window['index']]['text'],
+                        (window['stop'] - window['start']) / RATE)
+                        if effective.get('word_timestamps') is True else None)
+                    entry['word_evidence_projection'] = (timing_result['segments'] if timing_result else None)
+                entry['proposal'] = propose(rows, window, timing_result, language) if timing_result else None
                 if entry['proposal']:
                     proposals[window['index']] = entry['proposal']
                 entry['process_peak_rss_kib_so_far'] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss

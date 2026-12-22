@@ -19,7 +19,7 @@ VERSIONS = {"faster-whisper": "1.2.1", "ctranslate2": "4.9.4", "av": "16.1.0"}
 APP_BLOB = "6a82c1c04b519971026a744675bc75e9bf7a4230"
 
 
-def run_arm(app, engine, audio, path, language, arm, seed, describe, checkpoint):
+def run_arm(app, engine, audio, path, language, arm, seed, describe, checkpoint, *, word_timestamps=False):
     """Use production admission, with only the temperature option varied."""
     if arm not in ARMS:
         raise ValueError("Unknown experiment arm")
@@ -33,6 +33,8 @@ def run_arm(app, engine, audio, path, language, arm, seed, describe, checkpoint)
             if actual is not audio or result["requests"]:
                 raise AssertionError("Expected one inference on the identical PCM")
             options = dict(kwargs)
+            if word_timestamps:
+                options["word_timestamps"] = True
             if arm == "zero_temperature":
                 options["temperature"] = 0.0
             result["requests"].append(options)

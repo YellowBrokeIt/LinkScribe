@@ -7,6 +7,9 @@ on:
       - '.github/workflows/asr-sparse-cue-comparison.yml'
       - 'tests/probe_asr_sparse_cues.py'
       - 'tests/test_asr_sparse_cues.py'
+      - 'tests/sparse_word_evidence.py'
+      - 'tests/test_sparse_word_evidence.py'
+      - 'tests/probe_asr_temperature_followup.py'
 permissions:
   contents: read
   actions: read
@@ -34,7 +37,7 @@ jobs:
       - name: Run focused controls
         env:
           PYTHONPATH: .:tests
-        run: python -m pytest -q tests/test_asr_sparse_cues.py
+        run: python -m pytest -q tests/test_asr_sparse_cues.py tests/test_sparse_word_evidence.py tests/test_asr_temperature_followup.py
       - name: Compare at most three bounded crops without modifying transcript
         timeout-minutes: 12
         env:
@@ -42,7 +45,7 @@ jobs:
           HF_HOME: ${{ runner.temp }}/linkscribe-asr-sparse-models
           HF_HUB_DISABLE_TELEMETRY: '1'
           ORT_DISABLE_TELEMETRY: '1'
-        run: python tests/probe_asr_sparse_cues.py --record retained-live-source/records/6a69df1ed77a4a47ad54089596a3f98c.json --output qa-asr-sparse
+        run: python tests/probe_asr_sparse_cues.py --record retained-live-source/records/6a69df1ed77a4a47ad54089596a3f98c.json --output qa-asr-sparse --word-timestamps
       - name: Preserve partial and completed evidence
         if: always()
         uses: actions/upload-artifact@v4
