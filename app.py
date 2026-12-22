@@ -2181,6 +2181,17 @@ def submit_batch(request: Request, urls: str = Form(...), mode: str = Form("smar
     _cleanup_expired()
     batch = None
     journal_created = False
+    dispatch_started = False
+    dispatch_cancelled = False
+
+    def dispatch(identifier, *args):
+        nonlocal dispatch_started
+        with lock:
+            if dispatch_cancelled:
+                return
+            dispatch_started = True
+        _guarded_batch(identifier, *args)
+
     try:
         with lock:
             if _active_count() >= MAX_ACTIVE:
@@ -2203,8 +2214,14 @@ def submit_batch(request: Request, urls: str = Form(...), mode: str = Form("smar
         else:
             batch_store.create(batch_id, journal_items, options, key)
         journal_created = True
-        pool.submit(_guarded_batch,batch_id,items,mode,language,model,speakers,target_language,summary,highlights)
+        pool.submit(dispatch,batch_id,items,mode,language,model,speakers,target_language,summary,highlights)
     except (RuntimeError, OSError, sqlite3.Error, ValueError, HTTPException) as exc:
+        with lock:
+            # submit() can raise after enqueueing or even starting the callback.
+            # Only a fenced-out callback permits rollback of its reservation.
+            if dispatch_started:
+                raise HTTPException(503, "Batch dispatch could not be confirmed. Check the existing submission.") from None
+            dispatch_cancelled = True
         if batch is not None:
             with lock:
                 batches.pop(batch.id,None)
