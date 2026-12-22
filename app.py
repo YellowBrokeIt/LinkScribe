@@ -843,6 +843,9 @@ def _with_bounded_whisper_frontend(engine):
 
 @lru_cache(maxsize=1)
 def _whisper_model(size: str):
+    # A cache miss constructs the new size before lru_cache evicts the old one.
+    # The single inference worker owns these models; release the old size first.
+    _release_audio_models(recognizer_only=True)
     import onnxruntime
     onnxruntime.disable_telemetry_events()
     from faster_whisper import WhisperModel
