@@ -1237,7 +1237,7 @@ def _release_audio_models(*, recognizer_only: bool = False, speaker_only: bool =
         raise ValueError("Select only one audio model cache to release.")
     caches = [] if speaker_only else [_whisper_model]
     if not recognizer_only:
-        optional = [("diarization", "_encoder")]
+        optional = [("diarization", "_encoder"), ("enhancements", "_diarization_pipeline")]
         if not speaker_only:
             optional.append(("faster_whisper.vad", "get_vad_model"))
         for module_name, function_name in optional:
