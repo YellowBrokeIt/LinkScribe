@@ -353,40 +353,42 @@ def _sentence_units(text: str, source: str):
 
 
 def _text_units(text: str, source: str):
-    """Translate quoted content separately while preserving its delimiters.
+    """Translate quoted content separately while preserving matched delimiters.
 
-    Marian can copy or distort an embedded foreign-language quotation. Splitting
-    that content into an ordinary translation request keeps it as quoted text;
-    it is never interpreted as an instruction. Apostrophes inside words remain
-    ordinary text. Unmatched quotation marks are retained rather than dropped.
+    Keep nested delimiters out of model requests as well as outer ones. Match
+    in one scan, leaving unmatched marks and in-word apostrophes as source
+    text. An unmatched inner opener must not hide a valid outer closing mark.
     """
     quotes = {'"': '"', "'": "'", "«": "»", "“": "”", "‘": "’"}
-    start = index = 0
-    while index < len(text):
-        opening = text[index]
-        closing = quotes.get(opening)
-        if (closing is None or
-                (opening in {"'", '"'} and index > 0 and text[index - 1].isalnum())):
-            index += 1
+    stack: list[tuple[int, str]] = []
+    pending: dict[str, int] = {}
+    matched: set[int] = set()
+    for index, mark in enumerate(text):
+        previous_word = index > 0 and text[index - 1].isalnum()
+        next_word = index + 1 < len(text) and text[index + 1].isalnum()
+        if mark in {"'", "’"} and previous_word and next_word:
             continue
-        end = index + 1
-        while end < len(text):
-            if text[end] == closing:
-                apostrophe = (closing in {"'", "’"} and end > 0 and end + 1 < len(text)
-                              and text[end - 1].isalnum() and text[end + 1].isalnum())
-                if not apostrophe:
+        if pending.get(mark, 0):
+            # Discard only unmatched inner openers. Each stack entry is
+            # popped at most once, even with malformed or deeply nested text.
+            while stack:
+                opening_index, closing = stack.pop()
+                pending[closing] -= 1
+                if closing == mark:
+                    matched.update((opening_index, index))
                     break
-            end += 1
-        if end == len(text):
-            index += 1
-            continue
-        for sentence in _sentence_units(text[start:index], source):
-            yield True, sentence
-        yield False, opening
-        for sentence in _sentence_units(text[index + 1:end], source):
-            yield True, sentence
-        yield False, closing
-        start = index = end + 1
+        elif mark in quotes and not (mark in {"'", '"'} and previous_word):
+            closing = quotes[mark]
+            stack.append((index, closing))
+            pending[closing] = pending.get(closing, 0) + 1
+
+    start = 0
+    for index, mark in enumerate(text):
+        if index in matched:
+            for sentence in _sentence_units(text[start:index], source):
+                yield True, sentence
+            yield False, mark
+            start = index + 1
     for sentence in _sentence_units(text[start:], source):
         yield True, sentence
 
