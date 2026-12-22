@@ -94,13 +94,17 @@ def main():
     parser.add_argument('--record', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--word-timestamps', action='store_true')
+    parser.add_argument('--adjacent-pairs', action='store_true')
     args = parser.parse_args()
+    if args.adjacent_pairs and not args.word_timestamps:
+        parser.error('--adjacent-pairs requires --word-timestamps')
     root = Path(__file__).resolve().parents[1]
     args.output.mkdir(parents=True, exist_ok=False)
     target = args.output / 'comparison.json'
     report = {'complete': False, 'semantic_quality': 'unreviewed', 'production_changed': False,
               'reference_supplied_to_decoder': False, 'crops': [], 'model_events': [],
-              'word_timestamp_experiment': args.word_timestamps}
+              'word_timestamp_experiment': args.word_timestamps,
+              'adjacent_pair_experiment': args.adjacent_pairs}
 
     def save():
         temp = target.with_suffix('.tmp')
@@ -110,6 +114,7 @@ def main():
     save()
     try:
         from sparse_word_evidence import project_word_evidence
+        from sparse_pair_recovery import extend_windows, propose_pair
         import check_asr_dailymotion_tail_followup as frozen
         import smoke_real_links as observer
         from probe_asr_temperature_followup import run_arm, SEED, VERSIONS
@@ -152,6 +157,8 @@ def main():
             assert identity['pcm_sha256'] == frozen.PCM_SHA256 and len(audio) == 11746325
             assert audio.ndim == 1 and audio.dtype == np.float32
             windows = select_windows(rows, len(audio))
+            if args.adjacent_pairs:
+                windows = extend_windows(rows, windows, len(audio))
             report['windows'] = windows
             save()
             engine = app._whisper_model('small')
@@ -179,9 +186,18 @@ def main():
                         (window['stop'] - window['start']) / RATE)
                         if effective.get('word_timestamps') is True else None)
                     entry['word_evidence_projection'] = (timing_result['segments'] if timing_result else None)
+                if args.word_timestamps:
+                    entry['native_timing_types'] = sorted({type(x[k]).__module__ + '.' + type(x[k]).__name__
+                        for raw in result.get('raw_segments', []) for x in [raw] + (raw.get('words') or [])
+                        for k in ('start', 'end') if k in x})
                 entry['proposal'] = propose(rows, window, timing_result, language) if timing_result else None
                 if entry['proposal']:
                     proposals[window['index']] = entry['proposal']
+                elif args.adjacent_pairs:
+                    pair = propose_pair(rows, window, result, language)
+                    entry['pair_proposal'] = pair
+                    if pair:
+                        proposals[window['index']:window['index']+2] = pair
                 entry['process_peak_rss_kib_so_far'] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
                 save()
             assert valid_rows(proposals, len(audio) / RATE)
