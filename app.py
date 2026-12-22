@@ -444,7 +444,7 @@ def _cleanup_job_inputs(job: Job) -> None:
         return
     failure = None
     for path in paths:
-        if not path.name.startswith(("input.", "audio.")):
+        if not path.name.casefold().startswith(("input.", "audio.")):
             continue
         try:
             # Unlink files and symlinks, never recursively delete a directory.
