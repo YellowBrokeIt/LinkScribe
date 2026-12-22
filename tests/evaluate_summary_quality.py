@@ -1716,6 +1716,74 @@ def expected_greek_duplicate_count_excerpt(case, chunks, prior_summary):
     return addition if len(excerpt.encode("utf-8")) <= 420 and len(prior_summary + addition) <= 12000 else ""
 
 
+def expected_greek_schedule_projection(case, response):
+    """Independently verify the source-bound compact schedule correction.
+
+    This is not semantic approval: only the documented exact replacement of
+    one date/time claim is allowed. All other prose and points stay unchanged.
+    """
+    prose = response["summary"]
+    points = response["key_points"]
+    turns = [segment["text"] for segment in case["segments"]]
+    months = ("Ιανουαρίου Φεβρουαρίου Μαρτίου Απριλίου Μαΐου Ιουνίου "
+              "Ιουλίου Αυγούστου Σεπτεμβρίου Οκτωβρίου Νοεμβρίου Δεκεμβρίου").split()
+    calendar = r"(?:[1-9]|[12][0-9]|3[01]) (?:" + "|".join(months) + ")"
+    clock = r"(?:[01][0-9]|2[0-3]):[0-5][0-9]"
+    claims = [(i, match.groups()) for i, point in enumerate(points)
+              if (match := re.fullmatch(r"Συνάντηση για (?:την )?επιβεβαίωση "
+                    rf"(?:(?:τις|την|στις) )?({calendar}) (?:στις )?({clock})\.", point.strip()))]
+    unchanged = (prose.strip(), [p.strip() for p in points], bool(claims))
+    if len(claims) != 1 or any(re.search(
+            r"\bγια (?:την )?επιβεβαίωση\b|\bμε σκοπό την επιβεβαίωση\b", t, re.I)
+            for t in turns + [prose]):
+        return unchanged
+    bindings = []
+    for turn in turns:
+        if any(c in turn for c in '«»“”"‘’') or re.search(
+                r"\b(?:αν|εάν|ίσως|υποθετικ\w*|παράδειγμα)\b", turn, re.I):
+            continue
+        sentences = re.split(r"(?<=[.!?;…])\s+", turn)
+        for sentence, following in zip(sentences, sentences[1:]):
+            venue = re.fullmatch(r"(?:Την ίδια ώρα επιβεβαιώθηκε|Επιβεβαιώθηκε) "
+                r"(?:η αίθουσα|ο χώρος) [^.!?;…«»“”\"\n,]{1,100}? για (?:τις|την) "
+                rf"({calendar}) στις ({clock})\.", sentence)
+            revised = re.fullmatch(r"Αυτή ήταν η (?:τελική|οριστική) ημερομηνία και ώρα και "
+                r"(?:αντικαθιστούσε|αντικατέστησε) την αρχική πρόταση (?:της|του) "
+                r"((?:[1-9]|[12][0-9]|3[01])(?:ης|ου)? (?:" + "|".join(months) + r"))\.", following)
+            if venue and revised and re.sub(r"(?<=\d)(?:ης|ου)(?= )", "", revised[1]) != venue[1]:
+                bindings.append((sentence, venue[1], venue[2]))
+    if len(bindings) != 1:
+        return unchanged
+    sentence, date, time_of_day = bindings[0]
+    index, claim = claims[0]
+    if (claim != (date, time_of_day) or len(sentence) >= 159
+            or any(p.strip().casefold() == sentence.casefold() for i, p in enumerate(points) if i != index)):
+        return unchanged
+    def fold(text):
+        return "".join(c for c in unicodedata.normalize("NFD", text.casefold())
+                       if not unicodedata.combining(c))
+    day, month = date.split(" ")
+    # Compare complete calendar tokens, not substrings of e.g. 13 or 23.
+    for turn in turns:
+        dates = re.findall(r"(?<!\w)([0-9]{1,2})(?:ησ|η|ου|ο)?\s+([^\W\d_]+)(?!\w)", fold(turn))
+        if (any(int(d) == int(day) and m == fold(month) for d, m in dates)
+                and re.search(r"(?<!\w)(?:συναντησ\w*|συνεδριασ\w*|ραντεβου)(?!\w)", fold(turn))):
+            return unchanged
+    expected_points = [p.strip() for p in points]
+    expected_points[index] = sentence
+    if not any(c in prose for c in '«»“”"‘’') and sentence.casefold() not in prose.casefold():
+        occurrences = list(re.finditer(r"(?:\A|(?<=[.!?;…])\s+)(Συνάντηση (?:(?:τις|την|στις) )?"
+            + re.escape(date) + r" (?:στις )?" + re.escape(time_of_day) + r"\.)(?=\s|$)", prose))
+        if len(occurrences) == 1:
+            start, end = occurrences[0].span(1)
+            revised = prose[:start] + sentence + prose[end:]
+            schema = expected_greek_compact_synthesis_schema()["properties"]["summary"]
+            if (len(revised.rstrip('»”"’)]')) < schema["maxLength"] - 1
+                    and re.fullmatch(schema["pattern"], revised)):
+                prose = revised
+    return prose.strip(), expected_points, True
+
+
 def greek_closing_source_projection_preserved(case, chunks, effective, summary):
     """Check separately labelled original closing and lost earlier context independently."""
     if case.get("source_language") != "el" or len(chunks) < 2 or not effective:
@@ -1727,7 +1795,10 @@ def greek_closing_source_projection_preserved(case, chunks, effective, summary):
             return True
         if not synthesis_inputs_preserved(chunks, effective) or not source_coverage(case, chunks):
             return False
-        raw = json.loads(final["response_json"]["message"]["content"])["summary"].strip()
+        response = json.loads(final["response_json"]["message"]["content"])
+        raw, expected_points, check_points = expected_greek_schedule_projection(case, response)
+        if check_points and summary.get("key_points") != expected_points:
+            return False
         original = case["segments"]
         closing = chunks[-1]
         complete = all(part["text"] == original[part["source_index"]]["text"]

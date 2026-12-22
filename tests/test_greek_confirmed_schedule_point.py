@@ -157,3 +157,63 @@ def test_distinct_date_or_nonmeeting_does_not_block_projection(extra):
     assert projected == {'summary': CONFIRMED, 'key_points': [CONFIRMED]}
     assert raw == original
     e._validate_greek_compact_synthesis(projected)
+
+
+def test_independent_observer_accepts_only_the_source_bound_schedule_replacement():
+    import evaluate_summary_quality as qa
+    prose, points, checked = qa.expected_greek_schedule_projection(CASE, ACTUAL)
+    expected_points = deepcopy(ACTUAL['key_points'])
+    expected_points[3] = CONFIRMED
+    assert checked and points == expected_points
+    assert prose == ACTUAL['summary'].replace('Συνάντηση 3 Νοεμβρίου 17:30.', CONFIRMED)
+
+
+@pytest.mark.parametrize('extra,changed', [
+    ('Η συνάντηση θα γίνει στις 3 Νοεμβρίου στις 17:30.', False),
+    ('Συναντήσεις στις 03 Νοεμβρίου.', False),
+    ('Η συνάντηση της 3ης Νοεμβρίου.', False),
+    ('ΣΥΝΑΝΤΗΣΗ ΣΤΙΣ 3 ΝΟΕΜΒΡΙΟΥ.', False),
+    ('Συνάντηση 3 Νοεμβρίου.', False),
+    ('Συνάντηση στις 13 Νοεμβρίου.', True),
+    ('Συνεδρίαση στις 23 Νοεμβρίου.', True),
+    ('Η ανακοίνωση για τις 3 Νοεμβρίου.', True),
+])
+def test_independent_observer_respects_calendar_ambiguity(extra, changed):
+    import evaluate_summary_quality as qa
+    raw = {'summary': 'Συνάντηση 3 Νοεμβρίου 17:30.', 'key_points': [BAD]}
+    case = {'segments': [{'text': SOURCE}, {'text': extra}]}
+    expected = (CONFIRMED, [CONFIRMED], True) if changed else (raw['summary'], [BAD], True)
+    assert qa.expected_greek_schedule_projection(case, raw) == expected
+
+
+def test_independent_observer_does_not_invent_confirmation():
+    import evaluate_summary_quality as qa
+    raw = {'summary': 'Συνάντηση 3 Νοεμβρίου 17:30.', 'key_points': [BAD]}
+    for turns in ([SOURCE, SOURCE], ['«' + SOURCE + '»'],
+                  [SOURCE.replace('17:30', '17:31')],
+                  [SOURCE.replace('τελική ημερομηνία', 'προσωρινή ημερομηνία')]):
+        assert qa.expected_greek_schedule_projection(
+            {'segments': [{'text': t} for t in turns]}, raw) == (raw['summary'], [BAD], True)
+
+
+def test_independent_observer_checks_full_saved_projection(monkeypatch):
+    import evaluate_summary_quality as qa
+    # Isolate output projection from source/transport checks (covered by the
+    # exact native replay). The complete point list and source-bound prose
+    # must both agree, even when the remaining saved fields are correct.
+    case = {'source_language': 'el', 'segments': [{'text': SOURCE, 'start': 0.0},
+                                                   {'text': 'Η ομάδα θα ενημερωθεί.', 'start': 3.0}]}
+    chunks = [[{**part, 'source_index': i}] for i, part in enumerate(case['segments'])]
+    raw = {'summary': 'Συνάντηση 3 Νοεμβρίου 17:30.', 'key_points': [BAD, 'Η ομάδα θα ενημερωθεί.']}
+    final = {'phase': 'synthesis', 'request': {'format': qa.expected_greek_compact_synthesis_schema(),
+                                              'messages': [{'content': 'Notes'}]},
+             'response_json': {'message': {'content': json.dumps(raw, ensure_ascii=False)}}}
+    monkeypatch.setattr(qa, 'synthesis_inputs_preserved', lambda *_: True)
+    saved = {'summary': CONFIRMED + '\n\nΤελικό απόσπασμα πηγής (αυτούσιο, όχι περίληψη):\n[3.0s] Η ομάδα θα ενημερωθεί.',
+             'key_points': [CONFIRMED, raw['key_points'][1]]}
+    assert qa.greek_closing_source_projection_preserved(case, chunks, [final], saved)
+    for bad in ({**saved, 'summary': saved['summary'].replace(CONFIRMED, raw['summary'])},
+                {**saved, 'summary': saved['summary'].replace('[3.0s]', '[4.0s]')},
+                {**saved, 'key_points': raw['key_points']},
+                {**saved, 'key_points': [CONFIRMED, 'Η ομάδα ενημερώθηκε.']}):
+        assert not qa.greek_closing_source_projection_preserved(case, chunks, [final], bad)
