@@ -641,6 +641,39 @@ def _greek_context_units(units, tokenizer):
         yield True, pending
 
 
+def _context_fallback_parts(original: str, translated: str, source: str):
+    """Conservatively retry a paired Greek input if two sentences are not visible.
+
+    This is a structural screen, not proof of semantic completeness. A valid
+    merged sentence may also trigger a retry; retain the sentence-wise baseline
+    rather than assume that a collapsed boundary is harmless.
+    """
+    if source != "el" or any(mark in original for mark in "\r\n"):
+        return None
+    units = list(_sentence_units(original, "el"))
+    if len(units) != 2:
+        return None
+    first, second = units
+    if (not first.endswith(". ") or second[0].isspace()
+            or not second.rstrip().endswith((".", "!", "?", ";", "\u037e"))):
+        return None
+    target = list(_sentence_units(translated, "en"))
+    if len(target) == 2 and all(unit.rstrip().endswith((".", "!", "?")) for unit in target):
+        return None
+    return first.rstrip(), first[len(first.rstrip()):], second.strip()
+
+
+def _translate_context_batch(engine, source_tokenizer, target_tokenizer, texts, source):
+    translated = _translate_batch(engine, source_tokenizer, target_tokenizer, texts)
+    for index, (original, text) in enumerate(zip(texts, translated)):
+        fallback = _context_fallback_parts(original, text, source)
+        if fallback is not None:
+            first, separator, second = fallback
+            retry = _translate_batch(engine, source_tokenizer, target_tokenizer, [first, second])
+            translated[index] = retry[0] + separator + retry[1]
+    return translated
+
+
 def translate_segments(segments: list[dict[str, Any]], source: str, target: str) -> list[dict[str, Any]]:
     if not isinstance(segments, list):
         raise TranslationError("A transcript must contain a list of text segments.")
@@ -672,7 +705,7 @@ def translate_segments(segments: list[dict[str, Any]], source: str, target: str)
     def finish():
         if not batch:
             return
-        translated = _translate_batch(engine, source_sp, target_sp, [text for _, _, _, text, _ in batch])
+        translated = _translate_context_batch(engine, source_sp, target_sp, [text for _, _, _, text, _ in batch], source)
         for (index, position, before, original, after), text in zip(batch, translated):
             text = _repair_audio_mute(original, text, source, target)
             text = _repair_aris_subject(original, text, source, target)
