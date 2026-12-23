@@ -2691,6 +2691,39 @@ def _missing_requested_permission(cores, translated, source, target):
     return False
 
 
+def _restore_framed_permission_connector(before, after, source, target):
+    """Repair one explicit grant/request connector in an aligned sentence.
+
+    This is not a permission inference: both states and the limiting word
+    must already occur in the reply, and the source must explicitly contrast
+    them. Do not repair omissions, competing clauses, or unaligned prose.
+    """
+    if (source, target) != ("en", "el"):
+        return after
+    original = _normalized_duration_text(before)
+    contrasts = list(_REQUESTED_PERMISSION_EN.finditer(original))
+    if (len(contrasts) != 1 or not contrasts[0].group().startswith("permission ")
+            or len(re.findall(r"\b(?:permission|approval|consent|authori[sz]ation)\b", original)) != 1
+            or any(c in before + after for c in '\"“”«»\n\r')):
+        return after
+    normalized = _normalized_duration_text(after)
+    if (len(re.findall(r"\bαδεια\b", normalized)) != 1
+            or len(list(_PERMISSION_MALFORMED_JOIN_EL.finditer(normalized))) != 1
+            or not _missing_requested_permission([before], [after], source, target)):
+        return after
+    # Match the raw spelling so only the second complementizer changes;
+    # retain the model's words, case, quantities, separators and attribution.
+    matches = list(re.finditer(
+        r"\bη\s+άδεια\s+(?:είχε|έχει)\s+δοθεί\s+(ότι)"
+        r"(?=\s+(?:είχε|έχει)\s+(?:μόνο|απλώς|μονάχα|απλά)\s+(?:ζητηθεί|αιτηθεί)\b)",
+        after, re.IGNORECASE))
+    if len(matches) != 1:
+        return after
+    start, end = matches[0].span(1)
+    repaired = after[:start] + "ενώ" + after[end:]
+    return after if _missing_requested_permission([before], [repaired], source, target) else repaired
+
+
 def _check_translation_requested_permission(cores, translated, source, target):
     if _missing_requested_permission(cores, translated, source, target):
         raise EnhancementError(
@@ -4254,6 +4287,12 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
             if (not isinstance(replies, list) or len(replies) != len(parts)
                     or any(not isinstance(x, str) or not x.strip() for x in replies)):
                 raise EnhancementError("Ollama could not return the expected number of translations. Try a better language model.")
+            # Keep raw replies immutable. Only the already aligned, spent-retry
+            # plain sentence frame can restore this explicit connector; all
+            # existing per-sentence and whole-paragraph validators still run.
+            if plain_frame:
+                replies = [_restore_framed_permission_connector(before, after, source, target)
+                           for before, after in zip(parts, replies)]
             for before, after in zip(parts, replies):
                 _validate_translation_text(after)
                 # This frame admits complete declarative source sentences only.
