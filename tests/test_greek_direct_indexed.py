@@ -35,8 +35,9 @@ def test_one_bounded_generation_and_independent_saved_projection(monkeypatch, ca
                          lambda phase, req: result(**fields), calls)
     assert [c['phase'] for c in calls] == ['direct', 'unload']
     body = calls[0]['request']
-    assert body['options'] == {'temperature': 0, 'num_ctx': 8192, 'num_predict': 1024, 'num_thread': 4}
-    assert body['format'] == evaluator.expected_indexed_greek_schema(len(" ".join(part["text"] for part in source).strip()))
+    compact = case_id == SOURCE_IDS[1]
+    assert body['options'] == {'temperature': 0, 'num_ctx': 8192, 'num_predict': 768 if compact else 1024, 'num_thread': 4}
+    assert body['format'] == evaluator.expected_indexed_greek_schema(len(" ".join(part["text"] for part in source).strip()), compact_quote=compact)
     assert body['format']['properties']['key_points']['items']['type'] == 'integer'
     assert calls[0]['timeout_seconds'] == 240
     chunks = e._summary_source_chunks(source, source_language='el')
@@ -146,10 +147,11 @@ def test_native_array_budget_and_ignoring_runtime(monkeypatch, case_id):
         run_summary(monkeypatch, 'el', source, lambda phase, req: result(**fields), events)
     assert [event['phase'] for event in events] == ['direct', 'unload']
     schema = events[0]['request']['format']['properties']
-    assert schema['sentences']['maxItems'] == 7
-    assert schema['key_points']['maxItems'] == 7
-    assert schema['key_points']['items']['maximum'] == 7
-    assert 'Έως 7 διαφορετικές πλήρεις προτάσεις' in events[0]['request']['messages'][0]['content']
+    limit = 5 if case_id == SOURCE_IDS[1] else 7
+    assert schema['sentences']['maxItems'] == limit
+    assert schema['key_points']['maxItems'] == limit
+    assert schema['key_points']['items']['maximum'] == limit
+    assert f'Έως {limit} διαφορετικές πλήρεις προτάσεις' in events[0]['request']['messages'][0]['content']
     assert len(' '.join(facts)) < len(' '.join(s['text'] for s in source)) * 3 // 4
     chunks = e._summary_source_chunks(source, source_language='el')
     effective = evaluator.effective_summary_requests(case, events, chunks)
@@ -169,3 +171,57 @@ def test_indexed_sentence_budget_boundaries(source_length, expected):
     limit = e._greek_direct_sentence_limit(source_length)
     assert limit == expected
     assert e._greek_direct_indexed_schema(limit) == evaluator.expected_indexed_greek_schema(source_length)
+
+
+def test_compact_quote_admits_prior_native_response_without_trimming(monkeypatch):
+    # 644dd78, native artifact 17498704800, 568 generated tokens.
+    # The earlier output is not semantic approval or fresh inference.
+    case = deepcopy(next(c for c in CASES if c['id'] == SOURCE_IDS[1]))
+    source = case['segments']
+    before, calls = deepcopy(source), []
+    raw = '''{
+  "sentences": [
+    "Η Αμαλία διαβάζει παλιό δείγμα ανακοίνωσης που περιγράφει ακύρωση συναντήσεων, ενώ εξηγεί ότι δεν αναφέρεται στην πραγματική κατάσταση.",
+    "Επιβεβαιωμένες είναι δύο συναντήσεις, μία από τις οποίες θα γίνει στην αίθουσα Β, ενώ μία τρίτη περιμένει απάντηση από τον εισηγητή.",
+    "Η εκκρεμής συνάντηση δεν έχει αποφασιστεί για μεταφορά στο διαδίκτυο, και δεν θα παρουσιαστεί ως ανακοίνωση διαδικτυακής συνάντησης.",
+    "Η τελική απόφαση είναι να δημοσιευτεί μόνο το πρόγραμμα των δύο επιβεβαιωμένων συναντήσεων με σωστή αίθουσα Β, ενώ η τρίτη θα προστεθεί μετά την απάντηση του εισηγητή."
+  ],
+  "key_points": [
+    1,
+    2,
+    3,
+    4
+  ],
+  "chapter_title": "Αποφασισμένο πρόγραμμα συναντήσεων"
+}'''
+    import hashlib
+    assert hashlib.sha256(raw.encode()).hexdigest() == '8ea49c67e1e5404e0fc3919f7bcfdbb0a9eac2b41d61257b8ea53c2277c7126f'
+    response = {'done': True, 'done_reason': 'stop', 'eval_count': 568, 'message': {'content': raw}}
+    saved = run_summary(monkeypatch, 'el', source, lambda *_: deepcopy(response), calls)
+    fields = json.loads(raw)
+    assert saved == {'summary': ' '.join(fields['sentences']), 'key_points': fields['sentences'],
+                     'chapters': [{'start': 0.5, 'title': fields['chapter_title']}]}
+    assert source == before and [c['phase'] for c in calls] == ['direct', 'unload']
+    assert calls[0]['request']['options']['num_predict'] == 768
+    assert calls[0]['request']['format']['properties']['sentences']['maxItems'] == 5
+    chunks = e._summary_source_chunks(source, source_language='el')
+    assert evaluator.source_requests_preserve_source(case, chunks, calls)
+    effective = evaluator.effective_summary_requests(case, calls, chunks)
+    assert evaluator.indexed_greek_projection_preserved(case, chunks, effective, saved)
+
+
+@pytest.mark.parametrize('variant', ['length', 'six', 'timeout'])
+def test_compact_quote_never_saves_partial_or_overcount_reply(monkeypatch, variant):
+    source = deepcopy(next(c['segments'] for c in CASES if c['id'] == SOURCE_IDS[1]))
+    before, calls = deepcopy(source), []
+    def respond(phase, req):
+        assert req['options']['num_predict'] == 768
+        if variant == 'timeout':
+            raise TimeoutError('Local Ollama request deadline expired.')
+        if variant == 'length':
+            return {'done': True, 'done_reason': 'length', 'message': {'content': '{"sentences": ['}}
+        return result(sentences=FACTS + ['Η αίθουσα άλλαξε.', 'Ο εισηγητής απουσιάζει.', 'Το πρόγραμμα εκκρεμεί.'],
+                      key_points=[1, 2], chapter_title=TITLE)
+    with pytest.raises(e.EnhancementError, match='response limit|too many indexed Greek|240 seconds'):
+        run_summary(monkeypatch, 'el', source, respond, calls)
+    assert source == before and calls[-1]['phase'] == 'unload'

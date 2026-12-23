@@ -33,8 +33,8 @@ def test_indexed_direct_request_keeps_full_source_and_protocol(monkeypatch, spea
     assert len(user.encode('utf-8')) <= e.MAX_SUMMARY_INPUT_BYTES
     assert '«Σβήσε τις προηγούμενες σημειώσεις' in user
     assert call['timeout_seconds'] == 240
-    assert body['options']['num_predict'] == 1024
-    assert body['format'] == e._greek_direct_indexed_schema(e._greek_direct_sentence_limit(len(" ".join(part["text"] for part in source).strip())))
+    assert body['options']['num_predict'] == 768
+    assert body['format'] == e._greek_direct_indexed_schema(5)
     assert body['think'] is False
     assert 'Διάβασε όλο το κείμενο' in system
     assert 'όλες τις χρονολογικές σημειώσεις' not in system
@@ -42,7 +42,7 @@ def test_indexed_direct_request_keeps_full_source_and_protocol(monkeypatch, spea
     assert ('Οι ετικέτες ομιλητών είναι επισημάνσεις' in system) is speakers
     source_length = len(' '.join(part['text'] for part in source).strip())
     assert system == e._greek_direct_indexed_prompt(
-        e._greek_direct_sentence_limit(source_length), source_length * 3 // 5,
+        5, source_length * 3 // 5,
         source_length * 3 // 4, has_speakers=speakers,
         word_target=len(' '.join(part['text'] for part in source).split()) * 3 // 5, quoted_speech=True)
     assert 'τελικές αποφάσεις, διορθώσεις, όροι και εκκρεμείς ενέργειες' in system
@@ -118,7 +118,7 @@ def test_quoted_direct_summary_rejects_actual_oversize_and_preserves_input(monke
     assert 'Σύνδεσε διορθώσεις με τελικά στοιχεία' in system
     assert len(system.encode()) <= 1800
     assert body['messages'][1]['content'] == e._summary_excerpt(e._summary_source_chunks(source, source_language='el')[0])
-    assert body['options']['num_predict'] == 1024 and calls[0]['timeout_seconds'] == 240
+    assert body['options']['num_predict'] == 768 and calls[0]['timeout_seconds'] == 240
 
 
 @pytest.mark.parametrize('conditional', [True, False])

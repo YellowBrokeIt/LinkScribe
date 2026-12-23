@@ -573,9 +573,11 @@ def expects_indexed_greek_direct(case, chunks):
             and len(" ".join(part["text"] for part in chunks[0]).strip()) >= 600)
 
 
-def expected_indexed_greek_schema(source_length):
+def expected_indexed_greek_schema(source_length, *, compact_quote=False):
     target = source_length * 3 // 5
     limit = min(8, max(4, math.ceil(target / 85)))
+    if compact_quote:
+        limit = min(limit, 5)
     fields = {
         "sentences": {"type": "array", "minItems": 1, "maxItems": limit,
                       "items": {"type": "string", "minLength": 2, "maxLength": 240}},
@@ -589,9 +591,10 @@ def expected_indexed_greek_schema(source_length):
 
 def indexed_greek_direct_contract(event, chunks):
     request = event.get("request", {})
-    source_length = len(" ".join(part["text"] for part in chunks[0]).strip())
-    return (request.get("format") == expected_indexed_greek_schema(source_length)
-            and request.get("options", {}).get("num_predict") == 1024
+    text = " ".join(part["text"] for part in chunks[0]).strip()
+    compact = len(text) <= 1000 and bool(re.search(r"«[^»]+»", text))
+    return (request.get("format") == expected_indexed_greek_schema(len(text), compact_quote=compact)
+            and request.get("options", {}).get("num_predict") == (768 if compact else 1024)
             and request.get("think") is False and request.get("stream") is False
             and event.get("timeout_seconds") == 240)
 
@@ -794,8 +797,10 @@ def indexed_greek_projection_preserved(case, chunks, effective, summary):
         if set(data) not in ({"sentences", "key_points"}, {"sentences", "key_points", "chapter_title"}):
             return False
         raw, references = data["sentences"], data["key_points"]
-        source_length = len(" ".join(part["text"] for part in chunks[0]).strip())
-        limit = expected_indexed_greek_schema(source_length)["properties"]["sentences"]["maxItems"]
+        text = " ".join(part["text"] for part in chunks[0]).strip()
+        source_length = len(text)
+        compact = source_length <= 1000 and bool(re.search(r"«[^»]+»", text))
+        limit = expected_indexed_greek_schema(source_length, compact_quote=compact)["properties"]["sentences"]["maxItems"]
         if not isinstance(raw, list) or not 1 <= len(raw) <= limit:
             return False
         if (not isinstance(references, list) or not 1 <= len(references) <= limit

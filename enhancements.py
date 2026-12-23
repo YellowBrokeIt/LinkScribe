@@ -5255,7 +5255,13 @@ def summarize_segments(segments: list[dict[str, Any]],
             direct_target = len(direct_source.strip()) * 3 // 5
         indexed_direct = substantial and source == "el"
         if indexed_direct:
+            quoted = bool(re.search(r"«[^»]+»", direct_source))
+            compact_quote = quoted and len(direct_source.strip()) <= 1000
             sentence_limit = _greek_direct_sentence_limit(len(direct_source.strip()))
+            if compact_quote:
+                # Avoid runaway repetition on short quoted passages without
+                # imposing tighter per-sentence character caps (which clipped words).
+                sentence_limit = min(sentence_limit, 5)
             # Greek direct requests repeatedly consumed the entire deadline
             # generating two separate prose fields. Generate the factual
             # sentences once and select highlights by index instead.
@@ -5264,10 +5270,10 @@ def summarize_segments(segments: list[dict[str, Any]],
                                              has_speakers=any(part.get("speaker") for part in chunks[0]),
                                              word_target=max(1, len(direct_source.split()) * 3 // 5),
                                              conditional_postponement=bool(_greek_conditional_postponements(direct_source)),
-                                             quoted_speech=bool(re.search(r"«[^»]+»", direct_source))),
+                                             quoted_speech=quoted),
                 _summary_excerpt(chunks[0]),
                 response_schema=_greek_direct_indexed_schema(sentence_limit),
-                num_predict=1024,
+                num_predict=768 if compact_quote else 1024,
             )
             sentence_count = len(response["sentences"]) if isinstance(response, dict) and isinstance(response.get("sentences"), list) else 0
             projected = _project_greek_direct_indexed(response)
