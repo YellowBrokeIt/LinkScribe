@@ -612,6 +612,35 @@ def _repair_aris_subject(original: str, translated: str, source: str, target: st
     return translated[:wrong.start()] + "Aris" + translated[wrong.end():]
 
 
+def _greek_context_units(units, tokenizer):
+    """Trial: pair adjacent Greek sentences within one plain-text segment.
+
+    Never cross a protected quote, line break, literal layout or segment.
+    Preserve all input characters and the existing actual-token limit. Pair
+    only complete sentences separated by one ordinary space; do not make
+    context from a partial sentence or a multi-space layout boundary.
+    """
+    pending = None
+    for translate, unit in units:
+        if not translate or _literal_layout(unit) or "\n" in unit or "\r" in unit:
+            if pending is not None:
+                yield True, pending
+                pending = None
+            yield translate, unit
+            continue
+        if pending is not None:
+            if (pending.endswith(". ") and not unit[0].isspace()
+                    and unit.rstrip().endswith((".", "!", "?", ";", "\u037e"))
+                    and len(tokenizer.encode((pending + unit).strip(), out_type=str)) <= MAX_SOURCE_TOKENS):
+                yield True, pending + unit
+                pending = None
+                continue
+            yield True, pending
+        pending = unit
+    if pending is not None:
+        yield True, pending
+
+
 def translate_segments(segments: list[dict[str, Any]], source: str, target: str) -> list[dict[str, Any]]:
     if not isinstance(segments, list):
         raise TranslationError("A transcript must contain a list of text segments.")
@@ -651,7 +680,10 @@ def translate_segments(segments: list[dict[str, Any]], source: str, target: str)
         batch.clear()
 
     for index, segment in enumerate(segments):
-        for translate, unit in _text_units(segment["text"], source):
+        units = _text_units(segment["text"], source)
+        if pair == "el-en":
+            units = _greek_context_units(units, source_sp)
+        for translate, unit in units:
             if not translate or _literal_layout(unit):
                 parts[index].append(admit(index, unit))
                 continue
