@@ -1,7 +1,7 @@
-name: LinkScribe Marian Greek sentence context trial
+name: LinkScribe Marian Greek context completeness trial
 on:
   push:
-    branches: [review/marian-greek-context-20261223-dd12359]
+    branches: [review/marian-context-completeness-20261223-bc7cc4c]
     paths:
       - '.github/workflows/marian-integrated-native-review.yml'
   workflow_dispatch:
