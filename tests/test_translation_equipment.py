@@ -71,7 +71,7 @@ def test_actual_copy_then_bad_battery_retry_is_rejected(monkeypatch):
 def test_synthetic_battery_retry_keeps_metadata(monkeypatch):
     # Only the equipment word is changed here; this is deliberately not a
     # claim that the rest of the recorded translation is faithful.
-    corrected = BATTERY_BAD.replace("πυρομηχανικών", "μπαταριών")
+    corrected = BATTERY_BAD.replace("πυρομηχανικών", "μπαταριών").replace("ένας χαρτοφυλάκισμος", "μια χρέωση")
     calls = install(monkeypatch, [[BATTERY_COPY], [corrected]])
     original = segments(BATTERY_SOURCE)
     unchanged = deepcopy(original)
