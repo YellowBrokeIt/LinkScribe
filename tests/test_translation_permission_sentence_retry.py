@@ -91,5 +91,6 @@ def test_permission_sentence_retry_after_actual_prefix(monkeypatch, bad):
         result = ai.translate_segments(original, 'el', 'en')
         assert len(calls) == 9
         expected = REFERENCES[:1] + [REFERENCES[i] if i == 2 else OBSERVED[i]['reply']['translations'][0] for i in range(1, 6)] + REFERENCES[-2:]
-        assert result == [{**original[0], 'text': '\n\n'.join(expected)}]
+        # Captured raw replies are unchanged; final projection corrects only the repeated name.
+        assert result == [{**original[0], 'text': '\n\n'.join(expected).replace('Ελένι', 'Ελένη')}]
     assert original == before
