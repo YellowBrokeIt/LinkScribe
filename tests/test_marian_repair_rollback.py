@@ -79,4 +79,4 @@ def test_repair_preserves_previous_model(prepared, monkeypatch, failure):
     assert (root / "el-en" / "model.bin").read_bytes() == b"el-en"
     assert not list(root.glob(".prepare-*"))
     if failure != "rollback":
-        assert sorted(path.name for path in root.iterdir()) == ["el-en", "en-el"]
+        assert sorted(path.name for path in root.iterdir()) == [".setup.lock", "el-en", "en-el"]
