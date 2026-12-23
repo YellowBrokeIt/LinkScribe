@@ -483,9 +483,15 @@ def _cleanup_and_record(job: Job) -> None:
             if job.status == "done" and job.library_id:
                 try:
                     library.append_processing_warning(job.library_id, warning)
-                except (sqlite3.Error, ValueError, TypeError, RecursionError) as exc:
+                except (OSError, sqlite3.Error, ValueError, TypeError, RecursionError) as exc:
                     # Do not destroy a completed transcript or overwrite
                     # damaged provenance when saving the cleanup notice fails.
+                    notice = (
+                        "The temporary-media cleanup warning could not be saved to the library. "
+                        "It may be lost after the server restarts."
+                    )
+                    if notice not in job.warnings:
+                        job.warnings.append(notice)
                     print(f"[LinkScribe] Cannot persist cleanup warning for {job.id}: {type(exc).__name__}")
 
 
