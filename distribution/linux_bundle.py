@@ -17,7 +17,7 @@ import zipfile
 RUNTIME = (
     'app.py', 'asr_timing.py', 'asr_coverage_review.py', 'batch_store.py', 'desktop_launcher.py',
     'diagnostics.py', 'diarization.py', 'enhancements.py', 'library.py',
-    'library_backup.py', 'marian_translation.py', 'runtime_check.py',
+    'library_backup.py', 'marian_translation.py', 'marian_context_agreement.py', 'runtime_check.py',
     'source_highlights.py', 'sources.py', 'translation_weekdays.py',
     'requirements.txt', 'requirements-speakers.txt', 'requirements-speakers-free.txt',
     'launch.sh', 'start_linux.sh', 'static/index.html', 'README.md',
