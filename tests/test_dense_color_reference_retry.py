@@ -17,11 +17,11 @@ MASKED = SOURCE.replace("LA-27", "[[LSREF_A]]")
 CORRECTED = REFERENCE.replace("LA-27", "[[LSREF_A]]")
 
 
-# Earlier captured replies contain independent recording and speaker-identity
+# Earlier captured replies contain independent recording, charge and speaker-identity
 # errors. Use the corresponding reference paragraphs only for later color-retry
 # controls. Preserve the raw fixture and separate earliest-failure replays.
 REFERENCE_PARAGRAPHS = CASE["reference_translations"][0].split("\n\n")
-RECORDING_REPAIRED = [[REFERENCE_PARAGRAPHS[0]]] + CAPTURE["replies"][1:]
+RECORDING_REPAIRED = [[REFERENCE_PARAGRAPHS[0]]] + CAPTURE["replies"][1:2] + [[REFERENCE_PARAGRAPHS[2]]] + CAPTURE["replies"][3:]
 REPLIES = RECORDING_REPAIRED[:5] + [[REFERENCE_PARAGRAPHS[5]]] + RECORDING_REPAIRED[6:]
 
 
@@ -34,7 +34,7 @@ def test_unmodified_capture_rejected_at_first_recording_error(monkeypatch):
     assert source == CASE["segments"]
 
 
-def test_capture_with_only_recording_repaired_rejects_speaker_error(monkeypatch):
+def test_capture_with_recording_and_charge_repaired_rejects_speaker_error(monkeypatch):
     source = deepcopy(CASE["segments"])
     calls = install(monkeypatch, RECORDING_REPAIRED)
     with pytest.raises(ai.EnhancementError, match="changed a speaker's name"):
