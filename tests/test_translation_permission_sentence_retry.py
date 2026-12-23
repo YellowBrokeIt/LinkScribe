@@ -25,6 +25,12 @@ def test_permission_sentence_retry_after_actual_prefix(monkeypatch, bad):
     def respond(payload):
         calls.append(deepcopy(payload))
         i = len(calls) - 1
+        if bad == 'counted_prefix' and i == 1:
+            entries = json.loads(payload['messages'][1]['content'].split('JSON input: ', 1)[1])
+            assert ' '.join(entry['text'] for entry in entries) == PARAGRAPHS[0]
+            parts, _ = ai._complete_declarative_parts(REFERENCES[0], 'el')
+            parts[0] = parts[0].replace('μέτρησε', 'έλεγε')
+            return {'translations': parts}
         if i < 7:
             request = {'messages': payload['messages'], 'schema': payload['response_schema']}
             digest = hashlib.sha256(json.dumps(request, ensure_ascii=False, sort_keys=True,
@@ -68,7 +74,7 @@ def test_permission_sentence_retry_after_actual_prefix(monkeypatch, bad):
     if bad == 'counted_prefix':
         with pytest.raises(ai.EnhancementError, match='counting objects into a speech act'):
             ai.translate_segments(original, 'el', 'en')
-        assert len(calls) == 9
+        assert len(calls) == 2
     elif bad:
         with pytest.raises(ai.EnhancementError, match='translation|numeric value'):
             ai.translate_segments(original, 'el', 'en')
