@@ -575,6 +575,12 @@ def _select_record(connection: sqlite3.Connection, identifier: str) -> sqlite3.R
         {_timestamp_sql("created_at")} AS created_at,{_timestamp_sql("updated_at")} AS updated_at FROM transcripts WHERE id=?""", identifier)
 
 
+def record_exists(identifier: str) -> bool:
+    """Check identity only, including a saved row whose payload is damaged."""
+    with _transaction() as connection:
+        return connection.execute("SELECT 1 FROM transcripts WHERE id=?", (identifier,)).fetchone() is not None
+
+
 def get(identifier: str) -> dict[str, Any] | None:
     with _transaction() as connection:
         row = _select_record(connection, identifier)

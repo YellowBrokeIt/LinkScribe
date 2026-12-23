@@ -186,6 +186,7 @@ class Job:
     extras: dict[str, Any] = field(default_factory=dict)
     library_id: str = ""
     cleanup_pending: bool = False
+    recovery_saved_cleanup_blocked: bool = False
 
 
 @dataclass
@@ -1914,9 +1915,9 @@ def _process_batch(batch_id: str, items: list[Source], mode: str, language: str,
                  library_id="", warnings=[], finished_at=time.time())
         elif saved is not None:
             pass  # Already published under the deletion lock above.
-        elif old["status"] == "done":
-            # A completed journal entry whose record is missing was deleted by
-            # the user. Recovery must never download and recreate that record.
+        elif old["status"] == "done" or job.recovery_saved_cleanup_blocked and old["status"] != "error":
+            # A previously saved record is now missing. Never recreate it or
+            # start a download against the blocked temporary media.
             _set(job_id, status="error", stage="Transcript removed from library",
                  error="Transcript was removed from the library after processing.",
                  finished_at=time.time())
@@ -2062,7 +2063,16 @@ def _restore_pending_batches() -> None:
                     # to the worker, which can record a warning without aborting
                     # the recovery of remaining items.
                     if item["status"] not in {"done", "error"}:
-                        _cleanup_job_inputs(job)
+                        try:
+                            _cleanup_job_inputs(job)
+                        except OSError:
+                            # Saving precedes journal acknowledgement. If that
+                            # save already happened, let the worker validate
+                            # the row and record the cleanup warning as usual.
+                            # An unsaved item still requires clean retry media.
+                            if not library.record_exists(identifier):
+                                raise
+                            job.recovery_saved_cleanup_blocked = True
             pool.submit(dispatch, batch_id, links, mode, language, model,
                         speakers, target, summary, highlights)
         except Exception as exc:
