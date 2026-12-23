@@ -217,7 +217,7 @@ def observe_native_requests(records, checkpoint):
     import marian_translation
     original = marian_translation._translate_batch
 
-    def observed(engine, source_tokenizer, target_tokenizer, texts):
+    def observed(engine, source_tokenizer, target_tokenizer, texts, **kwargs):
         class ObservedEngine:
             def translate_batch(self, tokens, **options):
                 entry = {"kind": "inference", "request": {"backend": "marian-ctranslate2",
@@ -240,7 +240,7 @@ def observe_native_requests(records, checkpoint):
                     entry["elapsed_seconds"] = round(time.monotonic() - started, 3)
                     checkpoint()
 
-        return original(ObservedEngine(), source_tokenizer, target_tokenizer, texts)
+        return original(ObservedEngine(), source_tokenizer, target_tokenizer, texts, **kwargs)
 
     marian_translation._translate_batch = observed
     try:
