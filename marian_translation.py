@@ -491,7 +491,7 @@ def _text_units(text: str, source: str):
         yield True, sentence
 
 
-def _translate_batch(engine, source_tokenizer, target_tokenizer, texts: list[str]) -> list[str]:
+def _translate_batch(engine, source_tokenizer, target_tokenizer, texts: list[str], *, coverage_penalty: float = 0.0) -> list[str]:
     """One observable real inference boundary, also used by evaluation tooling."""
     tokens = [source_tokenizer.encode(text, out_type=str) for text in texts]
     if not tokens or any(not item or len(item) > MAX_SOURCE_TOKENS for item in tokens):
@@ -499,7 +499,8 @@ def _translate_batch(engine, source_tokenizer, target_tokenizer, texts: list[str
     try:
         outputs = engine.translate_batch(tokens, beam_size=4, length_penalty=1.0,
                                          max_decoding_length=MAX_TARGET_TOKENS, max_input_length=0,
-                                         return_end_token=True)
+                                         return_end_token=True,
+                                         **({"coverage_penalty": coverage_penalty} if coverage_penalty else {}))
     except (RuntimeError, ValueError, MemoryError) as exc:
         raise TranslationError("The local translator could not finish. The original transcript is retained.") from exc
     if len(outputs) != len(texts):
@@ -668,6 +669,14 @@ def _translate_context_batch(engine, source_tokenizer, target_tokenizer, texts, 
     for index, (original, text) in enumerate(zip(texts, translated)):
         fallback = _context_fallback_parts(original, text, source)
         if fallback is not None:
+            # Experimental attention-coverage retry on the same bounded input.
+            # Preserve the existing sentence-wise fallback unless the retry
+            # restores two visible sentence boundaries; this is not semantic proof.
+            contextual = _translate_batch(engine, source_tokenizer, target_tokenizer,
+                                          [original], coverage_penalty=0.2)[0]
+            if _context_fallback_parts(original, contextual, source) is None:
+                translated[index] = contextual
+                continue
             first, separator, second = fallback
             retry = _translate_batch(engine, source_tokenizer, target_tokenizer, [first, second])
             translated[index] = retry[0] + separator + retry[1]
