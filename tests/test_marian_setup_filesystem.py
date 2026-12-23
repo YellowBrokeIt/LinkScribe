@@ -47,7 +47,7 @@ def test_disk_usage_failure_does_not_damage_existing_pair(tmp_path, monkeypatch,
     assert failure.value.__cause__.errno == errno.EIO
     for pair in ("en-el", "el-en"):
         assert (tmp_path / pair / "model.bin").read_bytes() == pair.encode()
-    assert sorted(path.name for path in tmp_path.iterdir()) == ["el-en", "en-el"]
+    assert sorted(path.name for path in tmp_path.iterdir()) == [".setup.lock", "el-en", "en-el"]
 
 
 def test_low_disk_space_preserves_specific_error(tmp_path, monkeypatch, no_download):
@@ -56,7 +56,7 @@ def test_low_disk_space_preserves_specific_error(tmp_path, monkeypatch, no_downl
     with pytest.raises(mt.TranslationError, match="2.2 GB") as failure:
         mt.prepare_model("en-el")
     assert failure.value.__cause__ is None
-    assert not list(tmp_path.iterdir())
+    assert sorted(path.name for path in tmp_path.iterdir()) == [".setup.lock"]
 
 
 def test_valid_existing_cache_needs_no_disk_probe(tmp_path, monkeypatch, no_download):
