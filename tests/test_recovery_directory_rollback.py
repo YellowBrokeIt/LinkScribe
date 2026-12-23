@@ -4,6 +4,7 @@ from unittest.mock import Mock
 
 import pytest
 import app
+import library
 
 
 @pytest.fixture
@@ -12,15 +13,16 @@ def recovery(tmp_path, monkeypatch):
     entries = [dict(id=identifier, title='Recording', source=url) for identifier, url in (
         (first, 'https://www.youtube.com/watch?v=aaaaaaaaaaa'),
         (second, 'https://www.youtube.com/watch?v=bbbbbbbbbbb'))]
-    stored = dict(id=batch_id, jobs=entries, options=dict(
+    options = dict(
         mode='audio', language='en', model='tiny', speakers=False, target='none',
-        summary=False, highlights=False))
-    mark = Mock()
+        summary=False, highlights=False)
+    monkeypatch.setattr(library, 'DB_FILE', tmp_path / 'library.sqlite3')
+    app.batch_store.create(batch_id, entries, options)
+    mark = Mock(wraps=app.batch_store.mark_batch)
     submit = Mock(side_effect=RuntimeError('executor unavailable'))
     monkeypatch.setattr(app, 'DATA_DIR', tmp_path)
     monkeypatch.setattr(app, 'jobs', {})
     monkeypatch.setattr(app, 'batches', {})
-    monkeypatch.setattr(app.batch_store, 'unfinished', lambda: [stored])
     monkeypatch.setattr(app.batch_store, 'mark_batch', mark)
     monkeypatch.setattr(app, 'pool', SimpleNamespace(submit=submit))
     return SimpleNamespace(batch=tmp_path / 'batches' / batch_id,
@@ -38,6 +40,7 @@ def _write(directory, name='transcript.txt'):
 def _failed(recovery):
     assert not app.jobs and not app.batches
     recovery.mark.assert_called_once_with(recovery.batch_id, 'error')
+    assert app.batch_store.get(recovery.batch_id)['status'] == 'error'
 
 
 def test_failed_submission_preserves_existing_exports(recovery):
@@ -51,10 +54,12 @@ def test_failed_submission_preserves_existing_exports(recovery):
 
 def test_cleanup_failure_preserves_unexpected_directory_and_other_export(recovery):
     export = _write(recovery.first)
+    stale = _write(recovery.first, 'audio.webm.part')
     recording = _write(recovery.second / 'input.dir', 'recording.wav')
     app._restore_pending_batches()
     _failed(recovery)
     recovery.submit.assert_not_called()
+    assert not stale.exists()
     assert export.read_bytes() == recording.read_bytes() == b'preserve this'
     assert not recovery.batch.exists()
 
@@ -62,6 +67,7 @@ def test_cleanup_failure_preserves_unexpected_directory_and_other_export(recover
 def test_failed_submission_removes_only_new_empty_directories(recovery):
     app._restore_pending_batches()
     _failed(recovery)
+    recovery.submit.assert_called_once()
     assert not any(path.exists() for path in (recovery.first, recovery.second, recovery.batch))
 
 
@@ -83,6 +89,7 @@ def test_successful_submission_retains_reservations(recovery):
     app._restore_pending_batches()
     recovery.submit.assert_called_once()
     recovery.mark.assert_not_called()
+    assert app.batch_store.get(recovery.batch_id)['status'] == 'queued'
     assert len(app.jobs) == 2 and len(app.batches) == 1
     assert all(path.is_dir() for path in (recovery.first, recovery.second, recovery.batch))
     assert export.read_bytes() == b'preserve this' and not media.exists()
