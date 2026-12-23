@@ -16,9 +16,6 @@ jobs:
     timeout-minutes: 30
     env:
       HF_HUB_DISABLE_TELEMETRY: '1'
-      LINKSCRIBE_TRANSLATION_BACKEND: marian
-      LINKSCRIBE_TRANSLATION_THREADS: '4'
-      LINKSCRIBE_TRANSLATION_CACHE: ${{ runner.temp }}/linkscribe-marian-models
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,6 +31,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          export LINKSCRIBE_TRANSLATION_BACKEND=marian LINKSCRIBE_TRANSLATION_THREADS=4
+          export LINKSCRIBE_TRANSLATION_CACHE="$RUNNER_TEMP/linkscribe-marian-models"
           evidence="$RUNNER_TEMP/linkscribe-marian-integrated-evidence"
           mkdir -p "$evidence"
           git rev-parse HEAD > "$evidence/source-commit.txt"
@@ -45,6 +44,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          export LINKSCRIBE_TRANSLATION_BACKEND=marian LINKSCRIBE_TRANSLATION_THREADS=4
+          export LINKSCRIBE_TRANSLATION_CACHE="$RUNNER_TEMP/linkscribe-marian-models"
           evidence="$RUNNER_TEMP/linkscribe-marian-integrated-evidence"
           /usr/bin/time -v -o "$evidence/evaluation-resource.txt" env PYTHONPATH=. python tests/evaluate_translation_quality.py --output "$evidence/evaluation.json" --fail-on-review-flags
       - uses: actions/upload-artifact@v4
