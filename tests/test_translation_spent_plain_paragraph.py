@@ -24,7 +24,7 @@ def _sentence_replies(text):
 # The newly rejected first paragraph is replaced only in the synthetic
 # controls that isolate later framing; raw capture is unchanged.
 ADMITTED_PREFIX = [[REFERENCES[0]], CAPTURE['replies'][1]]
-FRAMING_PREFIX = ADMITTED_PREFIX + [_sentence_replies(REFERENCES[1])] + CAPTURE['replies'][3:]
+FRAMING_PREFIX = ADMITTED_PREFIX + [_sentence_replies(REFERENCES[1])] + [[REFERENCES[2]]] + CAPTURE['replies'][4:]
 CORRECT = REFERENCE.split('. ')
 CORRECT = [part + '.' for part in CORRECT[:-1]] + CORRECT[-1:]
 SOURCE = '\n\n'.join(PARAGRAPHS)
@@ -52,7 +52,7 @@ def test_admitted_prefix_rejects_completed_action_inversion(monkeypatch):
 def test_corrected_prefix_and_single_framed_request(monkeypatch):
     source = segments(SOURCE)
     before = deepcopy(source)
-    # Two earlier replies are reference replacements; the final reply is
+    # Three earlier replies are reference replacements; the final reply is
     # also synthetic. Reproduce the deadline for the old request shape.
     calls = install(monkeypatch, FRAMING_PREFIX + [CORRECT])
     respond = ai._ollama
