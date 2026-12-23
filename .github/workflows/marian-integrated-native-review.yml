@@ -1,0 +1,56 @@
+name: LinkScribe integrated Marian native regression
+on:
+  push:
+    branches: [review/marian-integrated-native-20261223-cd65361]
+    paths:
+      - '.github/workflows/marian-integrated-native-review.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: marian-integrated-native-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  bilingual-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      HF_HUB_DISABLE_TELEMETRY: '1'
+      LINKSCRIBE_TRANSLATION_BACKEND: marian
+      LINKSCRIBE_TRANSLATION_THREADS: '4'
+      LINKSCRIBE_TRANSLATION_CACHE: ${{ runner.temp }}/linkscribe-marian-models
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install pinned native runtime and run focused regression tests
+        run: |
+          python -m pip install ctranslate2==4.9.1 sentencepiece==0.2.1 numpy pyyaml pytest
+          python -m pytest -q tests/test_marian*.py tests/test_translation_evaluation.py tests/test_translation_segment_bound.py
+      - name: Prepare both pinned public models
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/linkscribe-marian-integrated-evidence"
+          mkdir -p "$evidence"
+          git rev-parse HEAD > "$evidence/source-commit.txt"
+          git status --porcelain --untracked-files=no > "$evidence/tracked-status.txt"
+          test ! -s "$evidence/tracked-status.txt"
+          /usr/bin/time -v -o "$evidence/setup-en-el-resource.txt" python -m marian_translation --pair en-el
+          /usr/bin/time -v -o "$evidence/setup-el-en-resource.txt" python -m marian_translation --pair el-en
+      - name: Actual bilingual regression on previously exposed corpus
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/linkscribe-marian-integrated-evidence"
+          /usr/bin/time -v -o "$evidence/evaluation-resource.txt" env PYTHONPATH=. python tests/evaluate_translation_quality.py --output "$evidence/evaluation.json" --fail-on-review-flags
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linkscribe-marian-integrated-native-${{ github.sha }}
+          path: ${{ runner.temp }}/linkscribe-marian-integrated-evidence/
+          if-no-files-found: warn
+          retention-days: 30
