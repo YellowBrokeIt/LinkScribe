@@ -2057,9 +2057,12 @@ def _restore_pending_batches() -> None:
                         stage="Resuming interrupted batch...", status="queued")
                     reserved.append(job)
                     jobs[identifier] = job
-                    # Interrupted downloads must not survive skipped items or
-                    # interfere with yt-dlp's non-overwriting retry behavior.
-                    _cleanup_job_inputs(jobs[identifier])
+                    # Pending items must not retry against interrupted downloads.
+                    # Terminal items never download again: defer their cleanup
+                    # to the worker, which can record a warning without aborting
+                    # the recovery of remaining items.
+                    if item["status"] not in {"done", "error"}:
+                        _cleanup_job_inputs(job)
             pool.submit(dispatch, batch_id, links, mode, language, model,
                         speakers, target, summary, highlights)
         except Exception as exc:
