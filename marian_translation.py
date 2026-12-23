@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+from contextlib import contextmanager
+import errno
 from functools import lru_cache
 import gc
 import hashlib
@@ -169,12 +171,44 @@ def _extract_model(archive_path: Path, output: Path) -> None:
                 shutil.copyfileobj(source, destination, 4 * 1024 * 1024)
 
 
+@contextmanager
+def _cache_setup_lock(root: Path, *, timeout: float = 900):
+    """Serialize model setup across the CLI and application worker processes."""
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        handle = (root / ".setup.lock").open("a+b")
+    except OSError as exc:
+        raise TranslationError("The local translation model could not be prepared. Check the cache directory and retry setup.") from exc
+    with handle:
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError as exc:
+                if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                    raise TranslationError("Could not acquire the translation model setup lock.") from exc
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TranslationError("Another process is preparing a translation model. Retry after it finishes; the original transcript is retained.") from exc
+                time.sleep(min(0.1, remaining))
+        # Closing the OS handle also releases the lock on process exit. Do
+        # not unlink the lock file: another process may already have it open.
+        yield
+
+
 def prepare_model(pair: str, *, repair: bool = False) -> Path:
     if pair not in MODEL_SPECS:
         raise TranslationError("Select en-el or el-en for model setup.")
     root = cache_root()
     directory = root / pair
-    with _setup_lock:
+    with _setup_lock, _cache_setup_lock(root):
         if directory.exists() and not repair:
             _read_manifest(directory, pair, verify_files=True)
             return directory
