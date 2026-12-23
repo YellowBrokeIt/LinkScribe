@@ -1,0 +1,18 @@
+# 23 December 2026 — isolated Marian trial packaging correction
+
+Parent: c1cc64b88affcc65afc2671c45047f6b7f2e9311, based on the integrated draft PR #2 head cd65361d26b8ea4b5a8b739053cb3de2178cbf94. Read the acceptance gates and prior continuation #7994256268 before choosing work.
+
+## Reproduced defect and correction
+
+The experimental marian_translation.py imports reconcile_subject from marian_context_agreement.py at module initialization. The offline Linux bundle runtime allowlist omitted that new helper; a real bundle built from a miniature committed Git tree had matching manifest hashes and extracted successfully, but a separate isolated Python process importing the same dependency failed with ModuleNotFoundError. The source archive admission list also admitted archives without either Marian file.
+
+Require the helper in the offline build/verify/extract inventory and both Marian files in candidate-source archive admission. Update existing fixture member count to 10 and extra-file count to 4991 so the existing 5001-member rejection still exercises exactly the unchanged limit. Add five new regression controls for successful bundle import, missing helper with otherwise matching manifest, source ZIP admission and rejection of either missing Marian module. No changes to translation inference, accepted source providers, quality thresholds, model selection or archive limits.
+
+## Local verification and scope
+
+- Before correction: new controls 1 passed, 4 failed. Actual subprocess stderr: ModuleNotFoundError: No module named 'marian_context_agreement'. Missing helper with matching manifest and both missing-source-module cases were incorrectly accepted.
+- After correction: new controls 5 passed. Combined with the exact updated candidate archive tests: **15 passed and 10 subtests passed**. Real Git commits, ZIP creation and extraction, SHA-256 manifest checks and an isolated Python import of the actual helper bytes; the importing fixture consists of the same single production import statement, not the full Marian module. Wheel fixture is ZIP-format only; no pip install, native inference or full application startup is claimed.
+- Direct repository checkout was unavailable (DNS failure). The relevant production code was copied from connector-fetched source, then prefix Git object hashes independently computed from the actual parent and published candidate source. Linux bundle through extract(): parent c4d95a80f2ddd09375e9dda9a73f0bd157ecd791, candidate 74a1df8931066f79cefc8b591556e258f9b35d96. Source candidate verifier through extract_candidate(): parent 3ddeacae5639aaa74b601ed1ff31259f25e46187, candidate 9df6ac77dad7f29fb6a4029b1fecc07403016619. All four exactly match the locally executed code prefixes. The locally executed helper blob 78e59793da74995828e9f665a2e627cbed353a1b, new test blob 9e21a6d3b7b4874723f57ac67982a9cfdc4489eb and modified prior test blob eedba2a746703a280b4ebeb422f771cb6df8f411 also match published files.
+- Tested code checkpoint 811d6f868e031582e1a1cbfe69477865f021873a. Sequential content writes were restricted to a newly created isolated branch with head equality checked before each write; initial fixture edit was aborted when a replacement matched twice and retried with a uniquely scoped pattern. No feature or stable ref moved.
+
+The experimental translation has not been approved; this packaging fix must accompany it if it is promoted, not be applied independently to an integrated branch that lacks the helper. Full dependency bundle, fresh full-app archive installation, native language and whole-machine resource qualification remain open. No hosted run spent on a dependency inventory regression which is locally reproducible. Version 0.3.0; no release gate weakened or closed.
