@@ -203,12 +203,49 @@ def _cache_setup_lock(root: Path, *, timeout: float = 900):
         yield
 
 
+def _recover_interrupted_repair(root: Path, pair: str, directory: Path) -> None:
+    """Restore a uniquely verified previous cache while holding the setup lock."""
+    if directory.exists() or directory.is_symlink():
+        return
+    candidates = []
+    for backup in sorted(root.glob(f".repair-{pair}-*")):
+        previous = backup / "previous"
+        if (backup.is_symlink() or previous.is_symlink()
+                or not previous.is_dir() or (previous / "manifest.json").is_symlink()):
+            continue
+        try:
+            _read_manifest(previous, pair, verify_files=True)
+        except TranslationError:
+            # Keep damaged or unrelated backups for manual recovery; never
+            # install them or delete them during automatic recovery.
+            continue
+        candidates.append(previous)
+        if len(candidates) > 1:
+            raise TranslationError(
+                f"Multiple verified previous caches exist for {pair}. "
+                f"Restore the intended cache to {directory} before retrying.")
+    if candidates:
+        previous = candidates[0]
+        try:
+            previous.rename(directory)
+        except OSError as exc:
+            raise TranslationError(
+                f"Could not restore the previous translation cache at {previous}. "
+                f"Restore it to {directory} before retrying.") from exc
+        # Only remove the now-empty container, never other retained data.
+        try:
+            previous.parent.rmdir()
+        except OSError:
+            pass
+
+
 def prepare_model(pair: str, *, repair: bool = False) -> Path:
     if pair not in MODEL_SPECS:
         raise TranslationError("Select en-el or el-en for model setup.")
     root = cache_root()
     directory = root / pair
     with _setup_lock, _cache_setup_lock(root):
+        _recover_interrupted_repair(root, pair, directory)
         if directory.exists() and not repair:
             _read_manifest(directory, pair, verify_files=True)
             return directory
@@ -298,6 +335,7 @@ def _load_model(pair: str, root: str, threads: int):
         # native initialization. Preparation above takes this same lock, so
         # keep it outside this critical section to avoid recursive acquisition.
         with _cache_setup_lock(directory.parent):
+            _recover_interrupted_repair(directory.parent, pair, directory)
             _read_manifest(directory, pair, verify_files=True)
             engine = ctranslate2.Translator(str(directory), device="cpu", compute_type="int8",
                                            inter_threads=1, intra_threads=threads)
