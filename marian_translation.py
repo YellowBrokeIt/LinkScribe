@@ -140,10 +140,19 @@ def _download_archive(spec: dict[str, Any], destination: Path) -> None:
     digest = hashlib.sha256()
     try:
         with urllib.request.urlopen(request, timeout=60) as response, destination.open("wb") as output:
-            while chunk := response.read(4 * 1024 * 1024):
+            while True:
+                # read(n) may wait for all n bytes while a peer trickles data
+                # below the socket idle timeout. Check elapsed time on every
+                # available body read, including EOF, and read at most one byte
+                # beyond the pinned archive size before rejecting excess data.
+                if time.monotonic() - start > 600:
+                    raise TranslationError("Translation model download exceeded its size or time limit. Please retry model setup.")
+                chunk = response.read1(min(4 * 1024 * 1024, spec["archive_bytes"] - size + 1))
                 size += len(chunk)
                 if size > spec["archive_bytes"] or time.monotonic() - start > 600:
                     raise TranslationError("Translation model download exceeded its size or time limit. Please retry model setup.")
+                if not chunk:
+                    break
                 output.write(chunk)
                 digest.update(chunk)
     except (OSError, TimeoutError, http.client.HTTPException) as exc:
