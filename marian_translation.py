@@ -24,6 +24,7 @@ import threading
 import time
 from typing import Any
 import urllib.request
+import unicodedata
 import zipfile
 
 
@@ -352,6 +353,27 @@ def _sentence_units(text: str, source: str):
         yield text[start:]
 
 
+# A single CRLF is one line break, not an empty paragraph. Preserve blank
+# paragraph separators even when the previous heading has no punctuation.
+_PARAGRAPH_BREAK = re.compile(r"((?:\r\n|\n|\r(?!\n))[ \t]*(?:\r\n|\n|\r(?!\n))(?:[ \t]*(?:\r\n|\n|\r(?!\n)))*)")
+
+
+def _paragraph_sentence_units(text: str, source: str):
+    for index, part in enumerate(_PARAGRAPH_BREAK.split(text)):
+        if not part:
+            continue
+        if index % 2:
+            yield part
+        else:
+            yield from _sentence_units(part, source)
+
+
+def _literal_layout(text: str) -> bool:
+    # Standalone punctuation cannot carry translated words. In particular,
+    # a full stop following a protected closing quote must remain literal.
+    return all(char.isspace() or unicodedata.category(char).startswith("P") for char in text)
+
+
 def _text_units(text: str, source: str):
     """Translate quoted content separately while preserving matched delimiters.
 
@@ -385,11 +407,11 @@ def _text_units(text: str, source: str):
     start = 0
     for index, mark in enumerate(text):
         if index in matched:
-            for sentence in _sentence_units(text[start:index], source):
+            for sentence in _paragraph_sentence_units(text[start:index], source):
                 yield True, sentence
             yield False, mark
             start = index + 1
-    for sentence in _sentence_units(text[start:], source):
+    for sentence in _paragraph_sentence_units(text[start:], source):
         yield True, sentence
 
 
@@ -554,7 +576,7 @@ def translate_segments(segments: list[dict[str, Any]], source: str, target: str)
 
     for index, segment in enumerate(segments):
         for translate, unit in _text_units(segment["text"], source):
-            if not translate or not unit.strip():
+            if not translate or _literal_layout(unit):
                 parts[index].append(admit(index, unit))
                 continue
             for fragment in _fragments(unit, source_sp):
