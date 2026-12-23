@@ -2171,6 +2171,27 @@ def _retry_acknowledgement(core, source, target):
     return result
 
 
+# Preserve the spelling of a repeated, explicitly named person across an
+# English-to-Greek entry. These are observed spelling errors, not a general
+# name transliterator. Do not infer identity from output alone, or rewrite an
+# ambiguous entry with competing source spellings or unequal occurrence counts.
+_ELENI_SOURCE = re.compile(r"\bEleni\b")
+_ELENI_COMPETING_SOURCE = re.compile(
+    r"\b(?:Helen|Helene|Eleni[as]|Elenie|Elena|Elenis|Eleny|Elenni|"
+    r"Ελένη|Ελένι|Ηλένη|Έλενα)\b", re.IGNORECASE)
+_ELENI_TARGET = re.compile(r"\b(?:Eleni|Ελένη|Ελένι|Ηλένη)\b")
+
+
+def _restore_repeated_eleni(source_text: str, translated: str) -> str:
+    count = len(_ELENI_SOURCE.findall(source_text))
+    if (count < 2 or _ELENI_COMPETING_SOURCE.search(source_text)
+            or len(_ELENI_TARGET.findall(translated)) != count):
+        return translated
+    return _ELENI_TARGET.sub(
+        lambda match: "Ελένη" if match.group() in {"Ελένι", "Ηλένη"} else match.group(),
+        translated)
+
+
 def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, Any]],
                         source: str | None, target: str) -> list[dict[str, Any]]:
     """Do not advertise a copied transcript as a separate language result.
@@ -2188,6 +2209,11 @@ def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, 
         # projected text, after any reversible name/reference markers have
         # been restored. Do not mutate the source or model-result objects.
         results = [item if (text := _restore_approval_nonresponse(before["text"], item["text"])) == item["text"]
+                   else {**item, "text": text} for before, item in zip(segments, results)]
+        for item in results:
+            _check_translation_segment_length(len(item["text"]))
+    if source == "en" and target == "el" and len(segments) == len(results):
+        results = [item if (text := _restore_repeated_eleni(before["text"], item["text"])) == item["text"]
                    else {**item, "text": text} for before, item in zip(segments, results)]
         for item in results:
             _check_translation_segment_length(len(item["text"]))

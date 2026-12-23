@@ -55,7 +55,8 @@ def test_corrected_prefix_and_alternative_framing(monkeypatch):
     calls = install(monkeypatch, FRAMING_PREFIX + [CORRECT])
     result = ai.translate_segments(source, 'el', 'en')
     assert source == before and len(calls) == 5
-    assert result == segments('\n\n'.join([REFERENCES[0], REFERENCES[1], REPLIES[3][0], REFERENCES[-1]]))
+    # Preserve the raw inference reply and assert the source-bound spelling projection.
+    assert result == segments('\n\n'.join([REFERENCES[0], REFERENCES[1], REPLIES[3][0], REFERENCES[-1]]).replace('Ελένι', 'Ελένη'))
     assert calls[-1]['response_schema']['properties']['translations']['minItems'] == 4
     assert calls[-1]['response_schema']['properties']['translations']['maxItems'] == 4
     payload = calls[-1]['messages'][1]['content'].split('JSON input: ', 1)[1]
