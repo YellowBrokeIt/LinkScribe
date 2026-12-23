@@ -83,7 +83,8 @@ def extract_candidate(artifact_dir: Path, destination: Path,
         required = {"LinkScribe/start_linux.sh", "LinkScribe/requirements.txt",
                     "LinkScribe/app.py", "LinkScribe/asr_timing.py", "LinkScribe/asr_coverage_review.py",
                     "LinkScribe/static/index.html", "LinkScribe/launch.sh",
-                    "LinkScribe/desktop_launcher.py"}
+                    "LinkScribe/desktop_launcher.py", "LinkScribe/marian_translation.py",
+                    "LinkScribe/marian_context_agreement.py"}
         if not required.issubset(files):
             raise ValueError("Candidate archive is missing required application files.")
         if any(parent.as_posix() in files
