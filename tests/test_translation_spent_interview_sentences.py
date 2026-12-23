@@ -21,7 +21,7 @@ def _sentence_replies(text):
     return [part + '.' for part in parts[:-1]] + parts[-1:]
 
 
-FRAMING_PREFIX = [[REFERENCES[0]]] + REPLIES[1:2] + [_sentence_replies(REFERENCES[1])] + REPLIES[3:4]
+FRAMING_PREFIX = [[REFERENCES[0]]] + REPLIES[1:2] + [_sentence_replies(REFERENCES[1])] + [[REFERENCES[2]]]
 CORRECT = REFERENCES[-1].split('. ')
 CORRECT = [part + '.' for part in CORRECT[:-1]] + CORRECT[-1:]
 SOURCE = '\n\n'.join(PARAGRAPHS)
@@ -48,14 +48,14 @@ def test_raw_count_prefix_rejected_during_bounded_recovery(monkeypatch):
 
 
 def test_corrected_prefix_and_alternative_framing(monkeypatch):
-    # Two captured replies, two reference replacements and four reference
+    # One captured reply, three reference replacements and four reference
     # sentences. This isolates the later framing contract, not native quality.
     source = segments(SOURCE)
     before = deepcopy(source)
     calls = install(monkeypatch, FRAMING_PREFIX + [CORRECT])
     result = ai.translate_segments(source, 'el', 'en')
     assert source == before and len(calls) == 5
-    assert result == segments('\n\n'.join([REFERENCES[0], REFERENCES[1], REPLIES[3][0], REFERENCES[-1]]))
+    assert result == segments('\n\n'.join([REFERENCES[0], REFERENCES[1], REFERENCES[2], REFERENCES[-1]]))
     assert calls[-1]['response_schema']['properties']['translations']['minItems'] == 4
     assert calls[-1]['response_schema']['properties']['translations']['maxItems'] == 4
     payload = calls[-1]['messages'][1]['content'].split('JSON input: ', 1)[1]
