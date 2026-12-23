@@ -92,7 +92,7 @@ def test_short_greek_suffix_copy_and_sentence_boundary():
 
 def test_historical_single_entry_recovery_is_also_rejected(monkeypatch):
     old = json.loads((FIXTURES / 'spent_interview_actual_replies.json').read_text(encoding='utf-8'))
-    calls = install(monkeypatch, old['replies'][:3])
+    calls = install(monkeypatch, [[FIRST_REFERENCE]] + old['replies'][1:3])
     with pytest.raises(ai.EnhancementError, match='complete sentences'):
         ai.translate_segments(segments(SOURCE), 'el', 'en')
     assert len(calls) == 3
