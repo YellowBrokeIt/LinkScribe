@@ -27,7 +27,7 @@ def make_artifact(tmp_path, extra=(), comment=COMMIT, manifest_changes=None, omi
     with warnings.catch_warnings(), zipfile.ZipFile(archive, "w") as bundle:
         warnings.filterwarnings("ignore", message="Duplicate name:", category=UserWarning)
         bundle.comment = comment.encode("ascii")
-        for name in ("start_linux.sh", "requirements.txt", "app.py", "asr_timing.py", "asr_coverage_review.py", "static/index.html", "launch.sh", "desktop_launcher.py"):
+        for name in ("start_linux.sh", "requirements.txt", "app.py", "asr_timing.py", "asr_coverage_review.py", "static/index.html", "launch.sh", "desktop_launcher.py", "marian_translation.py", "marian_context_agreement.py"):
             if name not in omit:
                 bundle.writestr(f"LinkScribe/{name}", "fixture, never executed\n")
         for name, content in extra:
@@ -48,7 +48,7 @@ class CandidateArchiveTests(unittest.TestCase):
             artifact, destination = make_artifact(Path(temporary))
             source = candidate.extract_candidate(artifact, destination, COMMIT, REPOSITORY)
             self.assertEqual(source["commit"], COMMIT)
-            self.assertEqual(source["members"], 8)
+            self.assertEqual(source["members"], 10)
             self.assertTrue((destination / "LinkScribe/static/index.html").is_file())
             self.assertTrue((destination / "LinkScribe/asr_timing.py").is_file())
             self.assertTrue((destination / "LinkScribe/asr_coverage_review.py").is_file())
@@ -79,7 +79,7 @@ class CandidateArchiveTests(unittest.TestCase):
     def test_5001_members_extract_nothing(self):
         with tempfile.TemporaryDirectory() as temporary:
             extra = [(f"LinkScribe/evidence/{index}.txt", "small fixture\n")
-                     for index in range(4993)]
+                     for index in range(4991)]
             artifact, destination = make_artifact(Path(temporary), extra=extra)
             with zipfile.ZipFile(artifact / candidate.ARCHIVE_NAME) as bundle:
                 self.assertEqual(len(bundle.infolist()), 5001)
