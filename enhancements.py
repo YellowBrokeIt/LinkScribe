@@ -1873,25 +1873,32 @@ def _counted_object_value(text):
     return matches[0] if len(matches) == 1 else None
 
 
+def _counted_object_conflict(before, after):
+    """Detect the same aligned-sentence conflict at either batch or result scope."""
+    originals = re.split(r"(?<=[.!?])\s+", before.strip())
+    translations = re.split(r"(?<=[.!?])\s+", after.strip())
+    if len(originals) != len(translations):
+        return False
+    for original, translation in zip(originals, translations):
+        count = _counted_object_value(original)
+        if count is None:
+            continue
+        translated = _normalized_duration_text(translation)
+        if (count in _SPOKEN_COUNT_EL.findall(translated)
+                and not _ENUMERATION_EL.search(translated)):
+            return True
+    return False
+
+
 def _check_translation_counted_objects(segments, results, source, target):
     if (source, target) != ("en", "el"):
         return
     for before, after in zip(segments, results):
-        originals = re.split(r"(?<=[.!?])\s+", before["text"].strip())
-        translations = re.split(r"(?<=[.!?])\s+", after["text"].strip())
-        if len(originals) != len(translations):
-            continue
-        for original, translation in zip(originals, translations):
-            count = _counted_object_value(original)
-            if count is None:
-                continue
-            translated = _normalized_duration_text(translation)
-            if (count in _SPOKEN_COUNT_EL.findall(translated)
-                    and not _ENUMERATION_EL.search(translated)):
-                raise EnhancementError(
-                    "The translation changed counting objects into a speech act. "
-                    "It was not saved as a completed translation; the original transcript remains available."
-                )
+        if _counted_object_conflict(before["text"], after["text"]):
+            raise EnhancementError(
+                "The translation changed counting objects into a speech act. "
+                "It was not saved as a completed translation; the original transcript remains available."
+            )
 
 
 # An explicit completed main-clause action is not a decision to perform it.
@@ -4207,8 +4214,18 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
         clipped_frame = (dense_recovery and (source, target) == ("en", "el")
                          and not any(c.isnumeric() for c in cores[0])
                          and _editorial_translation_clip(cores, translated, source, target))
+        counted_frame = False
+        if (dense_recovery and (source, target) == ("en", "el")
+                and _counted_object_conflict(cores[0], translated[0])):
+            # Keep priority for already-supported recovery paths and existing
+            # diagnostics. Reuse the frame only when the count is the primary
+            # admission failure of this intact paragraph.
+            try:
+                _translation_result([{"text": cores[0]}], [{"text": translated[0]}], source, target)
+            except EnhancementError as exc:
+                counted_frame = str(exc).startswith("The translation changed counting objects into a speech act.")
         frame = (_complete_declarative_parts(cores[0], source, allow_english_internal_punctuation=True)
-                 if (surplus or frame_colors or clipped_frame) and (source, target) == ("en", "el")
+                 if (surplus or frame_colors or clipped_frame or counted_frame) and (source, target) == ("en", "el")
                  and _explicit_media_recordings(cores[0])
                  and not _PRINTED_SOURCE.search(_normalized_duration_text(cores[0]))
                  and not _TRANSLATION_REFERENCE_CODE.search(cores[0])
@@ -4224,7 +4241,8 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                             else None)
         if permission_frame is not None:
             frame = permission_frame
-        if surplus or ((frame_colors or clipped_frame or permission_frame is not None) and frame is not None):
+        if surplus or ((frame_colors or clipped_frame or counted_frame or permission_frame is not None)
+                       and frame is not None):
             retry_used = True
             retry_messages = [
                 {"role": "system", "content": (
@@ -4957,6 +4975,13 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
                                      [{"text": part} for part in translated], source, target)
         _check_translation_recording_print([{"text": part} for part in cores],
                                            [{"text": part} for part in translated], source, target)
+        # Do not keep running later model batches after a demonstrable count
+        # inversion in an intact paragraph or complete original segment.
+        for (index, _, core, _, paragraph), before, after in zip(batch, cores, translated):
+            if core == before and (core == segments[index]["text"].strip()
+                    or (paragraph and _complete_declarative_parts(core, source,
+                            allow_english_internal_punctuation=True) is not None)):
+                _check_translation_counted_objects([{"text": before}], [{"text": after}], source, target)
         for (index, leading, core, trailing, paragraph), text in zip(batch, translated):
             _check_labelled_source_copy(core, text, source, target)
             if paragraph:
