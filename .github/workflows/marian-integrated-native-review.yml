@@ -1,7 +1,7 @@
-name: LinkScribe Marian Greek context completeness trial
+name: LinkScribe Marian Greek coverage retry trial
 on:
   push:
-    branches: [review/marian-context-completeness-20261223-bc7cc4c]
+    branches: [review/marian-coverage-20261223-fca9097]
     paths:
       - '.github/workflows/marian-integrated-native-review.yml'
   workflow_dispatch:
