@@ -24,9 +24,15 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install pinned native runtime and run focused regression tests
+        shell: bash
         run: |
-          python -m pip install ctranslate2==4.9.1 sentencepiece==0.2.1 numpy pyyaml pytest
-          python -m pytest -q tests/test_marian*.py tests/test_translation_evaluation.py tests/test_translation_segment_bound.py
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/linkscribe-marian-integrated-evidence"
+          mkdir -p "$evidence"
+          git rev-parse HEAD > "$evidence/source-commit.txt"
+          python -m pip install -r requirements.txt ctranslate2==4.9.1 sentencepiece==0.2.1 numpy pyyaml pytest httpx 'pyannote.core==6.1.0' 'scipy>=1.15,<2' 'psutil>=5.9,<8' 2>&1 | tee "$evidence/install.log"
+          python -m pip check 2>&1 | tee "$evidence/dependency-check.log"
+          python -m pytest -q tests/test_marian*.py tests/test_translation_evaluation.py tests/test_translation_segment_bound.py 2>&1 | tee "$evidence/regression.log"
       - name: Prepare both pinned public models
         shell: bash
         run: |
