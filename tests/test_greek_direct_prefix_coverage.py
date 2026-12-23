@@ -86,7 +86,7 @@ def test_direct_prefix_admission_and_independent_evaluator(monkeypatch, variant)
         saved = run_summary(monkeypatch, 'el', source, lambda phase, req: result(**fields), events)
     assert [event['phase'] for event in events] == ['direct', 'unload']
     body = events[0]['request']
-    assert events[0]['timeout_seconds'] == 240 and body['options']['num_predict'] == 1024
+    assert events[0]['timeout_seconds'] == 240 and body['options']['num_predict'] == (768 if variant == 'oversized' else 1024)
     assert 'Πρώτα τελικές αποφάσεις, διορθώσεις, όροι και εκκρεμείς ενέργειες, μετά τα άλλα ουσιώδη' in body['messages'][0]['content']
     assert len(body['messages'][0]['content'].encode('utf-8')) <= 1800
     chunks = e._summary_source_chunks(source, source_language='el')
