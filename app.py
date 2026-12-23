@@ -2230,11 +2230,12 @@ def submit_batch(request: Request, urls: str = Form(...), mode: str = Form("smar
             batch_store.create(batch_id, journal_items, options, key)
         journal_created = True
         pool.submit(dispatch,batch_id,items,mode,language,model,speakers,target_language,summary,highlights)
-    except (RuntimeError, OSError, sqlite3.Error, ValueError, HTTPException) as exc:
+    except Exception as exc:
         with lock:
             # submit() can raise after enqueueing or even starting the callback.
             # Only a fenced-out callback permits rollback of its reservation.
             if dispatch_started:
+                print(f"[LinkScribe] Batch dispatch unconfirmed: {type(exc).__name__}")
                 raise HTTPException(503, "Batch dispatch could not be confirmed. Check the existing submission.") from None
             dispatch_cancelled = True
         if batch is not None:
