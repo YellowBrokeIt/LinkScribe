@@ -30,19 +30,21 @@ SOURCE = '\n\n'.join(PARAGRAPHS)
 def test_raw_prefix_rejects_completed_action_inversion(monkeypatch):
     source = segments(SOURCE)
     before = deepcopy(source)
-    calls = install(monkeypatch, REPLIES[:2] + [_sentence_replies(REPLIES[2][0])])
+    calls = install(monkeypatch, [[REFERENCES[0]], REPLIES[1], _sentence_replies(REPLIES[2][0])])
     with pytest.raises(ai.EnhancementError, match='completed action into a decision'):
         ai.translate_segments(source, 'el', 'en')
     assert len(calls) == 3 and source == before
 
 
-def test_raw_count_prefix_rejected_after_later_framing(monkeypatch):
+def test_raw_count_prefix_rejected_during_bounded_recovery(monkeypatch):
     source = segments(SOURCE)
     before = deepcopy(source)
-    calls = install(monkeypatch, REPLIES[:1] + FRAMING_PREFIX[1:] + [CORRECT])
+    bad = _sentence_replies(REFERENCES[0])
+    bad[0] = bad[0].replace("μέτρησε", "έλεγε")
+    calls = install(monkeypatch, [REPLIES[0], bad])
     with pytest.raises(ai.EnhancementError, match='counting objects into a speech act'):
         ai.translate_segments(source, 'el', 'en')
-    assert len(calls) == 5 and source == before
+    assert len(calls) == 2 and source == before
 
 
 def test_corrected_prefix_and_alternative_framing(monkeypatch):
