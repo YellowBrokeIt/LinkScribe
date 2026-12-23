@@ -18,9 +18,10 @@ CORRECTED = REFERENCE.replace('LA-27', '[[LSREF_A]]')
 
 
 # The raw capture now fails earlier on the recorded-media guard. Use the
-# existing reference for that first reply only when testing later retry logic.
-# Keep every remaining captured reply, and keep a separate raw replay below.
-REPLIES = [[CASE["reference_translations"][0].split("\n\n")[0]]] + CAPTURE["replies"][1:]
+# existing references for the earlier recording and charge errors only when testing
+# later retry logic. Keep the raw capture and separate raw replay below.
+REFERENCE_PARAGRAPHS = CASE["reference_translations"][0].split("\n\n")
+REPLIES = [[REFERENCE_PARAGRAPHS[0]]] + CAPTURE["replies"][1:2] + [[REFERENCE_PARAGRAPHS[2]]] + CAPTURE["replies"][3:]
 
 
 def test_unmodified_capture_rejected_at_first_recording_error(monkeypatch):
@@ -67,8 +68,8 @@ def test_raw_retry_retains_admission(monkeypatch, reply, error):
 def test_synthetic_final_reply_preserves_entire_source_and_reference(monkeypatch):
     source = deepcopy(CASE['segments'])
     calls = install(monkeypatch, REPLIES[:-1] + [[CORRECTED]])
-    # The first and final replies are reference-based; intermediate replies
-    # remain captured and unapproved. This verifies assembly, not model quality.
+    # The first, charge and final replies are reference-based; other intermediate
+    # replies remain captured and unapproved. This verifies assembly, not model quality.
     result = ai.translate_segments(source, 'el', 'en')
     assert_retry(calls)
     assert source == CASE['segments']
