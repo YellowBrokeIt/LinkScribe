@@ -29,6 +29,8 @@ import urllib.request
 import unicodedata
 import zipfile
 
+from marian_context_agreement import reconcile_subject
+
 
 class TranslationError(Exception):
     """A local translator/setup error that can be shown to the user."""
@@ -679,7 +681,8 @@ def _translate_context_batch(engine, source_tokenizer, target_tokenizer, texts, 
                 continue
             first, separator, second = fallback
             retry = _translate_batch(engine, source_tokenizer, target_tokenizer, [first, second])
-            translated[index] = retry[0] + separator + retry[1]
+            left, right = reconcile_subject(retry[0], retry[1], text, contextual)
+            translated[index] = left + separator + right
     return translated
 
 
