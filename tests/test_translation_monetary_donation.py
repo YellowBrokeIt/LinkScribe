@@ -67,7 +67,7 @@ def test_prompt_is_source_local(text, expected):
 
 def test_synthetic_corrected_term_keeps_metadata(monkeypatch):
     # Only the observed wrong term is replaced, not an approval of other prose.
-    corrected = BAD.replace("Ένα αποκλειστικό πρόσθετο ήτα", "Μια ξεχωριστή δωρεά ήταν").replace("το πρόσθετο", "η δωρεά")
+    corrected = BAD.replace("Ένα αποκλειστικό πρόσθετο ήτα", "Μια ξεχωριστή δωρεά ήταν").replace("το πρόσθετο", "η δωρεά").replace("ένας χαρτοφυλάκιος", "μια χρέωση")
     calls = install(monkeypatch, [[COPY], [corrected]])
     original = segments(SOURCE)
     assert ai.translate_segments(original, "el", "en") == segments(corrected)
