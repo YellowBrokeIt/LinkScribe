@@ -294,12 +294,16 @@ def _load_model(pair: str, root: str, threads: int):
         directory = Path(root) / pair
         if not directory.exists():
             directory = prepare_model(pair)
-        _read_manifest(directory, pair, verify_files=True)
-        engine = ctranslate2.Translator(str(directory), device="cpu", compute_type="int8",
-                                       inter_threads=1, intra_threads=threads)
-        source = sentencepiece.SentencePieceProcessor(model_file=str(directory / "source.spm"))
-        target = sentencepiece.SentencePieceProcessor(model_file=str(directory / "target.spm"))
-        return engine, source, target
+        # Do not let another process repair the cache between validation and
+        # native initialization. Preparation above takes this same lock, so
+        # keep it outside this critical section to avoid recursive acquisition.
+        with _cache_setup_lock(directory.parent):
+            _read_manifest(directory, pair, verify_files=True)
+            engine = ctranslate2.Translator(str(directory), device="cpu", compute_type="int8",
+                                           inter_threads=1, intra_threads=threads)
+            source = sentencepiece.SentencePieceProcessor(model_file=str(directory / "source.spm"))
+            target = sentencepiece.SentencePieceProcessor(model_file=str(directory / "target.spm"))
+            return engine, source, target
     except TranslationError:
         raise
     except (ImportError, OSError, RuntimeError, ValueError) as exc:
