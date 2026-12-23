@@ -57,4 +57,4 @@ def test_nested_quotes_survive_translation_engine_that_drops_quote_marks(monkeyp
     before = deepcopy(original)
     assert mt.translate_segments(original, 'el', 'en') == before
     assert original == before
-    assert requests == ['Η Άννα είπε', 'Η φράση', 'μη φύγεις', 'ήταν παράδειγμα', '.']
+    assert requests == ['Η Άννα είπε', 'Η φράση', 'μη φύγεις', 'ήταν παράδειγμα']
