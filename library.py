@@ -721,11 +721,20 @@ def _search_text_matches(value: str | None, term: str, search_key) -> int:
     # Preserve exact literal matches (including explicitly entered newlines).
     # The additional view does not alter the stored text or preview.
     if " " in term and term == " ".join(term.split()):
-        # Ordinary typed phrases also span tabs, nonbreaking spaces and
-        # repeated whitespace in imported or edited transcript text. Escape
-        # every word so punctuation remains literal; avoid copying the body.
-        pattern = r"\s+".join(re.escape(word) for word in term.split(" "))
-        return int(re.search(pattern, key) is not None)
+        # Normalize bounded windows, retaining enough overlap for a match
+        # across windows. Avoid retrying a long regex at every repeated word
+        # and avoid constructing another full transcript-sized search view.
+        tail = ""
+        overlap = len(term) - 1
+        for offset in range(0, len(key), 65536):
+            chunk = re.sub(r"\s+", " ", key[offset:offset + 65536])
+            if tail.endswith(" ") and chunk.startswith(" "):
+                chunk = chunk[1:]
+            window = tail + chunk
+            if term in window:
+                return 1
+            tail = window[-overlap:]
+        return 0
     return int(" " in term and "\n" in key and term in key.replace("\n", " "))
 
 
