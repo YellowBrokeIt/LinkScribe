@@ -1433,8 +1433,24 @@ def _write_export_member(archive: zipfile.ZipFile, name: str, data: bytes | str)
     archive.writestr(info, data, compress_type=archive.compression)
 
 
+class _CheckedExportWriter:
+    """Reject short writes before an export can be published or served."""
+
+    def __init__(self, stream: BinaryIO):
+        self._stream = stream
+
+    def write(self, data: bytes) -> int:
+        written = self._stream.write(data)
+        if written != len(data):
+            raise OSError("Incomplete export write")
+        return written
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
+
+
 def _write_transcript_zip(contents: dict[str, bytes], stream: BinaryIO) -> None:
-    with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+    with zipfile.ZipFile(_CheckedExportWriter(stream), "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for name, data in contents.items():
             _write_export_member(archive, name, data)
 
@@ -1489,7 +1505,7 @@ def _replace_job_export(path: Path, writer) -> None:
         with tempfile.NamedTemporaryFile(mode="wb", dir=path.parent,
                                          prefix=".export-", delete=False) as stream:
             temporary = Path(stream.name)
-            writer(stream)
+            writer(_CheckedExportWriter(stream))
         os.replace(temporary, path)
     finally:
         if temporary is not None:
