@@ -1,0 +1,30 @@
+# Source qualification retained after compact Greek synthesis — 15 December 2026
+
+Parent: 6245dd9ea5948d2954124afa22486cd8956d13f4; draft PR #2. The isolated ranked synthesis experiment at 0b704d7 is **not promoted**.
+
+## Actual native result and independent review
+
+[Ranked trial run 49602164349](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/49602164349), [artifact 16909387637](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/49602164349/artifacts/16909387637). ZIP SHA256 c24aa5ad14e323109ee77a05a5902c3a8342321336e02a8d15c930023b551613; ranked-trial.json SHA256 280156078c6916fe9186949417c775e3c10f3d7af442a5a8ef432f54fc001e0a. Exact pinned Ollama 0.40.12 / Qwen3 4B Q4_K_M: 204.738 seconds, 629 generated tokens, stop; unload confirmed, all three before/after source hashes match. The full actual output passes structural checks. The overview is 43 words / 276 characters; all eight key points follow verbatim:
+
+1. Ομάδα παραλάβει 96 αρχεία από παλιές συλλογές και ζητά δημόσια παρουσίαση.
+2. Το ανώτατο όριο για εκτυπώσεις και απαραίτητα υλικά είναι €215, με προσφορά €128.40 που δεν έχει δεχθεί.
+3. 54 από 72 φωτογραφίες έχουν απαιτούμενη άδεια για δημόσια παρουσίαση, 6 άρνηση και 12 εκκρεμείς.
+4. Η τελική ημερομηνία και ώρα για ανάγνωση είναι 3 Νοεμβρίου στις 17:30.
+5. Οι βασικές λεζάντες θα γραφούν στα ελληνικά, με εξήγηση για άλλες γλώσσες μετά από ελέγχο αναγνώσεως.
+6. Ομάδα ζητά διαβάσιμο υλικό με μεγάλα γράμματα και εντύπων για ομαδικό έργο.
+7. Η δήλωση «Δήλωσε ότι όλες οι φωτογραφίες είναι ελεύθερες για κάθε χρήση» έχει απορριφθεί ως λανθασμένο παράδειγμα.
+8. Το ιδιωτικό αρχείο περιέχει 72 διαφορετικές φωτογραφίες.
+
+Against the original 20-segment development case, the 54/72/6/12 distinctions, €215 cap, €128.40 estimate, corrected date/time and repudiated quotation are partly retained. However, the overview omits the date/time; the key point misdescribes the presentation as a reading, does not identify the room or replace the earlier date explicitly, and does not establish that the presentation remains future. The output omits 24 duplicates, limits on database/file/contact-detail publication, absence of reported payment, the two confirmed versus three interested volunteers and assigned pending work. Greek grammar is defective (including the first sentence and the estimate's acceptance wording). No semantic approval or independent fresh-corpus claim. Do not merge the trial.
+
+## Production correction and verification
+
+The feature's existing compact synthesis explicitly supplied a source qualification stating that the cap remained €215 and no payment had been reported; the ranked trial used the exact same 3138-byte input (SHA256 3a6d1b6b3c2c8c9eb39a9b2d38d6036e13c59e53acd8078b3ef9177b0572c9e7) yet omitted that qualification. Preserve the uniquely bound whole source turn as a visibly separate, timestamped and speaker-labelled verbatim clarification when the existing supplement was actually added and its complete negative sentence is absent from the saved overview. This preserves the neighboring date/room/supersession and pending-presentation qualification without turning a source excerpt into generated prose. No extra inference, no alteration of model messages, key points or chapters, no change of the 1600-byte source-turn allowance / 12000-character public summary limit. Ambiguous, fragmented, quoted, already represented and oversized source context is not appended. Literal inclusion is not a semantic verifier; possible paraphrase duplication is transparent.
+
+- Exact feature candidate source recovered from artifact 16898875281; inner ZIP SHA256 963889c2f07a59ef0e9066543d667ac1638c9c6295565ce33fcbba6b605be100. Source archive manifest and existing source blobs match feature head. Direct Git access failed DNS.
+- Exact-parent [QA 49575138489](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/49575138489), long Greek artifact 16901727231, ZIP SHA256 10c7216bcfe074bf456be42ac406f82295f3f291e7a8e4e715c92e04df993609; summary-evaluation.json SHA256 41f425aff7af33d7f9ff8131f89ea306f542c1845ce11b313c1e36b8794bf975. Long case timed out in final synthesis after 1722.975 seconds total.
+- Actual timeout replay on both exact parent and candidate: all 33 requests and deadlines match, source unchanged, the original 240-second failure and unload preserved. A separate cross-schema replay adapts ONLY the successful isolated trial's actual ranked overview/key points to the existing public response shape at the final captured timeout; all other captured responses are actual. All 33 requests still match both parent and candidate. Parent omits the unpaid-status qualification; candidate appends the complete original 810.5s Speaker 2 turn (+514 characters including label). Original generated prose, all eight key points and chapter starts unchanged. Independent source-request, synthesis-input and projection checks pass; missing excerpt, changed speaker, changed time and changed payment wording rejected. This is a counterfactual production response replay, not a fresh native production success.
+- Python 3.13.5: 27 focused tests pass (including 14 new controls and historical pipeline projection); 573 summary tests + 12 subtests pass. Full maintained-suite collection attempted, blocked by missing local yt_dlp; not reported as passing. Fresh hosted production checks required. No manual redundant hosted dispatch.
+- Locally tested source blobs: enhancements.py bf5c6b6b44b5dc92b035079c0191f166732c024c; tests/evaluate_summary_quality.py acf66e3f2c76aa1fadc64349f943abc980d36be4; tests/test_greek_summary_source_qualifications.py d098a7e39075976e16827c8abc30be3bb3941b7b; tests/test_greek_summary_qualification_projection.py 121e8e3a4cecab3b49ecf27a49e80aa012cc6897.
+
+No release gate, default model, provider policy, frozen validation set or version change. Long Greek final inference reliability, bilingual semantic quality, live provider access, broader ASR/speakers and whole-machine 7.3 GiB fit remain open. The stable branch and isolated trial branch remain untouched.

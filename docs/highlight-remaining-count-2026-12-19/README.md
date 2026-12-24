@@ -1,0 +1,25 @@
+# Remaining-count highlight context and native Greek slot trial disposition
+
+19 December 2026. Parent 3ed4f5cb4874fd69ce597a27cf7de3c66bbf1dfe. Source archive artifact 17283297021, outer SHA-256 96cf33a1ae150d5f8113cd8fea34bb755a1b62fee131d2395d6a21ef06f36180; inner archive c54fedf289fa792fa5b82a39cf8990160918c107dc8de00d91173735b1a572b8. Parent source_highlights.py blob a0399554f5582f6df15b71252bb2a1ceab748763 matched the GitHub file.
+
+## Actual failed native model experiment
+
+[Run 50464959098](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/50464959098), job 155712800977, [artifact 17300717528](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/50464959098/artifacts/17300717528). Independently downloaded ZIP SHA-256 9be5ab63137519d9524eeffd350d2c3c4cc1b9240d69a2bf25dfe99e4ccf620f; source-slots.json SHA-256 d48e3ab8e7c5c478604d64c62978c0c4ef9a0d953e6e2cf454a2028916b7ea7f. 65 hosted preflight controls passed, both actual admissions failed. Model digest 0edcdef34593eac1aa2be9c7d06c432dcf81945adca5eca2f27662c18f168ba0, Ollama 0.40.12, four CPU threads, 8192 context, actual request 1024 generated-token limit (the runtime metadata reports a generic 2048 default, not the actual request). Model and source fingerprints unchanged before/after. Both replies ended with stop (650/591 tokens, 181.429/168.641 seconds including request handling), both unloads acknowledged. Both errors: Incomplete or saturated source coverage slot.
+
+Workshop slot lengths/caps: 173/173, 151/151, 154/154, 168/169. The output ends fragments with periods, including “έξι ποδήλατα.” without stating six examined/four ready, “Χριστ.”, “αναβλη.” and “στο.”; no acceptable summary. Quotation slot lengths/caps: 178/178, 132/150, 140/140, 169/169; incomplete “κατάστασ.”, “παρουσ.” and “και κ.”; room B incorrectly generalized to both confirmed meetings. These are actual meaning failures, not just parsing failures. Do not repair by relaxing length or accepting partial words. Retire this model/protocol family from repeated same-fixture summary trials. Raw answers and full configuration remain in the linked artifact.
+
+Measured combined peak RSS 3851.2 MiB / PSS 3837.4 MiB, 1014 samples, complete measurement; 6144 MiB process budget passed. Whole-machine fit explicitly false, visible cgroup limits absent; no claim about 7.3 GiB VM fit. Model is not promoted, production summarization unchanged.
+
+## Production highlight correction
+
+The exact workshop source turn texts in the native request match the existing owned development fixture summary-el-workshop-counts. A derived regression adds routine neighboring material so that ranking is exercised; timestamps/speakers in this derived fixture are synthetic. At the parent, the selected highlights include “Τα άλλα δύο χρειάζονται καινούρια καλώδια” but omit the preceding six-examined/four-ready context and the organizer/listkeeper roles. The previous selection treated this explicitly dependent opening as an independent passage. The new selector groups the narrow English/Greek article + other/remaining + explicit count construction with the preceding passage using the existing dependency policy. This is a conservative adjacent-context heuristic, not general discourse parsing. It does not force any group into the result or enlarge any existing budget.
+
+Also recognize the original U+037E Greek question mark as a sentence boundary, just like its canonical equivalent U+003B (https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-7/). The original text, timestamps, speaker labels, source fingerprints, result schema and existing stored selections remain unchanged. No translation or AI call is added.
+
+## Verification
+
+- Before repair: 8 failed, 7 passed on new focused controls (including the reproduced omission and Unicode boundary).
+- After repair: 187 passed, 24 subtests passed, 3 skipped in the broader local highlight, backup and API suites. The three skips require an explicit Chromium executable; do not count as browser passes. Includes 16 new tests, real SQLite persistence, Markdown/JSON/ZIP downloads, deletion and backup restoration of the derived workshop source. Controlled text inputs, not new audio recognition.
+- Existing frozen development (6 cases) and exposed validation (4 cases) highlight regressions: independently evaluated before and after with fail-on-review-flags. All 10 had identical selected indices, zero execution failures, zero reference flags; source hashes unchanged during each run. These are old regression cases, not fresh validation.
+- Exact locally tested Git blobs: source_highlights.py 247d4a4ce54588c2e6712d6775d1c6a7ff01d256; tests/test_highlight_count_context.py 99938ca0c995878209d695133f66b2adedbea35b. Source archive lacks .git; evaluator commit field null, tied to parent by archive manifest and verified changed-file blobs.
+- No acceptance gates, summary defaults, provider policy or release version changed. Broad Greek/English generated output, real provider coverage and whole-machine fit remain open. No manual hosted inference rerun requested.

@@ -1,0 +1,7 @@
+# Cross-platform paired speech harness recovery — 2026-12-20
+
+Integrated ee46ab444e01700a479af464b7f2cfb488c5ac18 hosted matrix 50624302697 passed Ubuntu and macOS, but actual Windows job 156208704335 failed during collection before any tests. Importing the new paired test transitively imports POSIX-only resource through the native ASR smoke module. Retained all native resource checks by moving that import to the actual POSIX measurement entry points, not introducing fallback numbers or skipping tests. Native smoke execution still requires the resource module.
+
+A second latent portability issue was reproduced: Python cp1252 cannot decode the actual retained fixture manifest (undefined byte 0x81 at position 1903); the new paired harness used implicit locale encoding. All four JSON reads now specify UTF-8. Both paired native fixture hashes unchanged. Two new regression tests simulate missing resource and non-UTF8 default on the exact downloaded candidate source.
+
+Source archive artifact 17364649105, outer SHA256 49bbdc8bf3cea22ed504f0fafa39d92cb48113f29df106f50fd21cd759320ac8, inner source ZIP SHA256 50f78d8e1e9e2b8dbbc3165b7e8799d47a043f67cd97d9bfdfa740abee6329db, manifest exact ee46. Parent 0/2 new tests; candidate 11/11 paired tests locally. All three local Git blob IDs verified before publication. No native Windows execution claimed yet. Isolated Windows-only workflow uses no speech model or broad hosted matrix. Current integrated runs and parallel ASR omission diagnostic are preserved; no production app or gate changed.

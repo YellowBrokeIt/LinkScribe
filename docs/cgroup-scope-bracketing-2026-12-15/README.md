@@ -1,0 +1,13 @@
+# Cgroup observation bracketing — 15 December 2026
+
+Exact parent: `3791ef2b4ec0dfff6b7c2375c6409acbe52e04d3`. [Independent QA](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/49478403137), long Greek artifact 16852366054; source archive artifact 16849379685 (inner SHA-256 c462311df3321ac54e75d599cf5472c3c236ab8107afe607e5d10094b7c52dc7). Both parent monitor and test blobs matched the published Git hashes.
+
+Actual long Greek summary failed during synthesis after 240.004 s, with 22 inference requests and 11 control requests. Daemon log showed 785 generated tokens, about 4.93 tokens/s, after processing a 2,428-token prompt. Evaluator elapsed 1366.914 s. Original transcript and exports were retained. No semantic approval or successful summary claim.
+
+Process peak 4231.7 MiB RSS / 4206.2 MiB PSS, below 6144 MiB process-only cap. Zero sampled swap; OOM snapshots unchanged. 4090 OS samples, 4082 cgroup samples; the missing eight had Process scope acquisition: FileNotFoundError. No counter-delta conclusion or modest-host fit approval; no visible finite cgroup limit. Exact failure stage was not logged.
+
+The prior implementation sampled RSS/PSS/name before observing process scope. A child can exit and lose namespace links during this window. Candidate brackets resident reads with scope observations; if the same process was confirmed alive at the completed resident read, a subsequent missing namespace is tolerated only for a confirmed exited/dead/zombie process. Missing initial scope, live missing scope, changed scope and identity loss before completion remain incomplete evidence. No completed resident entry is silently omitted due to scope failure. Distinguish before/after RSS errors; no memory-budget or sampling completeness criterion relaxed.
+
+Actual Linux regression tests terminate a live child between resident-memory read and second namespace observation, both unreaped zombie and reaped cases. Four other controls cover live missing, migration, identity loss and unchanged scope. All six fail on parent because the new API is absent; all six pass on candidate. Existing sampler tests updated to assert both scope reads. Combined local resource/evaluator/shard tests: 68 passed. This is a reproduced race fix, not proof that all eight hosted errors were caused by it or that native resource qualification now passes.
+
+Exact-parent platform, browser, archive, fresh Linux, real upload and five other summaries passed. Actual translation finished 12/12 (9 automatic passes, 3 reviews, 0 errors). Fresh native verification, semantic quality and whole-machine resource qualification remain open. No production feature, model, input corpus, resource limit, timeout, or release gate changed. Version 0.3.0 remains.

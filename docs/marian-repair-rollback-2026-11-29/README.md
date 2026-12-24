@@ -1,0 +1,9 @@
+# Marian cache repair rollback safety — 2026-11-29
+
+Parent: b129ff189835963a2c34675cc9e4b56b74c67e6e, draft PR #2. Read V1-RELEASE-GATES.md and marian-setup-filesystem-2026-11-29/README.md. The preceding hosted PR test run 46300231316 completed successfully.
+
+When installation of a verified replacement and restoration of the old model both failed, the old cache lived inside the disposable preparation directory, so cleanup deleted it. Move the old cache into a uniquely named sibling backup directory, removing it only after successful replacement or restoration. On double failure preserve the old bytes and return an actionable recovery path. Normal installation and ordinary rollback still clean their temporary files; the other language cache is untouched. No checksum, model, version or release gate changes.
+
+Local isolated production prepare_model function and manifest/hash validation, real filesystem and temporary directory cleanup, injected rename errors, synthetic converter and download/extraction stubs. Before: 1 failed, 3 passed (0.09 s); after: 4 passed (0.04 s). Double failure reproduced loss of previous cache; corrected test checks actual retained bytes and error path. Initial move failure, single install failure with successful restoration, successful replacement and other-pair preservation also pass. No native model inference or full application execution; hosted verification of new checkpoint remains pending.
+
+Original function Git blob dc87ad2cf84dfd480ac68ad7a8fb93ae6aebce15; corrected function f42cc99f26ef8f54ac75e221deedc2150ccdc892; tests df82a941f7597419d83100d77022496dad8600b9. These match the locally executed source/test sections. Direct Git network unavailable in local sandbox; repository connector used for publication. Bilingual quality, provider access and whole-machine resource gates remain open.

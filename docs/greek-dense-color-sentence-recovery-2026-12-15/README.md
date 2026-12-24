@@ -1,0 +1,25 @@
+# Dense color-conflict sentence recovery — 2026-12-15
+
+Parent: 1b1fff184186aab6de6cbbf010b9254ded555ba3. Draft PR #2, feature/linkscribe-v03-reliability.
+
+## Exact-parent actual evidence
+
+[Independent QA 49563644479](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/49563644479): both Python API jobs, fresh Linux install, actual file upload and the five short/English summary cases passed. Translation completed all 12 attempts (9 automatic passes, 2 review flags, 1 error). Long Greek summary failed; combined coverage failed. [Platform](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/49563644434), [browser](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/49563644457) and [candidate artifact/install](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/49563644490) succeeded.
+
+Translation artifact 16894125422 (ZIP SHA256 06b4d395093f1bdfdf6b27add1fb9456849c174fc33d6184c18f9ef6c9744b12; evaluation JSON 088da4137de66b77c5af27311e3c9c108b23522e67a6be405091f1a013127b41). The long English-to-Greek archive first response preserved numeric counts (unlike the previous run) but changed the yellow label to red. The ordinary dense color recovery returned English source prose and converted 17 to 1: 17. The source-language guard rejected it, and the original transcript was retained. Both responses are retained exactly in the new regression controls. First and retry request durations were 62.498s and 42.598s, so this is not the previous timeout.
+
+## Implementation and verification
+
+Reuse the existing bounded Greek sentence-frame recovery for explicit object-color conflicts in eligible dense, complete declarative recorded-media paragraphs. Preserve the existing exclusions for reference codes, printed-media context and bracket markers, as well as the shared one-retry allowance. Source-sized 848-token budget in the observed case instead of the generic 2048; same model and 240-second deadline. Check that the conflicting color is restored to the original object in its source sentence as well as the reconstructed paragraph. An unchanged, missing, wrong or moved color and displaced numeric values cannot pass merely because the paragraph contains the expected value somewhere else. This is a conservative scoped choice, not a general semantic verifier.
+
+- Exact parent source archive artifact 16891362796, inner ZIP SHA256 bfe76defe0abefb25799b1ef297c7c1c72ea4b7c1a91fa6c659c7fc9704ebe10. Manifest identifies exact parent; parent blobs match GitHub (enhancements.py 4b76456d10b548afbf8a20305a15b3fb457e15a8; tests/test_translation_surplus_number_recovery.py 524ae3151b9f1b351681ce74603d725a8e1a899d).
+- Exact actual transport replay: parent 3/3 request/timeout matches including unload and reproduces the source-language error. Candidate first and cleanup requests match exactly; only recovery request changes. Replaying the old copied response against the candidate fails closed before continuing. Successful full-paragraph translation/reassembly uses synthetic reference replies. The newly added moved-color control also failed against an intermediate implementation that only checked the reconstructed paragraph.
+- Parent focused 33 passed/6 failed; candidate 39/39 focused, 73 combined with label/isolated/dense reference tests; broader selected translation/color/spent-retry/isolated suite 1408 passed (11.73s). Python 3.13.5. Locally tested blobs enhancements.py fa1f63f42cf10d12f7ddd52e81946bd5e5537818 and tests/test_translation_surplus_number_recovery.py 715098cbe5e528de206e079bb35bf2a256beb7bb. No fresh native Ollama run locally; direct git DNS failure recovered through the exact candidate archive.
+
+## Other actual results and remaining work
+
+Long Greek artifact 16896521408 (ZIP SHA256 ee7bf72a8576648b128566785f2eedb42c0147b3cfef672540a3e20b4356bc8f; report 4dc0cce3da3ff2765dd4a5d67a906cadada5814ae3fa88e6951b5eb04c4dca8d; memory JSON 6e39b9989dc83c023812e4e0359e8845611ba1492bacc195f24194a13cf02ccd). 12 map and 9 reduction calls completed; final synthesis timed out at 240s, last native log at 571 generated tokens (4.94 tokens/s averaged). Case 1713.424s. Original transcript/exports retained. 4873 resource samples, complete PSS, zero recorded sampler errors, peak RSS 4232.3 MiB and PSS 4207.0 MiB, zero observed swap, zero OOM counter deltas. Process budget passed but summary workload failed; host RAM 16759431168 bytes does not qualify whole-machine 7.3 GiB operation.
+
+Short/English summary report artifact 16893209808 SHA256 (report) be811a02c9833d09fc641e0f40143fa9150a2edf7ab580f2be9517aa846cfed3: all five structurally passed. The English long output still uses ambiguous visitor counts, but the prior unpaid equipment-estimate source excerpt remains present. Semantic quality remains unapproved.
+
+No gate, model default, version, frozen validation set or stable branch change. The new bounded recovery has not yet been exercised in fresh native inference. Greek synthesis latency, faithful bilingual meaning, remaining source access, broad ASR/speakers and whole-machine limits remain blockers. Avoid redundant manual hosted dispatch.

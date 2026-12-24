@@ -1,0 +1,48 @@
+{
+  "artifact_id": 15939408207,
+  "artifact_sha256": "d0a3a92b14aff69382369142aa18437ba2dafb81759be43500ba881994cb8b5e",
+  "requests": [
+    {
+      "request_sha256": "0b28762770d53c29c5cf6487436d9d30d28317950b45b7bbb9556b3b4e0eb0b2",
+      "timeout_seconds": 240,
+      "response_json": {
+        "model": "ministral-3:3b",
+        "created_at": "2026-12-05T15:32:14.26999706Z",
+        "message": {
+          "role": "assistant",
+          "content": "{\n  \"notes\": \"Ο Ευθύμης καταγράφει και ελέγχει 96 αρχεία, ανακαλύπτει 24 επιπλέον αντίγραφα, με αποτέλεσμα να υπολογιστούν 72 διαφορετικές φωτογραφίες. Οι αδειές δεν έχουν επιβεβαιωθεί για δημοσίευση. Τα αρχεία παραμένουν διαθέσιμα για έλεγχο.\",\n  \"chapter_title\": \"Οργάνωση και έλεγχος αρχείων φωτογραφιών για παρουσίαση\"\n\n}"
+        },
+        "done": true,
+        "done_reason": "stop",
+        "total_duration": 32085626325,
+        "load_duration": 3301847598,
+        "prompt_eval_count": 759,
+        "prompt_eval_cached_count": 0,
+        "prompt_eval_duration": 15930764000,
+        "eval_count": 125,
+        "eval_duration": 12841142000
+      }
+    },
+    {
+      "request_sha256": "e36e766f18430e7bda5d5a696821f3543ccd113bec2cd33a4dc3bf5e696298a9",
+      "timeout_seconds": 240,
+      "response_json": {
+        "model": "ministral-3:3b",
+        "created_at": "2026-12-05T15:32:42.454819237Z",
+        "message": {
+          "role": "assistant",
+          "content": "{\n  \"notes\": \"Συγκέντρωση άδειων χρήσης και επικοινωνίας προσώπων για 72 φωτογραφίες. Καταγραφή περιορισμών χρήσης και σκοπού κάθε άδειας. Αποφασίστηκε να καταγράφεται χωριστά τι επιτρέπεται για κάθε περίπτωση. Είχαν λείπει απαντήσεις για 72 φωτογραφίες, οπότε δεν μπορούσε να δηλωθεί έτοιμη η δημοσίευση. Μιχάλης θα ελέγχε την ποιότητα σαρώσεων και ζητούσε νέα σάρωση αν υπήρχαν ασαφείς πληροφορίες. Επεξεργασία φωτεινότητας δεν θα γ\",\n\n  \"chapter_title\": \"Αποφάσεις για άδειες και ποιότητα φωτογραφιών\"\n}"
+        },
+        "done": true,
+        "done_reason": "stop",
+        "total_duration": 28178272472,
+        "load_duration": 936692,
+        "prompt_eval_count": 752,
+        "prompt_eval_cached_count": 418,
+        "prompt_eval_duration": 7552734000,
+        "eval_count": 195,
+        "eval_duration": 20525563000
+      }
+    }
+  ]
+}

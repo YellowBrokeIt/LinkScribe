@@ -1,0 +1,16 @@
+# Greek compact summary: confirmed schedule in prose — 22 December 2026
+
+Exact parent: 644dd783f505b9ed3701c4b2534f266a6643ceb9. Release gates and latest continuation #7932914120 read. Independent QA run 50943881533 completed successfully; actual long Greek summary artifact 17500059796 (SHA-256 638e4bf535e4ca817f5f89d0ffc50a31f3ad40c34b1e7822eae9bbb6fbd30ac0) independently downloaded and checked. All six summary cases structurally passed; default translation 9 automatic passes, 3 reviews, no errors. These are not semantic approvals.
+
+Actual long Greek response (1214.062 s, 22 inference and 11 control requests) repeated the earlier semantic error: “Συνάντηση 3 Νοεμβρίου 17:30.” The existing exact-source key-point repair corrected its corresponding erroneous point but left the main prose wrong. The source confirms the reading room for a presentation, not a new meeting. The actual raw response and all source segments exactly match the regression fixture. Original generated summary 253 characters; corrected 316. The replacement is the same complete, unique source sentence already bound by the existing key-point repair. No model or prompt changes. The new prose projection is limited to one unqualified complete standalone sentence with the same date and time, a corroborating bad point, no competing source meeting mention on that date, no quotation or duplicate, and unchanged compact schema limits. Other summary sentences and points preserved.
+
+## Verification
+
+- Exact parent source archive artifact 17498053466 SHA-256 180b548dc481bf1ff11fbf4bae71faff47a181e1c51183167d730589967b7ee3, inner source archive SHA-256 1f4e40fa504bf0f6e4638d983634f1af038291ce9a6ea2c8a6a835fe5833abf7; production parent blob d22a0ac3178df34558b2121186acbe2f2f3323bb matches GitHub and captured source SHA-256.
+- Focused parent 33/35, candidate 35/35; 488 selected summary tests and 12 subtests passed. The previous positive point test now additionally requires the prose correction; its original point and validation checks remain.
+- Complete production summary pipeline replay against all 33 genuine captured requests/responses, including 11 unloads: initial replay failed because local thread setting omitted captured num_thread=4; corrected environment, exact parent and candidate payloads/timeouts 33/33 each. Parent reproduces entire saved summary, candidate differs only in the corrected prose sentence. No new native inference; no changed request. Source input unchanged.
+- Tested candidate blobs enhancements.py 221911893d02ef2efe9b92faeeb651985806b29b, tests/test_greek_confirmed_schedule_point.py e8b045c281db05beba3cef19328c96c29d54c8a4.
+
+## Limitations
+
+This narrow conservative source projection is not a general event classifier. Different wording, dates or fragmented evidence may evade it. The actual generated summary still omits critical consent qualifications, duplicate counts and volunteer distinctions in its prose; labelled source excerpts help but do not establish semantic quality. Provider access, acoustic timing, broader speaker accuracy and whole-machine resource qualification remain open. No release criteria weakened. Direct Git DNS unavailable; connector publication used. Version remains 0.3.0. No fresh native rerun dispatched for this output-only change.

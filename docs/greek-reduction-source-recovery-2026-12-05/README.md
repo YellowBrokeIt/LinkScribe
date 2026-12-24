@@ -1,0 +1,25 @@
+# Source-bound recovery of a rejected Greek reduction — 2026-12-05
+
+Parent: 498950571b4d854ba5b45a836fa0885bb16a0d39; feature/linkscribe-v03-reliability; draft PR #2. The version and release gates are unchanged.
+
+## Exact parent observation
+The independent QA run [47467648945](https://github.com/YellowBrokeIt/LinkScribe/actions/runs/47467648945) failed the summary job 145508740918. API Python 3.11/3.13, fresh Linux installation, real PyAV/Whisper upload, and the translation execution job passed; separate platform, browser and archive workflows also succeeded. Summary structural evaluation passed five of six cases. The long Greek archive case stopped after 391.521 seconds with a saved warning, "Ollama did not return complete compact summary reduction facts." The source transcript remained available. This is not a timeout.
+
+Actual summary artifact 15909474932 (outer ZIP SHA256 986f9afc24e6a96cca11109627b29cfc4c54225ff1c64d9984bc476b5d3a4837) contains the full observed requests, responses and logs. First compact reduction input was 1,105 UTF-8 bytes, SHA256 e605f4336c4e8c7e9ff8c4fdddbcec7ce0e9f9e880ba43fc2f80be829a1d8e4f. Its two generated facts measured 71 and 100 characters; both lost the explicitly selected €215 approved limit, and the second hit the suspicious length ceiling. Actual candidate source archive artifact 15910376015 had inner ZIP SHA256 68d9267f8e0c02403911d239b2cc8b1e3fc0987fa3396ddd7242d0261269478f; manifest and original blob identities match the exact parent. Direct git transport failed DNS in the local environment, so source and artifacts were acquired through authorized GitHub access.
+
+## Implementation
+Reject the actual cap-saturated generated facts exactly as before. On the narrow observed two-fact / one saturated fact failure only, allow a deterministic extractive fallback if every reduction input is uniquely bound to a complete, unquoted original map selection. Preserve all digit-bearing selections (digits in speech, not labels), keep whole source text and original order/speaker, optionally retain other whole notes if they fit. Limit to two selections and 199 characters total, require a strict UTF-8 reduction, and fail closed for absent/ambiguous provenance, invalid boundaries, quoted input, no numeric source evidence or an oversized set. No increased token, context, timeout or retry budget, no changes to model selection or original transcript. Failed generated facts are discarded, not relabeled as successful model output.
+
+The independent QA evaluator reconstructs the fallback from original observed source selections; it still rejects a changed, missing or substituted retained statement and retains raw model failure evidence. No gate/threshold or frozen corpus changed.
+
+## Local verification
+Selected parent suite plus 10 new focused controls: 978 passed (5.70s). Command from exact candidate source root:
+
+    python -m pytest -q tests/test_*translation*.py tests/test_*summary*.py tests/test_greek_compact_synthesis.py tests/test_spent_retry*.py tests/test_isolated_*.py tests/test_greek_reduction_source_recovery.py --disable-warnings
+
+Offline transport replay of all six actual parent summary cases at 4 threads: parent matched 40/40 observed request events, reproduced five stored results and the exact Greek failure. Candidate matched those same 40/40 events, preserved the five earlier results, and continued the Greek case into a distinct 367-byte subsequent reduction and 3,187-byte synthesis input (with synthetic responses for these unobserved phases and their cleanup; not new model inference). The actual rejected facts never enter synthesis; the €215 source limit, two confirmed / three interested volunteers, date, and original reservation qualification reach the final input. Independent source and synthesis reconstruction passed, including negative checks against removing or corrupting the fallback. No fresh model call was made.
+
+Tested blobs: enhancements.py e4caf46e5914ce59a28b3c3bcb489d5e43a308f9; tests/evaluate_summary_quality.py c84ccbd1e47b0e8e01130d711762e060aeb23590; tests/test_greek_reduction_source_recovery.py ebacb6d4f50739bce0226842466e947788ff369e. Release-gate blob b32d941725ec527e030baf0276b585168cb8ce22 remains unchanged. Full local collection attempted: 2,139 tests collected with one import error (yt_dlp unavailable); full local suite and actual model/runtime tests are not claimed.
+
+## Limitations and continuation
+This is a lossy reduction, prioritizing explicitly written numeric source notes over other evidence; it does not certify factual coverage, preserve every nonnumeric fact, or recognize all spelled-out numbers. The new fallback is deliberately narrow; a future different reducer failure may still produce a warning. Final Greek generation, actual semantic adequacy, translation fidelity, broader provider/acoustic/resource gates and fresh candidate runtime verification remain open. No manual redundant hosted run or release. Review subsequent actual artifacts before deciding further changes.
