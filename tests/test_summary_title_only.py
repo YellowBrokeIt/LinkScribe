@@ -38,7 +38,19 @@ def test_direct_prompt_distinguishes_heading_and_facts(monkeypatch):
     assert e.summarize_segments(deepcopy(SOURCE), 'el')['summary'] == summary
     assert len(calls) == 1
     assert 'διαφορετικές πλήρεις προτάσεις' in calls[0]['messages'][0]['content']
-    assert 'όχι μέσα στην περίληψη' in calls[0]['messages'][0]['content']
+    assert 'chapter_title: σύντομος ελληνικός τίτλος, όχι στην περίληψη.' in calls[0]['messages'][0]['content']
+
+
+@pytest.mark.parametrize('compact_quote', [False, True])
+def test_both_quote_prompt_variants_exclude_heading_from_summary(compact_quote):
+    prompt = e._greek_direct_indexed_prompt(5, 600, 700, has_speakers=False,
+                                           word_target=90, quoted_speech=True,
+                                           compact_quote=compact_quote)
+    assert 'διαφορετικές πλήρεις προτάσεις' in prompt
+    expected = ('chapter_title: σύντομος ελληνικός τίτλος, όχι στην περίληψη.'
+                if compact_quote else
+                'Στο chapter_title σύντομος ελληνικός τίτλος, όχι μέσα στην περίληψη.')
+    assert expected in prompt
 
 
 def test_short_statement_may_serve_as_both_fields(monkeypatch):
