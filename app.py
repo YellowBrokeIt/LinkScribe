@@ -1764,7 +1764,7 @@ def _write_batch_archive(batch_id: str, stream: BinaryIO) -> None:
         if stored is None:
             raise ReadableError("Batch not found in persistent history.")
         records: list[dict[str, Any]] = []
-        with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        with zipfile.ZipFile(_CheckedExportWriter(stream), "w", compression=zipfile.ZIP_DEFLATED) as archive:
             for index, item in enumerate(stored["jobs"], start=1):
                 journal_warnings = [item["journal_warning"]] if item.get("journal_warning") else []
                 try:

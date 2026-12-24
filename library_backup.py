@@ -199,6 +199,22 @@ def _decode_backup_text(raw: bytes) -> str:
         ) from exc
 
 
+class _CheckedBackupWriter:
+    """Reject short writes to the caller-owned ZIP destination."""
+
+    def __init__(self, stream: BinaryIO):
+        self._stream = stream
+
+    def write(self, data: bytes) -> int:
+        written = self._stream.write(data)
+        if written != len(data):
+            raise OSError("Incomplete backup write")
+        return written
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
+
+
 def write_backup(stream: BinaryIO) -> int:
     """Write a snapshot to an empty seekable stream owned by the caller."""
     digest = hashlib.sha256()
@@ -207,7 +223,7 @@ def write_backup(stream: BinaryIO) -> int:
     try:
         conn.text_factory = _decode_backup_text
         conn.execute("BEGIN")
-        with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zipout:
+        with zipfile.ZipFile(_CheckedBackupWriter(stream), "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zipout:
             with zipout.open("transcripts.json", "w") as member:
                 def write(chunk: bytes) -> None:
                     nonlocal size
