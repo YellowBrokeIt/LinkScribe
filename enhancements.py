@@ -5325,6 +5325,7 @@ def summarize_segments(segments: list[dict[str, Any]],
             source_turns = [part["text"] for part in chunks[0]]
             restored = _restore_greek_conditional_scope(source_turns, clean_sentences)
             restored = _restore_greek_financial_total_scope(source_turns, restored)
+            restored = _restore_greek_confirmed_pending_scope(source_turns, restored)
             response = (_project_greek_direct_indexed({**response, "sentences": restored})
                         if restored != clean_sentences else projected)
         else:
@@ -6699,6 +6700,72 @@ def _restore_greek_financial_total_scope(source_turns: list[str], sentences: lis
     addition = ("" if match["together"] else " μαζί") + " (" + binding["contrast"] + ")"
     end = match.end()
     restored[index] = restored[index][:end] + addition + restored[index][end:]
+    return restored
+
+
+def _restore_greek_confirmed_pending_scope(source_turns: list[str], sentences: list[str]) -> list[str]:
+    """Repair an explicitly separate pending item made part of a confirmed group.
+
+    Require a complete, unquoted source declaration and a later independent
+    confirmation that the same ordinal item will be added after the answer.
+    Only the erroneous relative clause is replaced; no count, noun, actor or
+    other generated proposition is inferred or rewritten. Ambiguous cases
+    remain for semantic review. The indexed projection revalidates all caps.
+    """
+    ordinals = {"δύο": "τρίτη", "τρεις": "τέταρτη", "τέσσερις": "πέμπτη"}
+    word = r"[α-ωάέήίόύώϊϋΐΰ]+"
+    declaration = re.compile(
+        rf"(?:Στην πραγματικότητα )?[Έέ]χουν επιβεβαιωθεί "
+        rf"(?P<count>δύο|τρεις|τέσσερις) (?P<noun>{word}), ενώ "
+        rf"(?P<separate>μία (?P<ordinal>τρίτη|τέταρτη|πέμπτη)) "
+        rf"περιμένει απάντηση από (?:τον|την|το) (?P<role>{word})\."
+    )
+    quotes = '«»“”„‟"‘’'
+    bindings = [(index, match) for index, turn in enumerate(source_turns)
+                if not any(ch in turn for ch in quotes)
+                for clause in re.split(r"(?<=[.!?;;])\s+", turn.strip())
+                if (match := declaration.fullmatch(clause)) is not None]
+    if len(bindings) != 1:
+        return sentences
+    source_index, binding = bindings[0]
+    if ordinals[binding["count"]] != binding["ordinal"]:
+        return sentences
+    # A later explicit action must refer to the same ordinal and respondent.
+    # Never bind an answer across different turns, quoted examples or roles.
+    ordinal, role = re.escape(binding["ordinal"]), re.escape(binding["role"])
+    later = re.compile(rf"Η {ordinal} θα προστεθεί μετά την απάντηση (?:του|της) {role}\.")
+    source_clauses = [(index, clause) for index, turn in enumerate(source_turns)
+                      for clause in re.split(r"(?<=[.!?;;])\s+", turn.strip())]
+    corroboration = [(index, clause) for index, clause in source_clauses
+                     if index > source_index and later.fullmatch(clause)
+                     and not any(ch in source_turns[index] for ch in quotes)]
+    if len(corroboration) != 1:
+        return sentences
+    # Refuse another explicit waiting-for-answer clause or later change in
+    # confirmation status. These checks are intentionally conservative, not
+    # a general discourse or coreference classifier.
+    for phrase in ("περιμένει απάντηση", "έχουν επιβεβαιωθεί", "θα προστεθεί μετά την απάντηση"):
+        if sum(len(re.findall(rf"\b{phrase}\b", turn.casefold())) for turn in source_turns) != 1:
+            return sentences
+    status = r"(?:επιβεβαιώθηκε|εγκρίθηκε|ακυρώθηκε|δεν εκκρεμεί)"
+    if any(re.search(rf"\b(?:{ordinal}\b.*\b{status}|{status}\b.*\b{ordinal})\b", clause.casefold())
+           for index, clause in source_clauses if index >= source_index):
+        return sentences
+    count, noun = re.escape(binding["count"]), re.escape(binding["noun"])
+    candidate = re.compile(
+        rf"^Επιβεβαιωμένες είναι {count} {noun}, "
+        rf"(?P<relative>μία από τις οποίες) περιμένει απάντηση από "
+        rf"(?:(?:τον|την|το) )?{role}(?=\.|, | και )"
+    )
+    matches = [(index, match) for index, sentence in enumerate(sentences)
+               if (match := candidate.match(sentence)) is not None
+               and sentence.endswith(".") and not any(ch in sentence for ch in quotes + "?;;")]
+    if len(matches) != 1 or sum(sentence.count("μία από τις οποίες") for sentence in sentences) != 1:
+        return sentences
+    index, match = matches[0]
+    restored = list(sentences)
+    start, end = match.span("relative")
+    restored[index] = restored[index][:start] + binding["separate"] + restored[index][end:]
     return restored
 
 
