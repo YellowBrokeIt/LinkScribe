@@ -8,6 +8,7 @@ import json
 import math
 import sqlite3
 import unicodedata
+import re
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -719,6 +720,12 @@ def _search_text_matches(value: str | None, term: str, search_key) -> int:
         return 1
     # Preserve exact literal matches (including explicitly entered newlines).
     # The additional view does not alter the stored text or preview.
+    if " " in term and term == " ".join(term.split()):
+        # Ordinary typed phrases also span tabs, nonbreaking spaces and
+        # repeated whitespace in imported or edited transcript text. Escape
+        # every word so punctuation remains literal; avoid copying the body.
+        pattern = r"\s+".join(re.escape(word) for word in term.split(" "))
+        return int(re.search(pattern, key) is not None)
     return int(" " in term and "\n" in key and term in key.replace("\n", " "))
 
 
