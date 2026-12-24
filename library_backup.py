@@ -376,6 +376,28 @@ def _read_bounded_zip_member(archive: zipfile.ZipFile, info: zipfile.ZipInfo,
         if (local_crc, compressed, expanded) != (info.CRC, info.compress_size, info.file_size):
             raise BackupError("Backup ZIP local and central member checksums or lengths disagree.")
 
+    else:
+        # Streaming ZIP writers place the CRC and sizes after the compressed
+        # bytes. Validate that record too, without reading into the following
+        # member or central directory. Its signature is optional.
+        name_size, extra_size = struct.unpack_from("<HH", header, 26)
+        descriptor_offset = info.header_offset + 30 + name_size + extra_size + info.compress_size
+        boundary = min((entry.header_offset for entry in archive.infolist()
+                        if entry.header_offset > info.header_offset),
+                       default=archive.start_dir)
+        boundary = min(boundary, archive.start_dir)
+        compressed, expanded = struct.unpack_from("<II", header, 18)
+        zip64 = (compressed == 0xFFFFFFFF or expanded == 0xFFFFFFFF
+                 or info.compress_size >= 0xFFFFFFFF or info.file_size >= 0xFFFFFFFF)
+        expected = struct.pack("<IQQ" if zip64 else "<III",
+                               info.CRC, info.compress_size, info.file_size)
+        archive_file.seek(descriptor_offset)
+        descriptor = archive_file.read(max(0, min(len(expected) + 4, boundary - descriptor_offset)))
+        if not (descriptor.startswith(expected)
+                or descriptor.startswith(b"PK\x07\x08" + expected)):
+            raise BackupError("Backup ZIP data descriptor disagrees with the central directory.")
+        archive_file.seek(info.header_offset + 30)
+
     if info.compress_type == zipfile.ZIP_STORED:
         if info.compress_size != info.file_size:
             raise BackupError("Stored ZIP member lengths do not match.")
