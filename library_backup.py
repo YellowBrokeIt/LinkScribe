@@ -569,6 +569,20 @@ def _staged_rows(staging: BinaryIO, count: int, expected_digest: str):
         raise BackupError("Could not read validated temporary backup data. No records were changed.") from exc
 
 
+def _check_backup_directory(archive_file):
+    """Bound central-directory parsing before ZipFile allocates entry objects."""
+    # Use the same CPython trailer reader as ZipFile, including ZIP64 and
+    # archive comments. Two entries can each have at most three 16-bit
+    # variable-length fields (filename, extra data, comment).
+    end = zipfile._EndRecData(archive_file)
+    if end is None:
+        raise zipfile.BadZipFile("Missing ZIP central directory")
+    if (end[zipfile._ECD_ENTRIES_TOTAL] != 2 or
+            end[zipfile._ECD_SIZE] > 2 * (46 + 3 * 65535)):
+        raise BackupError("Backup ZIP must contain only manifest.json and transcripts.json.")
+    archive_file.seek(0)
+
+
 def restore_backup_file(archive_file: BinaryIO) -> dict[str, int]:
     """Restore a seekable binary archive without copying or closing the input."""
     try:
@@ -577,7 +591,7 @@ def restore_backup_file(archive_file: BinaryIO) -> dict[str, int]:
             raise BackupTooLarge("Backup ZIP must be 50 MB or smaller.")
         if not size:
             raise BackupError("Backup ZIP must be 50 MB or smaller.")
-        archive_file.seek(0)
+        _check_backup_directory(archive_file)
         with zipfile.ZipFile(archive_file) as archive:
             files = archive.infolist()
             if (len(files) != 2 or {x.filename for x in files} != {"manifest.json", "transcripts.json"}
