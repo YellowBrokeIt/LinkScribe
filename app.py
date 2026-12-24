@@ -743,6 +743,10 @@ def _download_source_audio(job_id: str, source: Source) -> tuple[Path, str]:
         if len(candidate_paths) != 1:
             raise ReadableError("Multiple downloaded media files; cannot identify the requested audio safely.")
         audio_path = candidate_paths[0]
+        # The single-stream output template is audio.%(ext)s. A lone
+        # intermediate format fragment is not evidence of final media.
+        if audio_path.stem.casefold() != "audio":
+            raise ReadableError("The downloader did not produce the final audio filename.")
         media_info = audio_path.lstat()
         if (not stat.S_ISREG(media_info.st_mode) or
                 getattr(media_info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
