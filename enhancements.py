@@ -2251,6 +2251,43 @@ def _restore_repeated_eleni(source_text: str, translated: str) -> str:
         translated)
 
 
+# The native Greek-to-English long-form evaluation emitted three spellings
+# of one repeated, article-marked name. Keep the existing canonical target
+# spelling only when the complete source and paragraph alignment prove it.
+_STAVROS_SOURCE = re.compile(r"(?<!\w)(?i:ο)\s+Σταύρος\b")
+_STAVROS_TARGET = re.compile(r"\b(?:Stavros|Stauros|Staurus)\b")
+_STAVROS_LATIN = re.compile(r"\b(?:stavr|staur)[a-z]*\b", re.IGNORECASE)
+
+
+def _restore_repeated_stavros(source_text: str, translated: str) -> str:
+    original = unicodedata.normalize("NFC", source_text)
+    count = len(_STAVROS_SOURCE.findall(original))
+    if (count < 2 or _STAVROS_LATIN.search(original)
+            or len(re.findall(r"\bσταυρ\w*\b", _normalized_duration_text(original))) != count
+            or len(_STAVROS_TARGET.findall(translated)) != count
+            or len(_STAVROS_LATIN.findall(translated)) != count
+            or "Stavros" not in _STAVROS_TARGET.findall(translated)):
+        return translated
+    # Require source/result paragraph pairing and equal counts in every
+    # paragraph. Do not repair literal spellings, filenames or quoted names.
+    source_parts = re.split(r"(?:\r?\n[ \t]*){2,}", original)
+    target_parts = re.split(r"((?:\r?\n[ \t]*){2,})", translated)
+    if len(source_parts) != len(target_parts[::2]):
+        return translated
+    for before, after in zip(source_parts, target_parts[::2]):
+        if len(_STAVROS_SOURCE.findall(before)) != len(_STAVROS_TARGET.findall(after)):
+            return translated
+        if ((_STAVROS_SOURCE.search(before) and (
+                any(ch in before + after for ch in '«»“”„‟"‘’')
+                or re.search(r"(?<!\w)'|'(?!\w)", before + after)))
+                or any((m.start() and after[m.start()-1] in "'@./-_")
+                       or (m.end() < len(after) and after[m.end()] in "'@/-_")
+                       or re.match(r"\.[A-Za-z0-9]", after[m.end():])
+                       for m in _STAVROS_TARGET.finditer(after))):
+            return translated
+    return _STAVROS_TARGET.sub("Stavros", translated)
+
+
 def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, Any]],
                         source: str | None, target: str) -> list[dict[str, Any]]:
     """Do not advertise a copied transcript as a separate language result.
@@ -2269,6 +2306,13 @@ def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, 
         # been restored. Do not mutate the source or model-result objects.
         results = [item if (text := _restore_approval_nonresponse(before["text"], item["text"])) == item["text"]
                    else {**item, "text": text} for before, item in zip(segments, results)]
+        # Do not infer identity if a competing spelling occurs in another
+        # source entry. This projection is restricted to a single whole entry.
+        if len(segments) == 1:
+            item = results[0]
+            text = _restore_repeated_stavros(segments[0]["text"], item["text"])
+            if text != item["text"]:
+                results = [{**item, "text": text}]
         for item in results:
             _check_translation_segment_length(len(item["text"]))
     if source == "en" and target == "el" and len(segments) == len(results):

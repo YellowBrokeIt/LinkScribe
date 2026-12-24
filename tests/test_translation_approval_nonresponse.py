@@ -23,6 +23,11 @@ def corrected(text, name='Eleni'):
         'they would not consider silence as acceptance', f"they would not consider {name}'s silence as acceptance")
 
 
+def projected(text):
+    # The final projection also restores the independently source-bound name.
+    return corrected(text).replace('Stauros', 'Stavros').replace('Staurus', 'Stavros')
+
+
 def test_actual_full_replay_repairs_person_after_marker_restoration(monkeypatch):
     assert hashlib.sha256(SOURCE.encode()).hexdigest() == CAPTURE['source_sha256']
     assert hashlib.sha256(OBSERVED.encode()).hexdigest() == CAPTURE['projected_sha256']
@@ -30,7 +35,7 @@ def test_actual_full_replay_repairs_person_after_marker_restoration(monkeypatch)
     before = deepcopy(source)
     calls = install(monkeypatch, CAPTURE['replies'])
     result = ai.translate_segments(source, 'en', 'el')
-    assert source == before and result == [{**source[0], 'text': corrected(OBSERVED)}]
+    assert source == before and result == [{**source[0], 'text': projected(OBSERVED)}]
     assert len(calls) == 7
     assert '[[LSREF_A]]' in calls[-1]['messages'][-1]['content']
     assert '[[LSNAME_A]]' in calls[-1]['messages'][-1]['content']
@@ -41,7 +46,7 @@ def test_actual_full_replay_repairs_person_after_marker_restoration(monkeypatch)
 def test_actual_projection_preserves_other_bytes_and_inputs():
     source, result = segments(SOURCE), segments(OBSERVED)
     before = deepcopy((source, result))
-    assert ai._translation_result(source, result, 'el', 'en') == segments(corrected(OBSERVED))
+    assert ai._translation_result(source, result, 'el', 'en') == segments(projected(OBSERVED))
     assert (source, result) == before
     assert ai._restore_approval_nonresponse(CORE, corrected(BEFORE)) == corrected(BEFORE)
 
