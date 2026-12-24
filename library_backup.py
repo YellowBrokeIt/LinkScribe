@@ -343,6 +343,39 @@ def _read_bounded_zip_member(archive: zipfile.ZipFile, info: zipfile.ZipInfo,
     if flags != info.flag_bits or codec != info.compress_type:
         raise BackupError("Backup ZIP local and central member headers disagree.")
 
+    # With no data descriptor, the local header must carry the actual CRC
+    # and lengths. ZIP64 stores overflowing 32-bit lengths in a local extra
+    # field; forced ZIP64 is also valid for small ordinary backup members.
+    if not flags & 8:
+        local_crc, compressed, expanded = struct.unpack_from("<III", header, 14)
+        if compressed == 0xFFFFFFFF or expanded == 0xFFFFFFFF:
+            name_size, extra_size = struct.unpack_from("<HH", header, 26)
+            archive_file.seek(name_size, io.SEEK_CUR)
+            extra = archive_file.read(extra_size)
+            position = 0
+            while position + 4 <= len(extra):
+                tag, length = struct.unpack_from("<HH", extra, position)
+                position += 4
+                field = extra[position:position + length]
+                if len(field) != length:
+                    break
+                if tag == 1:
+                    needed = 8 * ((expanded == 0xFFFFFFFF) + (compressed == 0xFFFFFFFF))
+                    if len(field) < needed:
+                        break
+                    offset = 0
+                    if expanded == 0xFFFFFFFF:
+                        expanded, = struct.unpack_from("<Q", field, offset)
+                        offset += 8
+                    if compressed == 0xFFFFFFFF:
+                        compressed, = struct.unpack_from("<Q", field, offset)
+                    break
+                position += length
+            # The normal decoder below expects to start just after the fixed header.
+            archive_file.seek(info.header_offset + 30)
+        if (local_crc, compressed, expanded) != (info.CRC, info.compress_size, info.file_size):
+            raise BackupError("Backup ZIP local and central member checksums or lengths disagree.")
+
     if info.compress_type == zipfile.ZIP_STORED:
         if info.compress_size != info.file_size:
             raise BackupError("Stored ZIP member lengths do not match.")
