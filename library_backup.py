@@ -330,19 +330,9 @@ def restore_backup(archive_bytes: bytes) -> dict[str, int]:
 def _read_bounded_zip_member(archive: zipfile.ZipFile, info: zipfile.ZipInfo,
                              archive_file: BinaryIO) -> bytes:
     """Read exactly one complete, bounded ZIP member and verify its CRC."""
-    if info.compress_type == zipfile.ZIP_STORED:
-        if info.compress_size != info.file_size:
-            raise BackupError("Stored ZIP member lengths do not match.")
-        with archive.open(info) as member:
-            data = member.read(info.file_size + 1)
-        if len(data) != info.file_size or zlib.crc32(data) != info.CRC:
-            raise BackupError("Backup ZIP member length or checksum does not match.")
-        return data
-
     # Let the standard reader validate the local name, flags it supports,
     # and member overlap before accessing the raw compressed byte range.
-    # ZipExtFile can return a CRC-valid prefix even when DEFLATE never reached
-    # its end marker, or silently ignore bytes after the end marker.
+    # Check header agreement for both supported compression methods.
     with archive.open(info):
         pass
     archive_file.seek(info.header_offset)
@@ -352,6 +342,18 @@ def _read_bounded_zip_member(archive: zipfile.ZipFile, info: zipfile.ZipInfo,
     flags, codec = struct.unpack_from("<HH", header, 6)
     if flags != info.flag_bits or codec != info.compress_type:
         raise BackupError("Backup ZIP local and central member headers disagree.")
+
+    if info.compress_type == zipfile.ZIP_STORED:
+        if info.compress_size != info.file_size:
+            raise BackupError("Stored ZIP member lengths do not match.")
+        with archive.open(info) as member:
+            data = member.read(info.file_size + 1)
+        if len(data) != info.file_size or zlib.crc32(data) != info.CRC:
+            raise BackupError("Backup ZIP member length or checksum does not match.")
+        return data
+
+    # ZipExtFile can return a CRC-valid prefix even when DEFLATE never reached
+    # its end marker, or silently ignore bytes after the end marker.
     name_size, extra_size = struct.unpack_from("<HH", header, 26)
     archive_file.seek(name_size + extra_size, io.SEEK_CUR)
 
