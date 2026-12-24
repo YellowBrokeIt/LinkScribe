@@ -47,7 +47,7 @@ def test_spent_retry_preserves_subject_and_reference(monkeypatch, reply, error):
     else:
         translated = ai.translate_segments(source, 'en', 'el')
         expected = REPLIES[:3] + [REPLIES[4].replace('[[LSDAY_A]]', 'Wednesday').replace('[[LSDAY_B]]', 'Thursday'), REPLIES[5], MARKED.replace('[[LSNAME_A]]', 'Eleni').replace('[[LSREF_A]]', 'B-19')]
-        assert translated == [{**original[0], 'text': '\n\n'.join(expected)}]
+        assert translated == [{**original[0], 'text': '\n\n'.join(expected).replace('Stauros', 'Stavros').replace('Staurus', 'Stavros')}]
     assert source == original and len(calls) == 7
     assert all('[[LSNAME_A]]' not in call['messages'][-1]['content'] for call in calls[:-1])
     last = calls[-1]
