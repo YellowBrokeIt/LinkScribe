@@ -185,7 +185,9 @@ def open_browser(url: str) -> None:
         except OSError:
             print(f"Could not start the browser. Open {url} manually.", file=sys.stderr)
         return
-    browser = shutil.which("google-chrome") or shutil.which("xdg-open")
+    # macOS uses Launch Services to open the user's default browser.
+    browser = shutil.which("open") if sys.platform == "darwin" else None
+    browser = browser or shutil.which("google-chrome") or shutil.which("xdg-open")
     if not browser:
         print(f"No desktop browser launcher was found. Open {url} manually.", file=sys.stderr)
         return
