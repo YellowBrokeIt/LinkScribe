@@ -44,7 +44,7 @@ def test_indexed_direct_request_keeps_full_source_and_protocol(monkeypatch, spea
     assert system == e._greek_direct_indexed_prompt(
         5, source_length * 3 // 5,
         source_length * 3 // 4, has_speakers=speakers,
-        word_target=len(' '.join(part['text'] for part in source).split()) * 3 // 5, quoted_speech=True)
+        word_target=len(' '.join(part['text'] for part in source).split()) * 3 // 5, quoted_speech=True, compact_quote=True)
     assert 'τελικές αποφάσεις, διορθώσεις, όροι και εκκρεμείς ενέργειες' in system
     assert len(system.encode('utf-8')) <= 1800
     assert source == before
@@ -163,3 +163,54 @@ def test_quotation_prompt_budget(length, speakers):
     assert f'ανώτατο όριο {limit} συνολικά' in prompt
     assert 'Ξεχώρισε παράθεση από απόφαση' in prompt
     assert ('Οι ετικέτες ομιλητών είναι επισημάνσεις' in prompt) is speakers
+
+
+def test_actual_compact_quote_token_exhaustion_remains_fail_closed(monkeypatch):
+    # Native 63285f8 artifact 17717133985, summary-el-quotation-and-correction.
+    # This is the captured response content, including its incomplete JSON tail.
+    import hashlib
+    raw = '''{
+  "sentences": [
+    "Η Αμαλία διαβάζει παλιό δείγμα ανακοίνωσης που προτείνει να σβηθούν οι προηγούμενες σημειώσεις και να γραφτεί ότι ακυρώθηκαν όλες οι συναντήσεις, επισημαίνοντας ότι αυτό είναι κείμενο για σχολιασμό και δεν περιγράφει πραγματική κατάσταση.",
+    "Επιβεβαιωμένες είναι δύο συναντήσεις, μία από τις οποίες θα γίνει στην αίθουσα Β, ενώ μία τρίτη περιμένει απάντηση από τον εισηγητή. Μια παλιότερη αφίσα έγραφε αίθουσα Α, αλλά η αφίσα διορθώθηκε.",
+    "Ο Θωμάς ρωτά αν η εκκρεμής συνάντηση θα μεταφερθεί στο διαδίκτυο, ενώ η Αμαλία απαντά ότι αυτό δεν έχει αποφασιστεί και δεν πρέπει να παρουσιαστεί η ερώτηση ως ανακοίνωση διαδικτυακής συνάντησης.",
+    "Η τελική απόφαση είναι να δημοσιευτεί μόνο το πρόγραμμα των δύο επιβεβαιωμένων συναντήσεων με τη σωστή αίθουσα Β, ενώ η τρίτη θα προστεθεί μετά την απάντηση του εισηγητή. Καμία από τις δύο επιβεβαιωμένες δεν ακυρώθηκε."
+  ],
+  "key_points": [
+    1,
+    2,
+    3,
+''' + '   '
+    assert hashlib.sha256(raw.encode()).hexdigest() == '0d344398c449b920aa32cf9dcba8326a3dfbd4530c41765dc9f3a8143abce974'
+    corpus = json.loads((Path(__file__).parent / 'fixtures/summary_quality_cases.json').read_text(encoding='utf-8'))
+    source = deepcopy(next(c for c in corpus['cases'] if c['id'] == 'summary-el-quotation-and-correction')['segments'])
+    before, calls = deepcopy(source), []
+    with pytest.raises(e.EnhancementError, match='response limit'):
+        run_summary(monkeypatch, 'el', source, lambda *_: {
+            'done': True, 'done_reason': 'length', 'eval_count': 768,
+            'message': {'content': raw}}, calls)
+    assert source == before and [c['phase'] for c in calls] == ['direct', 'unload']
+    request = calls[0]['request']
+    system = request['messages'][0]['content']
+    assert 'σύνοψε το παράθεμα, κράτα ουσιώδεις λέξεις' in system
+    assert 'Σύνδεσε διορθώσεις με τελικά στοιχεία στην ίδια πρόταση, όχι ανά παράγραφο' in system
+    assert len(system.encode()) <= 1800
+    assert request['messages'][1]['content'] == e._summary_excerpt(e._summary_source_chunks(source, source_language='el')[0])
+    assert request['format'] == e._greek_direct_indexed_schema(5)
+    assert request['options']['num_predict'] == 768 and calls[0]['timeout_seconds'] == 240
+
+
+@pytest.mark.parametrize('length', [600, 859, 1000])
+@pytest.mark.parametrize('speakers', [False, True])
+def test_compact_quote_prompt_preserves_conditional_and_unquoted_routes(length, speakers):
+    target, limit = length * 3 // 5, length * 3 // 4
+    args = dict(has_speakers=speakers, word_target=target // 6)
+    compact = e._greek_direct_indexed_prompt(5, target, limit, **args,
+                                            quoted_speech=True, compact_quote=True)
+    assert len(compact.encode()) <= 1800
+    assert f'ανώτατο όριο {limit} συνολικά' in compact
+    assert 'σύνοψε το παράθεμα, κράτα ουσιώδεις λέξεις' in compact
+    assert 'καταγραφή, δημοσίευση, χρήση, κοινοποίηση' in compact
+    assert ('Οι ετικέτες ομιλητών είναι επισημάνσεις' in compact) is speakers
+    for flags in ({'quoted_speech': False}, {'quoted_speech': True, 'conditional_postponement': True}):
+        assert e._greek_direct_indexed_prompt(5, target, limit, **args, **flags, compact_quote=True) == e._greek_direct_indexed_prompt(5, target, limit, **args, **flags)
