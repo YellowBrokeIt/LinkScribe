@@ -200,12 +200,16 @@ def _decode_backup_text(raw: bytes) -> str:
 
 
 class _CheckedBackupWriter:
-    """Reject short writes to the caller-owned ZIP destination."""
+    """Reject short writes and cap the caller-owned ZIP destination."""
 
     def __init__(self, stream: BinaryIO):
         self._stream = stream
 
     def write(self, data: bytes) -> int:
+        # ZIP writers seek backwards to patch local headers. Bound the end
+        # offset of each write, not the cumulative bytes written.
+        if self._stream.tell() + len(data) > MAX_ARCHIVE_BYTES:
+            raise BackupError("Library backup exceeds the 50 MB restore limit; use the local SQLite backup procedure.")
         written = self._stream.write(data)
         if written != len(data):
             raise OSError("Incomplete backup write")

@@ -1,0 +1,11 @@
+# Enforce the browser backup archive size during writes — 24 December 2026
+
+Parent: 3b0448bf2bdbcc85de0bade314cf29d9ed88e30f; draft PR #2 head c7d4f84478a0a70a7ed22924048cf0a30544b9f7. Read release-gate requirements and continuation comment 8045362119. Parent is 19 commits ahead of draft, zero behind.
+
+The existing 50 MiB compressed archive limit was enforced only after ZIP construction. The temporary destination could exceed the restore limit before a request was rejected. The writer now checks the prospective end offset before each write, allowing backwards ZIP header patches within the bound. The existing final size check, 100 MiB JSON cap, short-write detection, record validators, and HTTP 413 error mapping remain unchanged. No successful archive format or accepted size changes.
+
+Local exact-class extraction matched the parent source (library_backup.py blob 3115e3977058ef2a92ee6bdd0e88dcb3fd92ad52). Seven regression controls exercised actual temporary files and Python ZIP streams: parent 3 passed/4 failed; candidate 7 passed. Stored/DEFLATE ZIPs at the exact final size are byte-identical to the ordinary writer and CRC-valid; bilingual text roundtrips. The test module blob expected 6e9f17c8c3d6a4232d8073fb79d8470114cfb16b. Extracted candidate class SHA256 bca33030b90cd79179724ebd0e205f8b2f83e790782ff2f4b829dcaff636b11e.
+
+Separate real-cap experiment streamed 60 MiB deterministic incompressible synthetic bytes through DEFLATE into a temporary file. Parent writer completed with 62,933,885 bytes in 2.219 s; candidate rejected before exceeding the cap, with 51,395,532 bytes in 1.771 s. The parent production function would reject after writing; this benchmark isolates the writer, not the full HTTP endpoint or a valid 60 MiB transcript JSON. Single execution per variant, not general performance qualification.
+
+Direct git DNS failed; AV, Faster Whisper and yt-dlp unavailable locally. Existing job 159211952554 log retrieval returned BlobNotFound/404 again (21:19:13Z). Public Actions status operational as of 24 December; repository-specific recovery unverified. No hosted rerun dispatched for this change. Full backup/restore API and browser, native inference, provider access, semantic/speaker accuracy and whole-machine acceptance gates remain open. No release criteria weakened or closed; version unchanged.
