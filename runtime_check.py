@@ -7,6 +7,7 @@ See https://nodejs.org/en/blog/vulnerability/october-2026-security-releases
 """
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -46,13 +47,15 @@ def node_version_supported(version: tuple[int, int, int]) -> bool:
     return minimum is not None and version >= minimum
 
 
-def runtime_details() -> dict[str, Any]:
-    """Report the preferred supported runtime and detected versions for /health."""
+def _runtime_selection() -> tuple[dict[str, Any], str | None]:
+    """Return the public diagnostic and the exact executable checked for dispatch."""
     detected: dict[str, str] = {}
     for name in ("deno", "node"):
         executable = shutil.which(name)
         if executable is None:
             continue
+        # Pin relative PATH entries before the version check and downstream use.
+        executable = os.path.abspath(executable)
         version = _version_output(name, executable)
         detected[name] = ".".join(map(str, version)) if version is not None else "unreadable version"
         supported = (version is not None and
@@ -61,21 +64,24 @@ def runtime_details() -> dict[str, Any]:
         if supported:
             return {"runtime": name, "version": detected[name], "supported": True,
                     "note": "Deno preferred" if name == "deno" else "Node.js security-patched fallback",
-                    "detected": detected}
+                    "detected": detected}, executable
     requirements = ", ".join(f"Node.js {'.'.join(map(str, v))}+ ({major}.x)" for major, v in MINIMUM_PATCHED_NODE.items())
     return {"runtime": None, "version": None, "supported": False,
             "note": f"Install Deno 2.3+ (recommended) or a security-patched Node.js: {requirements}. "
                     f"See {NODE_ADVISORY}",
-            "detected": detected}
+            "detected": detected}, None
+
+
+def runtime_details() -> dict[str, Any]:
+    """Report runtime availability without exposing local executable paths."""
+    details, _ = _runtime_selection()
+    return details
 
 
 def yt_dlp_js_options() -> dict[str, Any]:
     """Permit a checked runtime and disable defaults when none is supported."""
-    chosen = runtime_details()
-    if chosen["runtime"] == "node":
-        return {"js_runtimes": {"node": {}}}
-    if chosen["runtime"] == "deno":
-        return {}
-    # Omitting the option enables yt-dlp's default Deno runtime, including a
-    # Deno installation we just rejected. An explicit empty map disables it.
+    chosen, executable = _runtime_selection()
+    if executable is not None:
+        return {"js_runtimes": {chosen["runtime"]: {"path": executable}}}
+    # Never allow the downloader to discover an unchecked default runtime.
     return {"js_runtimes": {}}

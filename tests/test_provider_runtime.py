@@ -484,19 +484,22 @@ def test_owned_nonspeech_fixture_has_bounded_duration_and_reproducible_pcm(kind)
 def test_rejected_runtimes_are_not_reenabled_by_downloader_defaults(monkeypatch, detected):
     # Omitting js_runtimes lets yt-dlp re-enable Deno, even after our check
     # rejected it. Pass the real options to the real downloader (no network).
-    monkeypatch.setattr(runtime_check, "runtime_details", lambda: {
+    monkeypatch.setattr(runtime_check, "_runtime_selection", lambda: ({
         "runtime": None, "supported": False, "detected": detected,
-    })
+    }, None))
     with yt_dlp.YoutubeDL({"quiet": True, **runtime_check.yt_dlp_js_options()}) as downloader:
         assert downloader.params["js_runtimes"] == {}
 
 
-def test_security_patched_node_fallback_does_not_enable_other_runtimes(monkeypatch):
-    monkeypatch.setattr(runtime_check, "runtime_details", lambda: {
-        "runtime": "node", "supported": True, "version": "24.22.1",
-    })
+@pytest.mark.parametrize("runtime,version", [("node", "24.22.1"), ("deno", "2.3.0")])
+def test_checked_runtime_does_not_enable_other_runtimes(monkeypatch, tmp_path, runtime, version):
+    path = str(tmp_path / "runtime with spaces" / runtime)
+    monkeypatch.setattr(runtime_check, "_runtime_selection", lambda: ({
+        "runtime": runtime, "supported": True, "version": version,
+    }, path))
     with yt_dlp.YoutubeDL({"quiet": True, **runtime_check.yt_dlp_js_options()}) as downloader:
-        assert set(downloader.params["js_runtimes"]) == {"node"}
+        assert set(downloader.params["js_runtimes"]) == {runtime}
+        assert downloader.params["js_runtimes"][runtime]["path"] == path
 
 
 @pytest.mark.parametrize("setting", [None, "1", "0", "true", ""])
