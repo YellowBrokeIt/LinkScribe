@@ -610,17 +610,22 @@ def restore_backup_file(archive_file: BinaryIO) -> dict[str, int]:
             if payload_info.file_size > MAX_JSON_BYTES:
                 raise BackupError("Backup transcript data exceeds 100 MB.")
             manifest = _load_json(_read_bounded_zip_member(archive, manifest_info, archive_file))
+            # Reject an impossible manifest before expanding up to 100 MiB
+            # of transcript data. The digest itself is still checked below.
+            if (not isinstance(manifest, dict) or manifest.get("format") != FORMAT or
+                    type(manifest.get("version")) is not int or manifest["version"] not in SUPPORTED_VERSIONS or
+                    type(manifest.get("records")) is not int or manifest["records"] < 0 or
+                    not isinstance(manifest.get("sha256"), str) or
+                    not re.fullmatch(r"[a-f0-9]{64}", manifest["sha256"])):
+                raise BackupError("Backup format or checksum is invalid.")
+            if manifest["records"] > MAX_RECORDS:
+                raise BackupError("Backup contains too many records.")
             payload = _read_bounded_zip_member(archive, payload_info, archive_file)
     except (zipfile.BadZipFile, EOFError, OSError, RuntimeError, NotImplementedError,
             UnicodeDecodeError, zlib.error) as exc:
         raise BackupError("Invalid or damaged LinkScribe backup ZIP.") from exc
-    if (not isinstance(manifest, dict) or manifest.get("format") != FORMAT or
-            type(manifest.get("version")) is not int or manifest["version"] not in SUPPORTED_VERSIONS or
-            type(manifest.get("records")) is not int or
-            hashlib.sha256(payload).hexdigest() != manifest.get("sha256")):
+    if hashlib.sha256(payload).hexdigest() != manifest["sha256"]:
         raise BackupError("Backup format or checksum is invalid.")
-    if manifest["records"] > MAX_RECORDS:
-        raise BackupError("Backup contains too many records.")
     try:
         text = payload.decode(json.detect_encoding(payload), "surrogatepass")
     except UnicodeError as exc:
