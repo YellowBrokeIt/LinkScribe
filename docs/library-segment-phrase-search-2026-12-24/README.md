@@ -1,0 +1,11 @@
+# Library phrase search across ASR segment boundaries — 24 December 2026
+
+Parent: 53dd51df7eaee35e54d4be3afe1f44a7d8746c5b; draft PR #2 head c7d4f84478a0a70a7ed22924048cf0a30544b9f7; prior continuation #8035916698. The isolated parent is 13 commits ahead and zero behind draft.
+
+Actual SQLite regression: the plain-text projection joins segments with newlines, so a normal space-separated phrase spanning adjacent segments was invisible in source and saved English/Greek translations. Preserve the existing literal Unicode search first, then allow an ordinary space to match a segment newline in the transcript body only. Titles, previews, stored records, punctuation, Greek tonos rules and per-language translation validation remain unchanged; no cross-target or speaker-label matches introduced. No migration needed.
+
+Python pytest on the extracted production search path, real SQLite database files (UTF-8, UTF-16le and UTF-16be) and extracted existing validators: parent 3 passed / 21 failed; candidate 24/24 passed. All twelve existing Unicode literal-search tests also passed (36 total). Tests cover equal-timestamp seek pagination, accented and decomposed Greek, unaccented Greek, English, exact original newline queries, literal punctuation, no title or target-boundary flattening, damaged cache recovery, and a healthy target in a damaged bilingual record; snapshots unchanged. Parent and candidate search sections match Git blob hashes 19d2bb50d3682c083724bf706a381667a99aeb35 and e156cde355f603142ea24aaba89f0486a92daa8f. New test blob f44f4d29e9c18c73dd3db67d8538f01b6fadb6c2; existing Unicode test 0dde43f4c1fe84d8d0d2a9922865f36bdd1fd9dd. Local harness is not a full app import, browser, native inference or full resource measurement.
+
+Direct Git DNS still unavailable; AV, Faster Whisper and yt-dlp absent locally. Exact draft-head push runs 51499765913, 51499765877, 51499765900 and 51499765927 still completed/failure; GitHub public status reports no incidents on 24 December, which does not establish repository recovery. No redundant hosted retry.
+
+Version 0.3.0; no acceptance requirement weakened or gate closed. Full integrated application, fresh native inference, provider access, semantic/speaker accuracy and whole-machine resource qualification remain open.

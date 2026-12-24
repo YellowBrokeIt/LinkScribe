@@ -710,6 +710,18 @@ def _greek_unaccented_search_key(value: str | None) -> str | None:
     return key
 
 
+def _search_text_matches(value: str | None, term: str, search_key) -> int:
+    """Treat an ASR segment separator as a space for ordinary phrase search."""
+    key = search_key(value)
+    if key is None:
+        return 0
+    if term in key:
+        return 1
+    # Preserve exact literal matches (including explicitly entered newlines).
+    # The additional view does not alter the stored text or preview.
+    return int(" " in term and "\n" in key and term in key.replace("\n", " "))
+
+
 def _saved_translation_matches(raw_source: bytes, raw_translations: bytes,
                                term: str, search_key) -> int:
     """Search only the same structurally admitted translations as the editor."""
@@ -729,7 +741,7 @@ def _saved_translation_matches(raw_source: bytes, raw_translations: bytes,
         translations = _recover_saved_translation(raw_translations, segments)
     # Never match serialized keys, speaker metadata or a phrase spanning
     # two different target languages. Do not repair or mutate the saved row.
-    return int(any(term in search_key(_plain(items)) for items in translations.values()))
+    return int(any(_search_text_matches(_plain(items), term, search_key) for items in translations.values()))
 
 
 def list_page(query: str = "", limit: int = 50, *, before: tuple[float, str] | None = None) -> dict[str, Any]:
@@ -762,16 +774,18 @@ def list_page(query: str = "", limit: int = 50, *, before: tuple[float, str] | N
                     and any(letter in _GREEK_SEARCH_LETTERS for letter in term)):
                 search_key = _greek_unaccented_search_key
             connection.create_function("linkscribe_search_key", 1, search_key, deterministic=True)
+            connection.create_function("linkscribe_source_matches", 1,
+                lambda value: _search_text_matches(value, term, search_key), deterministic=True)
             connection.create_function("linkscribe_translation_matches", 2,
                 lambda raw_source, raw_translations: _saved_translation_matches(
                     raw_source, raw_translations, term, search_key), deterministic=True)
             # CASE short-circuits translation decoding when the original title
             # or text matches, preserving the cheap original-search route.
             clauses.append(f"(CASE WHEN instr(linkscribe_search_key({title}), ?) > 0 "
-                           f"OR instr(linkscribe_search_key({plain}), ?) > 0 THEN 1 "
+                           f"OR linkscribe_source_matches({plain}) = 1 THEN 1 "
                            "ELSE linkscribe_translation_matches(CAST(segments AS BLOB), "
                            "CAST(translations AS BLOB)) END = 1)")
-            parameters.extend((term, term))
+            parameters.append(term)
         created = _timestamp_sql("created_at")
         updated = _timestamp_sql("updated_at")
         # -1 is only a seek key: all admissible creation times are >= 0.
