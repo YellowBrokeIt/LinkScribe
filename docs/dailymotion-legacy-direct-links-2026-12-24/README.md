@@ -1,0 +1,11 @@
+# Legacy direct Dailymotion watch links — 24 December 2026
+
+Parent: 252553ae326f4063e91513006efc1d1f09fb311f (isolated chain, 17 commits ahead and zero behind draft c7d4f84478a0a70a7ed22924048cf0a30544b9f7). Read V1-RELEASE-GATES.md and PR continuation 8042503483.
+
+The exact parent parser rejected five ordinary direct watch aliases with the historical `xID_title-slug` syntax. Two historical regression inputs are documented in the [upstream youtube-dl Dailymotion extractor](https://github.com/ytdl-org/youtube-dl/blob/master/youtube_dl/extractor/dailymotion.py); the [current Dailymotion API documentation](https://developers.dailymotion.com/docs/collect-your-video-ids) distinguishes x-prefixed ordinary IDs and k-prefixed private IDs. These references document URL syntax, not present availability or permission. No media downloaded from these examples.
+
+Candidate: canonicalize only the narrow ASCII title suffix on an x-prefixed ID at the already allowed direct watch host/path; never forward suffix, query, credentials or new hosts. Existing provider routes, consent, extraction, limits, and access checks unchanged. No new embed or private-ID alias. Canonical and short URL identity matches the legacy form. This does not resolve provider denial or add a new acquisition route.
+
+Local actual full sources.py module: parent Git blob 112cf74b379f51b4a0ff13dec1abab0a05c0e0ba; new tests parent **19 passed, 5 failed** (ValueError in parse_source); candidate **24 passed**. Combined with unchanged exact tests/test_source_path_slashes.py (0771a197b1cc8801da580fdacc2b439fee809bd9) and tests/test_source_link_identity.py (f23de1a9d15e94d6e9bc38416b34c19071352c87): **62 passed**. Tested candidate blob d428d26c85458bc0dcd76f8685eaa6435d38c1f7, test blob 49fec46f7f2f6c14d133c2673b028e2f333797cc. Ran pytest locally using each source directory on PYTHONPATH. No application, provider, batch execution, native inference or full suite claimed.
+
+Direct Git DNS unavailable; AV/Faster Whisper/yt-dlp absent. Actual existing Ubuntu job 159211952554 log retrieval again returned BlobNotFound/404; public status operational but repository execution recovery unverified. No redundant hosted retry. All release gates retain their previous status; version remains 0.3.0.

@@ -82,6 +82,13 @@ def parse_source(raw: str) -> Source:
             return Source("vimeo", video_id, canonical_url)
     if host in {"dailymotion.com", "www.dailymotion.com", "dai.ly"}:
         video_id = parts[0] if host == "dai.ly" and len(parts) == 1 else (parts[1] if len(parts) == 2 and parts[0] == "video" else "")
+        # Historical direct watch URLs append a descriptive ASCII title slug
+        # after an x-prefixed video ID. Only that existing watch route gains
+        # the alias; never reinterpret an embed, private ID or arbitrary path.
+        if host in {"dailymotion.com", "www.dailymotion.com"}:
+            legacy = re.fullmatch(r"(x[A-Za-z0-9]{3,29})_[A-Za-z0-9][A-Za-z0-9_-]*", video_id)
+            if legacy:
+                video_id = legacy.group(1)
         if DAILYMOTION_ID_RE.fullmatch(video_id):
             return Source("dailymotion", video_id, f"https://www.dailymotion.com/video/{video_id}")
     raise ValueError("Only individual YouTube, Vimeo and Dailymotion video links are supported. Playlists, private links and arbitrary URLs are not accepted.")
