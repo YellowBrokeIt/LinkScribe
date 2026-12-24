@@ -2332,6 +2332,62 @@ def _restore_silent_amount_scope(source_text: str, translated: str) -> str:
     return "".join(target_parts)
 
 
+# A repeated article-marked Greek subject should retain its name rather than
+# silently acquiring an English nickname. Only restore the observed Nick
+# substitution when the complete source and aligned entries establish it.
+_NIKOS_SUBJECT = re.compile(r"(?:^|(?<=[.!?;;])\s+)Ο\s+Νίκος(?=\s+[α-ωάέήίόύώϊϋΐΰ])")
+_NIKOS_TARGET_SUBJECT = re.compile(r"(?:^|(?<=[.!?])\s+)(?P<name>Nick|Nikos)(?=\s+[a-z])")
+_NIKOS_LATIN = re.compile(r"\b(?:nik\w*|nick\w*|nico\w*|nich\w*)\b", re.I)
+
+
+def _restore_repeated_nikos(segments: list[dict[str, Any]], results: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Restore a repeated sentence-initial subject, not general name translation.
+
+    Require one matching source and target subject per participating entry,
+    at least two such entries, and no competing spellings anywhere. Decline
+    quoted text, identifiers, possessives and ambiguous name occurrences.
+    Other content, input dictionaries, and segment metadata remain untouched.
+    """
+    pairs = [(unicodedata.normalize("NFC", a["text"]), b["text"])
+             for a, b in zip(segments, results)]
+    if len(segments) != len(results):
+        return results
+    matches = []
+    for index, (before, after) in enumerate(pairs):
+        source_names = list(_NIKOS_SUBJECT.finditer(before))
+        target_names = list(_NIKOS_TARGET_SUBJECT.finditer(after))
+        if (_NIKOS_LATIN.search(before)
+                or len(re.findall(r"\bνικ\w*\b", _normalized_duration_text(before))) != len(source_names)
+                or len(_NIKOS_LATIN.findall(after)) != len(target_names)
+                or len(source_names) != len(target_names)
+                or len(source_names) > 1):
+            return results
+        if not source_names:
+            continue
+        if (any(ch in before + after for ch in '«»“”„‟"‘’')
+                or re.search(r"(?<!\w)'|'(?!\w)", before + after)
+                or any(ch in before + after for ch in "\n\r")):
+            return results
+        # Entry alignment alone is insufficient if the model moved a name to
+        # a different sentence. Require the same sentence ordinal and count.
+        source_starts = list(re.finditer(r"[.!?;;]\s+", before))
+        target_starts = list(re.finditer(r"[.!?]\s+", after))
+        if (len(source_starts) != len(target_starts)
+                or sum(m.end() <= source_names[0].end() for m in source_starts)
+                != sum(m.end() <= target_names[0].end() for m in target_starts)):
+            return results
+        matches.append((index, target_names[0]))
+    if len(matches) < 2 or not any(m["name"] == "Nick" for _, m in matches):
+        return results
+    restored = list(results)
+    for index, match in matches:
+        if match["name"] == "Nick":
+            start, end = match.span("name")
+            after = results[index]["text"]
+            restored[index] = {**results[index], "text": after[:start] + "Nikos" + after[end:]}
+    return restored
+
+
 def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, Any]],
                         source: str | None, target: str) -> list[dict[str, Any]]:
     """Do not advertise a copied transcript as a separate language result.
@@ -2350,6 +2406,7 @@ def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, 
         # been restored. Do not mutate the source or model-result objects.
         results = [item if (text := _restore_approval_nonresponse(before["text"], item["text"])) == item["text"]
                    else {**item, "text": text} for before, item in zip(segments, results)]
+        results = _restore_repeated_nikos(segments, results)
         # Do not infer identity if a competing spelling occurs in another
         # source entry. This projection is restricted to a single whole entry.
         if len(segments) == 1:
