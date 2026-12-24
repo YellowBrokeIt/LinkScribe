@@ -75,7 +75,11 @@ def test_synthetic_battery_retry_keeps_metadata(monkeypatch):
     calls = install(monkeypatch, [[BATTERY_COPY], [corrected]])
     original = segments(BATTERY_SOURCE)
     unchanged = deepcopy(original)
-    assert ai.translate_segments(original, "el", "en") == segments(corrected)
+    # The independent final projection also restores the recorded amount scope.
+    expected = corrected.replace("οι δύο ποσόι δεν θα πρέπει να συνδυαστούν ακίνδυνα με το άλλο",
+                                 "κανένα από τα δύο ποσά δεν πρέπει να συνδυαστεί σιωπηρά με το άλλο")
+    assert expected != corrected
+    assert ai.translate_segments(original, "el", "en") == segments(expected)
     assert original == unchanged and len(calls) == 2
 
 

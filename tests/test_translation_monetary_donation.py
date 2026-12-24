@@ -70,5 +70,9 @@ def test_synthetic_corrected_term_keeps_metadata(monkeypatch):
     corrected = BAD.replace("Ένα αποκλειστικό πρόσθετο ήτα", "Μια ξεχωριστή δωρεά ήταν").replace("το πρόσθετο", "η δωρεά").replace("ένας χαρτοφυλάκιος", "μια χρέωση")
     calls = install(monkeypatch, [[COPY], [corrected]])
     original = segments(SOURCE)
-    assert ai.translate_segments(original, "el", "en") == segments(corrected)
+    # The independent final projection also restores the recorded amount scope.
+    expected = corrected.replace("οι δύο ποσόι δεν θα πρέπει να συνδυαστούν ακίνδυνα με το άλλο",
+                                 "κανένα από τα δύο ποσά δεν πρέπει να συνδυαστεί σιωπηρά με το άλλο")
+    assert expected != corrected
+    assert ai.translate_segments(original, "el", "en") == segments(expected)
     assert len(calls) == 2

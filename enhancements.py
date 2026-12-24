@@ -2288,6 +2288,50 @@ def _restore_repeated_stavros(source_text: str, translated: str) -> str:
     return _STAVROS_TARGET.sub("Stavros", translated)
 
 
+# Do not turn a ban on silent financial aggregation into a ban on safe
+# aggregation. The source must explicitly bind both amounts and the other
+# amount in a complete clause; this is not a general adverb translator.
+_SILENT_AMOUNT_SOURCE = re.compile(
+    r"(?:^|(?<=[,.!?;:])\s+(?:and\s+)?)(?P<clause>neither (?:amount|of the two amounts) "
+    r"should be silently combined with the other)(?=[.!;])", re.IGNORECASE)
+_SILENT_AMOUNT_TARGET = re.compile(
+    r"(?:^|(?<=[,.!?;·])\s+(?:και\s+)?)(?P<clause>(?:οι δύο (?:ποσά|ποσόι)|τα δύο ποσά) "
+    r"δεν (?:θα )?πρέπει να συνδυαστούν ακίνδυνα με το άλλο)(?=[.!;·])", re.IGNORECASE)
+
+
+def _restore_silent_amount_scope(source_text: str, translated: str) -> str:
+    """Repair the observed safely/silently substitution in a bound amount clause.
+
+    Require unique corresponding clauses in the same aligned paragraph. Do
+    not change quoted wording, competing safety/aggregation statements, or
+    other grammatical defects. Preserve all separators and surrounding text.
+    """
+    source_parts = re.split(r"(?:\r?\n[ \t]*){2,}", source_text)
+    target_parts = re.split(r"((?:\r?\n[ \t]*){2,})", translated)
+    if len(source_parts) != len(target_parts[::2]):
+        return translated
+    if (len(_SILENT_AMOUNT_SOURCE.findall(source_text)) != 1
+            or len(_SILENT_AMOUNT_TARGET.findall(translated)) != 1):
+        return translated
+    for index, (before, after) in enumerate(zip(source_parts, target_parts[::2])):
+        source_match = _SILENT_AMOUNT_SOURCE.search(before)
+        target_match = _SILENT_AMOUNT_TARGET.search(after)
+        if source_match is None or target_match is None:
+            continue
+        if (any(ch in before + after for ch in '«»“”„‟"‘’')
+                or re.search(r"(?<!\w)'|'(?!\w)", before + after)
+                or re.search(r"\b(?:safe(?:ly|ty)?|unsafe(?:ly)?|risk\w*|danger\w*|harm\w*)\b", before, re.I)
+                or len(re.findall(r"\b(?:combin\w*|aggregat\w*|silently)\b", before, re.I)) != 2
+                or len(re.findall(r"\bακίνδυνα\b", after, re.I)) != 1):
+            continue
+        start, end = target_match.span("clause")
+        replacement = "κανένα από τα δύο ποσά δεν πρέπει να συνδυαστεί σιωπηρά με το άλλο"
+        if after[start].isupper():
+            replacement = replacement[0].upper() + replacement[1:]
+        target_parts[2 * index] = after[:start] + replacement + after[end:]
+    return "".join(target_parts)
+
+
 def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, Any]],
                         source: str | None, target: str) -> list[dict[str, Any]]:
     """Do not advertise a copied transcript as a separate language result.
@@ -2317,6 +2361,8 @@ def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, 
             _check_translation_segment_length(len(item["text"]))
     if source == "en" and target == "el" and len(segments) == len(results):
         results = [item if (text := _restore_repeated_eleni(before["text"], item["text"])) == item["text"]
+                   else {**item, "text": text} for before, item in zip(segments, results)]
+        results = [item if (text := _restore_silent_amount_scope(before["text"], item["text"])) == item["text"]
                    else {**item, "text": text} for before, item in zip(segments, results)]
         for item in results:
             _check_translation_segment_length(len(item["text"]))
