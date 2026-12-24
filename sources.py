@@ -35,9 +35,10 @@ def parse_source(raw: str) -> Source:
         url = urlsplit(raw)
         if (url.scheme not in {"https", "http"} or not url.hostname
                 or url.username is not None or url.password is not None
-                or url.port is not None or url.fragment and len(url.fragment) > 1024):
+                or url.port is not None or url.netloc.endswith(":")
+                or url.fragment and len(url.fragment) > 1024):
             raise ValueError
-        host = url.hostname.lower().rstrip(".")
+        host = url.hostname.lower().removesuffix(".")
     except (ValueError, TypeError):
         raise ValueError("Use a valid YouTube, Vimeo, or Dailymotion video link.") from None
     # Remove only the URL path delimiter and one optional trailing slash.
@@ -81,7 +82,10 @@ def parse_source(raw: str) -> Source:
                              else f"https://vimeo.com/{video_id}")
             return Source("vimeo", video_id, canonical_url)
     if host in {"dailymotion.com", "www.dailymotion.com", "dai.ly"}:
-        video_id = parts[0] if host == "dai.ly" and len(parts) == 1 else (parts[1] if len(parts) == 2 and parts[0] == "video" else "")
+        if host == "dai.ly":
+            video_id = parts[0] if len(parts) == 1 else ""
+        else:
+            video_id = parts[1] if len(parts) == 2 and parts[0] == "video" else ""
         # Historical direct watch URLs append a descriptive ASCII title slug
         # after an x-prefixed video ID. Only that existing watch route gains
         # the alias; never reinterpret an embed, private ID or arbitrary path.
