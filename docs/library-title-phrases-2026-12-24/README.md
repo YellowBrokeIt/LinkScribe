@@ -1,0 +1,11 @@
+# Ordinary library title phrases — 24 December 2026
+
+Exact parent 1e37f1ac17d438774f0520e04df957dae2f14553; draft head c7d4f84478a0a70a7ed22924048cf0a30544b9f7; continuation #8040824079. Parent 16 commits ahead, zero behind draft.
+
+Ordinary typed phrases already match varied whitespace in transcript and translation content, but not saved titles. The list query now uses the same bounded phrase matcher for titles only for ordinary single-space queries. Explicit whitespace and single-token title queries retain their existing literal SQL route. Greek case/tonos rules, punctuation, preview, raw data, translation admission, CASE short-circuit and seek pagination remain intact.
+
+Local real SQLite regression (production list_page, connection, query helpers and translation validators extracted from the exact parent; no native inference): 3 passed/48 failed parent, 51/51 candidate. Three actual database encodings, seven whitespace separators, English/Greek, punctuation, explicit whitespace and accent controls, mixed title/source/translation hits across both seek ranges, stored title preservation. Initial harness omitted schema creation before closing the encoding setup connection, so UTF-16 fixtures fell back to UTF-8; corrected fixture creates an encoding marker table and asserts actual encoding. No production changes for that harness issue. Tested search section hashes 51bec8b1664a11fd8571345c1123f83996e20fa6 (parent) and 6967853cf6f70db6a6dab9acb989daf69c7a7ba1 (candidate), matched connector blobs. Test file d2cd3e697510b02b8cedfb1632c0e4e3df717ad4. These are isolated library SQL execution tests, not full application/browser verification.
+
+Direct Git DNS unavailable; AV/Faster Whisper/yt-dlp absent locally. Four exact draft push runs remain failed (51499765913, 51499765877, 51499765900, 51499765927); actual job log 159211952554 again returned BlobNotFound/404. Public GitHub Actions status operational on 24 December; repository-specific recovery unverified. No redundant hosted retry.
+
+Version 0.3.0; no requirements weakened or acceptance gate closed. Full integrated application, native inference, provider access, semantic/speaker accuracy and whole-machine qualification remain open.

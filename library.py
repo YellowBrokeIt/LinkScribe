@@ -711,6 +711,10 @@ def _greek_unaccented_search_key(value: str | None) -> str | None:
     return key
 
 
+def _ordinary_phrase(term: str) -> bool:
+    return " " in term and term == " ".join(term.split())
+
+
 def _search_text_matches(value: str | None, term: str, search_key) -> int:
     """Treat an ASR segment separator as a space for ordinary phrase search."""
     key = search_key(value)
@@ -720,7 +724,7 @@ def _search_text_matches(value: str | None, term: str, search_key) -> int:
         return 1
     # Preserve exact literal matches (including explicitly entered newlines).
     # The additional view does not alter the stored text or preview.
-    if " " in term and term == " ".join(term.split()):
+    if _ordinary_phrase(term):
         # Normalize bounded windows, retaining enough overlap for a match
         # across windows. Avoid retrying a long regex at every repeated word
         # and avoid constructing another full transcript-sized search view.
@@ -797,11 +801,18 @@ def list_page(query: str = "", limit: int = 50, *, before: tuple[float, str] | N
                     raw_source, raw_translations, term, search_key), deterministic=True)
             # CASE short-circuits translation decoding when the original title
             # or text matches, preserving the cheap original-search route.
-            clauses.append(f"(CASE WHEN instr(linkscribe_search_key({title}), ?) > 0 "
+            # Ordinary phrases use the same whitespace view for titles as
+            # source/translation text. Explicit whitespace remains literal
+            # for titles, which have no ASR segment separators.
+            if _ordinary_phrase(term):
+                title_match = f"linkscribe_source_matches({title}) = 1"
+            else:
+                title_match = f"instr(linkscribe_search_key({title}), ?) > 0"
+                parameters.append(term)
+            clauses.append(f"(CASE WHEN {title_match} "
                            f"OR linkscribe_source_matches({plain}) = 1 THEN 1 "
                            "ELSE linkscribe_translation_matches(CAST(segments AS BLOB), "
                            "CAST(translations AS BLOB)) END = 1)")
-            parameters.append(term)
         created = _timestamp_sql("created_at")
         updated = _timestamp_sql("updated_at")
         # -1 is only a seek key: all admissible creation times are >= 0.
