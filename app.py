@@ -2183,7 +2183,8 @@ def submit_upload(request: Request, file: UploadFile = File(...),
                     total += len(chunk)
                     if total > MAX_BYTES:
                         raise HTTPException(413,"The upload limit is 150 MB.")
-                    destination.write(chunk)
+                    if destination.write(chunk) != len(chunk):
+                        raise OSError("Incomplete upload write")
             if total != size:
                 raise HTTPException(400,"The uploaded file changed during processing. Please upload it again.")
         finally:
