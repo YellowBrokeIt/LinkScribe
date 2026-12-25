@@ -1,0 +1,11 @@
+# Subtitle edit warning admission — 25 December 2026
+
+Parent 5acd224bd1a0a8657ae97458e02c8580ad349e4c, draft head c7d4f844 unchanged; prior chain 26 ahead, zero behind. The preceding correction removed obsolete warnings but did not add a warning when a user edit introduced NUL. The exact parent library.py was reconstructed from source artifact 17728649153 and matched Git blob 57aa3688b48ec8096f936aa1055d4300ac2adeff. Reconstructed app.py matched parent blob 56bd58d0b8af99c38bae24c527ac0002668a61a6. Other modules and existing tests were from the older archive; this is not a full exact-head reconstruction.
+
+Fix: source-edit metadata adds the specific subtitle availability note if the admitted provenance budget permits; correction removes it, unrelated history is unchanged. For saturated metadata, the individual record read view derives the note without discarding history, altering the durable bounds or rejecting an otherwise valid edit. The lightweight durable batch warning reader does not report that additional derived note when there is no space to store it. TXT/JSON and source text remain intact. SRT/VTT admission unchanged; ZIP includes an explicit export note.
+
+Parent focused SQLite tests: 1 passed, 3 failed. Candidate new focused tests plus exact reconstructed app API and archived edit, upload, batch regression tests: **48 passed in 3.37s**.
+
+Command: python -m pytest -q tests/test_subtitle_warning_admission.py tests/test_library_title_only_edit.py tests/test_edit_metadata_budget.py tests/test_metadata_edit_damage.py tests/test_media_upload_spool.py tests/test_batch_archive_snapshot.py
+
+Candidate library blob 660e1c4aa69858d6fa25b044a75ffa0ee03354f6; regression blob e60d10e8ebc4f8949d355f64dfeef2066775eb76. Broader selection timed out (not counted). Actual Chromium library smoke reached the isolated server but navigation failed with net::ERR_BLOCKED_BY_ADMINISTRATOR; no browser policy override attempted. Native dependencies absent; local pip resolution for av returned no matching distribution. Hosted Ubuntu job 159211952554 log retrieval again returned BlobNotFound/404 despite public GitHub Actions status operational December 25. Direct Git DNS unavailable. No redundant hosted retry, no native or semantic accuracy claim, no gate closed or version changed.

@@ -18,6 +18,11 @@ from source_highlights import validate_highlights
 
 DB_FILE = Path(__file__).resolve().parent / "data" / "library.sqlite3"
 SUBTITLE_NUL_MESSAGE = "Subtitle text contains a NUL character. TXT and JSON retain the original text."
+_SOURCE_SUBTITLE_NUL_WARNING = f"transcript.srt / transcript.vtt unavailable: {SUBTITLE_NUL_MESSAGE}"
+
+
+def _source_has_nul(segments: list[dict[str, Any]]) -> bool:
+    return any("\x00" in s["text"] or "\x00" in (s.get("speaker") or "") for s in segments)
 
 
 def _connect():
@@ -268,6 +273,13 @@ def _row(row: sqlite3.Row) -> dict[str, Any]:
         data[field] = _read_core_text(data[field], data.pop(f"_{field}_encoding"), field)
     data["segments"] = _decode_source_segments(data["segments"])
     data["processing_metadata"] = _read_processing_metadata(data.get("processing_metadata"))
+    # Full valid provenance must remain editable without dropping history or
+    # expanding the durable metadata cap. In that case derive the notice for
+    # the individual record and live result instead of rewriting provenance.
+    if data["processing_metadata"].get("user_edited") is True and _source_has_nul(data["segments"]):
+        warnings = data["processing_metadata"].setdefault("warnings", [])
+        if _SOURCE_SUBTITLE_NUL_WARNING not in warnings:
+            warnings.append(_SOURCE_SUBTITLE_NUL_WARNING)
     for field in ("created_at", "updated_at"):
         if data[field] is None:
             label = "creation time" if field == "created_at" else "revision"
@@ -900,15 +912,26 @@ def update_revision(identifier: str, title: str, segments: list[dict[str, Any]],
                 # These specific export warnings describe current availability,
                 # not recognition history. Derived translations are invalidated
                 # by this edit; source subtitles may have been repaired too.
-                warnings = metadata.get("warnings")
+                warnings = metadata.get("warnings", [])
+                source_has_nul = _source_has_nul(segments)
                 if isinstance(warnings, list):
                     obsolete = [f"translation_{lang}.srt / translation_{lang}.vtt unavailable: {SUBTITLE_NUL_MESSAGE}"
                                 for lang in ("en", "el")]
-                    if not any("\x00" in s["text"] or "\x00" in (s.get("speaker") or "") for s in segments):
-                        obsolete.append(f"transcript.srt / transcript.vtt unavailable: {SUBTITLE_NUL_MESSAGE}")
-                    metadata["warnings"] = [warning for warning in warnings if warning not in obsolete]
+                    if not source_has_nul:
+                        obsolete.append(_SOURCE_SUBTITLE_NUL_WARNING)
+                    warnings = [warning for warning in warnings if warning not in obsolete]
+                    if "warnings" in metadata:
+                        metadata["warnings"] = warnings
                 metadata["user_edited"] = True
                 metadata_json = _processing_metadata_json(metadata)
+                if source_has_nul and isinstance(warnings, list) and _SOURCE_SUBTITLE_NUL_WARNING not in warnings:
+                    candidate = {**metadata, "warnings": warnings + [_SOURCE_SUBTITLE_NUL_WARNING]}
+                    try:
+                        metadata_json = _processing_metadata_json(candidate)
+                    except ValueError:
+                        # Only the new derived note exceeded the unchanged
+                        # metadata budget. Keep the edit and original history.
+                        pass
             except (ValueError, TypeError, RecursionError):
                 raise EditConflict("Saved processing metadata is damaged; source edits were not saved. "
                                    "The original record is retained.") from None
