@@ -99,15 +99,19 @@ def copy_cache(size: str, snapshot: Path, destination: Path) -> Path:
         raise ValueError('Choose a new cache directory outside the source cache.')
     if sum(p.stat().st_size for p in files) > shutil.disk_usage(destination.parent).free:
         raise ValueError('Insufficient disk space for portable speech cache.')
+    # Freeze the selected file bytes before any copying. Hashing the source
+    # after copying could bless a replacement made during the transfer.
+    checksums = {path.name: digest(path) for path in files}
     destination.mkdir(mode=0o700)  # Exclusive ownership; never overlay a cache.
     try:
         target = destination / repo / 'snapshots' / revision
         target.mkdir(parents=True)
-        checksums = {}
         for path in files:
             output = target / path.name
             shutil.copyfile(path, output)  # Dereference normal Hub blob links.
-            checksums[path.name] = digest(path)
+        cache_layout(snapshot)  # Do not publish a stale main revision.
+        if {path.name for path in snapshot_files(snapshot)} != set(checksums):
+            raise ValueError('Speech model cache inventory changed during copy.')
         ref = destination / repo / 'refs/main'
         ref.parent.mkdir()
         ref.write_text(revision, encoding='ascii')
