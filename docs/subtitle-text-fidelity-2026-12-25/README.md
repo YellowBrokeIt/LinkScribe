@@ -1,0 +1,13 @@
+# Subtitle text fidelity — 25 December 2026
+
+Parent `60df4ec7b2724cc3f80cd29c53a00aea5bed9292`, 24 ahead and zero behind draft `c7d4f84478a0a70a7ed22924048cf0a30544b9f7`. Read release gates and continuation #8052145165.
+
+## Reproduced failure and correction
+
+A stored source or translated text/speaker label containing U+0000 is admitted by existing legacy text validation. The old exporter served both subtitle formats with HTTP 200 despite actual reader corruption. Chromium 144.0.7559.96 interpreted a WebVTT cue containing `hello\x00world` as `hello�world`; FFmpeg 7.1.5 reading a two-cue SRT with a NUL in the first cue produced only a WEBVTT header, losing both cues. No global text validation is tightened and no stored data is changed. The new exporter withholds only the affected SRT/VTT pair, records a visible export warning, returns specific HTTP 422 for a direct affected download and preserves original TXT/JSON plus unaffected language subtitles, summary and chapters. Existing timing checks and ordinary rendering remain unchanged. This is explicit unsupported subtitle content, not a claim that arbitrary NUL can be represented faithfully.
+
+## Local verification
+
+Python 3.13.5. Reconstructed 14 exact production classes/functions with matching lengths and FNV-1a fingerprints against the parent source (app.py blob `2fabf8ccee4cd0c54bba28e7b42edcdc99b4d8e9`); changed definitions match candidate fingerprints. Real FastAPI TestClient requests and ZIP members, including source, both target languages, text and speaker cases. Parent: 1 passed, 10 failed; candidate: **11 passed**. JSON roundtrip, TXT bytes, archive integrity and unaffected exports verified. Test source blob locally `5d510770ab2769d192d30ae07297cd7c95e33aa8`. Healthy source and both translations were separately loaded as three actual Chromium WebVTT blob tracks; all six cue timestamps and rendered speaker/text payloads matched exactly, including Greek, ampersands and literal angle brackets. FFmpeg parsed the three healthy SRT files and retained all six payloads. HTTP browser navigation is blocked by administrator policy; the browser test used only in-memory data, not a network route. The test suite uses constructed records without highlights, not native speech, full SQLite or application browser integration.
+
+Direct Git DNS unavailable; AV/Faster Whisper/yt-dlp absent locally. Actual Ubuntu job 159211952554 log retrieval again returned BlobNotFound/404; public status operational December 25, no project-specific recovery established. No redundant hosted retry. Full app, live provider, semantic/speaker quality, packaged installation and whole-machine gates remain open. No version or release criteria changed.

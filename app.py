@@ -232,6 +232,10 @@ class SubtitleTimingError(ReadableError):
     """Source timing cannot be represented honestly in a subtitle file."""
 
 
+class SubtitleTextError(ReadableError):
+    """Source text cannot be represented faithfully in a subtitle file."""
+
+
 def youtube_video_id(raw_url: str) -> str:
     """Strictly allow YouTube video IDs, never pass an arbitrary URL to a downloader."""
     raw_url = raw_url.strip()
@@ -1308,6 +1312,9 @@ def _render_subtitles(segments: list[dict[str, Any]], fmt: str) -> str:
         index = f"{i}\n" if fmt == "srt" else ""
         # Speaker labels from edits or backups can also contain line breaks.
         payload = _shown_text(segment).replace("\r", " ").replace("\n", " ")
+        # WebVTT replaces NUL with U+FFFD; some SRT readers drop the cue/file.
+        if "\x00" in payload:
+            raise SubtitleTextError("Subtitle text contains a NUL character. TXT and JSON retain the original text.")
         if fmt == "vtt":
             # Cue text is parsed as WebVTT markup, not literal transcript text.
             # Escape ampersands first, including already literal entity strings.
@@ -1342,6 +1349,10 @@ def _exports(record: dict[str, Any], *, requested: str | None = None,
         try:
             rendered = {f"{prefix}.{fmt}": _render_subtitles(timed_segments, fmt).encode("utf-8")
                         for fmt in formats}
+        except SubtitleTextError as exc:
+            if requested is not None:
+                raise
+            export_notes.append(f"{prefix}.srt / {prefix}.vtt unavailable: {exc}")
         except SubtitleTimingError as exc:
             export_notes.append(f"{prefix}.srt / {prefix}.vtt unavailable: {exc}")
         else:
@@ -1866,7 +1877,10 @@ def _transcript_download(record: dict[str, Any], name: str) -> StreamingResponse
         except BaseException:
             stream.close()
             raise
-    available = _exports(record, requested=name)
+    try:
+        available = _exports(record, requested=name)
+    except SubtitleTextError as exc:
+        raise HTTPException(422, str(exc)) from None
     if name not in available:
         raise HTTPException(422, "These timestamps are too close together to create subtitles. TXT and JSON remain available.")
     mime = "application/json" if name.endswith(".json") else "text/plain; charset=utf-8"
