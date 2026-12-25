@@ -1,0 +1,70 @@
+name: LinkScribe cumulative qualification
+on:
+  push:
+    branches: ['review/cumulative-qualification-2026-12-25']
+    paths: ['.github/workflows/cumulative-qualification.yml']
+permissions:
+  contents: read
+jobs:
+  cumulative-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      LINKSCRIBE_DEVICE: cpu
+      HF_HUB_DISABLE_TELEMETRY: '1'
+      PYTHONPATH: .
+    steps:
+      - uses: actions/checkout@v4
+      - name: Preserve exact candidate before dependency installation
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/linkscribe-cumulative"
+          mkdir -p "$out"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git archive --format=zip --prefix=LinkScribe/ HEAD -o "$out/LinkScribe-candidate-source.zip"
+          git rev-parse HEAD > "$out/commit.txt"
+          git rev-parse HEAD^{tree} > "$out/tree.txt"
+          git ls-tree -r HEAD > "$out/git-tree.txt"
+          (cd "$out" && sha256sum LinkScribe-candidate-source.zip > source.sha256)
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - name: Install actual dependencies
+        run: |
+          bash tests/capture_qa_stage.sh "$RUNNER_TEMP/linkscribe-cumulative" dependencies \
+            python -m pip install -r requirements.txt pytest httpx 'pyannote.core==6.1.0' 'scipy>=1.15,<2' 'psutil>=5.9,<8'
+      - name: Check installed dependencies
+        run: |
+          bash tests/capture_qa_stage.sh "$RUNNER_TEMP/linkscribe-cumulative" dependency-check python -m pip check
+          python -m pip freeze > "$RUNNER_TEMP/linkscribe-cumulative/pip-freeze.txt"
+      - name: Complete maintained regression suite
+        run: |
+          bash tests/capture_qa_stage.sh "$RUNNER_TEMP/linkscribe-cumulative" regressions python -m pytest -q
+      - name: Install synthesis tool only after regressions pass
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v espeak-ng >/dev/null 2>&1; then
+            ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
+            test -r "$ubuntu_sources"
+            apt_options=(-o "Dir::Etc::sourcelist=$ubuntu_sources" -o Dir::Etc::sourceparts=-)
+            bash tests/capture_qa_stage.sh "$RUNNER_TEMP/linkscribe-cumulative" apt-update sudo apt-get "${apt_options[@]}" update
+            bash tests/capture_qa_stage.sh "$RUNNER_TEMP/linkscribe-cumulative" apt-install sudo apt-get "${apt_options[@]}" install -y espeak-ng
+          fi
+      - name: Generate the existing owned English fixture
+        run: |
+          espeak-ng -v en -s 125 -a 170 -w "$RUNNER_TEMP/linkscr-qa-voice.wav" 'Hello. This is an independent speech recognition test. I am speaking these words for the LinkScribe app.'
+      - name: Real native audio pipeline
+        run: |
+          export LINKSCRIBE_QA_AUDIO="$RUNNER_TEMP/linkscr-qa-voice.wav"
+          bash tests/capture_qa_stage.sh "$RUNNER_TEMP/linkscribe-cumulative" real-speech python tests/smoke_real_speech.py
+      - name: Preserve source, logs and exit status even when a stage fails
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linkscribe-cumulative-${{ github.sha }}
+          path: ${{ runner.temp }}/linkscribe-cumulative/
+          if-no-files-found: error
+          retention-days: 30
