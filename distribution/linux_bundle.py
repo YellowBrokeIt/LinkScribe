@@ -61,7 +61,17 @@ def build(root, wheelhouse, output):
                 for name, data in source.items():
                     archive.writestr('LinkScribe/' + name, data)
                 for wheel in wheels:
-                    archive.write(wheel, 'LinkScribe/wheels/' + wheel.name)
+                    name = f'wheels/{wheel.name}'
+                    # Bind the manifest to the bytes actually copied. A wheelhouse
+                    # can change after the initial inventory (e.g. another download).
+                    copied = hashlib.sha256()
+                    info = zipfile.ZipInfo.from_file(wheel, 'LinkScribe/' + name)
+                    with wheel.open('rb') as source, archive.open(info, 'w', force_zip64=True) as member:
+                        while block := source.read(1024 * 1024):
+                            member.write(block)
+                            copied.update(block)
+                    if copied.hexdigest() != files[name]:
+                        raise ValueError(f'Wheel changed during bundle creation: {wheel.name}')
                 archive.writestr('LinkScribe/' + MANIFEST, json.dumps(manifest, indent=2) + '\n')
         except BaseException:
             stream.close()
