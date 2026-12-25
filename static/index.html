@@ -94,6 +94,8 @@
     .library-feedback {color:var(--muted);font-size:12px; margin:12px 0 0; overflow-wrap:anywhere; line-height:1.6}
     .saved-batches {display:grid; gap:8px; margin-top:12px}
     .saved-batches .batch-item a {color:#c4bbff; text-decoration:none;white-space:nowrap}
+    .saved-batches .batch-item small {overflow-wrap:anywhere}
+    .saved-batches .batch-item button {flex-shrink:0;align-self:center}
     .setup-info {white-space:pre-wrap; font:12px/1.65 ui-monospace, SFMono-Regular, Consolas, Menlo, monospace;max-height:180px;overflow:auto}
 
     .library-item {display:flex; justify-content:space-between; gap:14px; padding:14px; border:1px solid #394761; border-radius:12px; background:#131f34; align-items:center}
@@ -987,9 +989,20 @@
      if(!response.items.length){target.textContent="No previous batches yet.";return;}
      for(const item of response.items.slice(0,20)){
        const box=document.createElement("div");box.className="batch-item";
-       const title=document.createElement("span");title.textContent=`${item.completed}/${item.total} processed · ${item.failed} failed · ${item.with_warnings||0} completed with warnings · ${item.status}`;
+       const info=document.createElement("div");
+       const title=document.createElement("strong");title.dir="auto";
+       title.textContent=item.first_item?.title||"Saved batch";info.appendChild(title);
+       if(item.first_item?.source&&item.first_item.source!==item.first_item.title){
+         const source=document.createElement("small");source.dir="auto";source.textContent=item.first_item.source;info.appendChild(source);
+       }
+       const date=new Date(typeof item.created_at==="number"?item.created_at*1000:NaN);
+       const identity=document.createElement("small");identity.title=item.id;
+       identity.textContent=`${Number.isNaN(date.getTime())?"Creation time unavailable":date.toLocaleString()} · Batch ${item.id.slice(0,8)}`;
+       const counts=document.createElement("small");counts.textContent=`${item.completed}/${item.total} processed · ${item.failed} failed · ${item.with_warnings||0} completed with warnings · ${item.status}`;
+       info.append(identity,counts);
+       if(item.timestamp_warning){const note=document.createElement("small");note.textContent=item.timestamp_warning;info.appendChild(note);}
        const button=addButton(box,"View",()=>viewSavedBatch(item.id));
-       box.insertBefore(title,button);target.appendChild(box);
+       box.insertBefore(info,button);target.appendChild(box);
      }
    }catch(e){if(request===batchHistoryRequest)target.textContent="Could not read batch history: "+e.message;}
  }

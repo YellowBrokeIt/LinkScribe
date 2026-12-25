@@ -2312,6 +2312,19 @@ def submit_batch(request: Request, urls: str = Form(...), mode: str = Form("smar
     return {"id":batch_id,"count":len(items)}
 
 
+def _batch_history_first_item(batch: dict[str, Any]) -> dict[str, str] | None:
+    # The journal has already been safely projected. Do not invent a first
+    # item when its position is missing, and keep the history preview bounded.
+    first = next((item for item in batch["jobs"] if item["position"] == 0), None)
+    if first is None:
+        return None
+
+    def preview(value: str, limit: int) -> str:
+        return value if len(value) <= limit else value[:limit - 1] + "…"
+
+    return {"title": preview(first["title"], 180), "source": preview(first["source"], 256)}
+
+
 @app.get("/api/batches")
 def list_saved_batches():
     """Allow reconnecting to past batches after server restart."""
@@ -2321,6 +2334,8 @@ def list_saved_batches():
         if item["status"] == "done"
     ])
     return {"items": [{"id": batch["id"], "status": batch["status"],
+                       "created_at": batch["created_at"],
+                       "first_item": _batch_history_first_item(batch),
                        "total": len(batch["jobs"]),
                        "completed": sum(j["status"] in {"done", "error"} for j in batch["jobs"]),
                        "failed": sum(j["status"] == "error" for j in batch["jobs"]),
