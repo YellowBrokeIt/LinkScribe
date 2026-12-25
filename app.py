@@ -2500,6 +2500,8 @@ def import_library_backup(request: Request, file: UploadFile = File(...)):
         return {"ok": True, **library_backup.restore_backup_file(file.file)}
     except library_backup.BackupTooLarge:
         raise HTTPException(413, "Backup upload exceeds the 50 MB limit.") from None
+    except library_backup.BackupInconsistent as exc:
+        raise HTTPException(409, str(exc)) from None
     except library_backup.BackupError as exc:
         raise HTTPException(400, str(exc)) from None
     finally:

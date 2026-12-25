@@ -10,6 +10,7 @@ import io
 import json
 import math
 import re
+import sqlite3
 import struct
 import tempfile
 import zipfile
@@ -33,7 +34,7 @@ class BackupError(ValueError):
 
 
 class BackupInconsistent(BackupError):
-    """Stored data cannot be represented as a valid restorable browser backup."""
+    """Stored data conflicts with safe backup creation or restoration."""
 
 
 class BackupTooLarge(BackupError):
@@ -651,11 +652,15 @@ def restore_backup_file(archive_file: BinaryIO) -> dict[str, int]:
         conn = library._connect()
         try:
             with conn:
-                before = conn.total_changes
-                conn.executemany("""INSERT OR IGNORE INTO transcripts
+                # Ignore only an existing transcript ID, never an unrelated
+                # constraint failure. Count direct inserts, not trigger writes.
+                cursor = conn.executemany("""INSERT INTO transcripts
                   (id,source,title,language,method,segments,plain_text,translations,summary,processing_metadata,highlights,created_at,updated_at)
-                  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""", _staged_rows(staging, count, staged_digest))
-                inserted = conn.total_changes - before
+                  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING""",
+                  _staged_rows(staging, count, staged_digest))
+                inserted = cursor.rowcount
+        except sqlite3.IntegrityError as exc:
+            raise BackupInconsistent("The destination library rejected a backup record. No records were changed.") from exc
         finally:
             conn.close()
     return {"total": count, "imported": inserted, "already_present": count - inserted}
