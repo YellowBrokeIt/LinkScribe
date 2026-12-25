@@ -2,17 +2,21 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import nullcontext
 from email.parser import BytesHeaderParser
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import platform
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import zipfile
+import zlib
 
 RUNTIME = (
     'app.py', 'asr_timing.py', 'asr_coverage_review.py', 'batch_store.py', 'desktop_launcher.py',
@@ -101,11 +105,95 @@ def verify(root):
     return wheels
 
 
+def _member_data_offset(raw, info):
+    """Check local metadata against the central inventory, including ZIP64."""
+    raw.seek(info.header_offset)
+    header = raw.read(30)
+    if len(header) != 30 or header[:4] != b'PK\x03\x04':
+        raise ValueError(f'Invalid bundle member header: {info.filename}')
+    flags, codec = struct.unpack_from('<HH', header, 6)
+    crc, compressed, expanded = struct.unpack_from('<III', header, 14)
+    name_size, extra_size = struct.unpack_from('<HH', header, 26)
+    name, extra = raw.read(name_size), raw.read(extra_size)
+    if (len(name) != name_size or len(extra) != extra_size or flags != info.flag_bits
+            or codec != info.compress_type):
+        raise ValueError(f'Bundle member headers disagree: {info.filename}')
+    if not flags & 8:  # no streaming data descriptor: sizes must be final
+        if 0xffffffff in (compressed, expanded):
+            offset = 0
+            while offset + 4 <= len(extra):
+                kind, length = struct.unpack_from('<HH', extra, offset)
+                offset += 4
+                field = extra[offset:offset + length]
+                if len(field) != length:
+                    raise ValueError(f'Invalid ZIP64 bundle member: {info.filename}')
+                if kind == 1:
+                    position = 0
+                    sizes = []
+                    for value in (expanded, compressed):
+                        if value == 0xffffffff:
+                            if position + 8 > len(field):
+                                raise ValueError(f'Invalid ZIP64 bundle member: {info.filename}')
+                            value = struct.unpack_from('<Q', field, position)[0]
+                            position += 8
+                        sizes.append(value)
+                    expanded, compressed = sizes
+                    break
+                offset += length
+            else:
+                raise ValueError(f'Missing ZIP64 bundle member sizes: {info.filename}')
+        if (crc, compressed, expanded) != (info.CRC, info.compress_size, info.file_size):
+            raise ValueError(f'Bundle member headers disagree: {info.filename}')
+    if codec == zipfile.ZIP_STORED and info.compress_size != info.file_size:
+        raise ValueError(f'Stored bundle member lengths disagree: {info.filename}')
+    return raw.tell()
+
+
+def _copy_member(archive, raw, info, output, data_offset):
+    """Stream an admitted member; enforce complete raw DEFLATE termination."""
+    if info.compress_type != zipfile.ZIP_DEFLATED:
+        # The generated bundle uses STORED. Keep support for other standard
+        # ZIP codecs with the local-header check and stdlib checksum reader.
+        with archive.open(info) as source:
+            shutil.copyfileobj(source, output, length=1024 * 1024)
+        return
+    # ZipExtFile can accept a checksum-valid prefix even when the actual
+    # DEFLATE stream is longer, incomplete or has a trailing compressed tail.
+    # Let it check names, encryption flags and overlap before reading raw bytes.
+    with archive.open(info):
+        pass
+    raw.seek(data_offset)
+    decoder = zlib.decompressobj(-zlib.MAX_WBITS)
+    remaining, size, crc = info.compress_size, 0, 0
+    chunk = b''
+    try:
+        while not decoder.eof:
+            if not chunk and remaining:
+                chunk = raw.read(min(65536, remaining))
+                if not chunk:
+                    raise ValueError(f'Truncated bundle member: {info.filename}')
+                remaining -= len(chunk)
+            data = decoder.decompress(chunk, min(65536, info.file_size - size + 1))
+            chunk = decoder.unconsumed_tail
+            size += len(data)
+            if size > info.file_size:
+                raise ValueError(f'Bundle member exceeds declared length: {info.filename}')
+            output.write(data)
+            crc = zlib.crc32(data, crc)
+            if not decoder.eof and not chunk and not remaining and not data:
+                raise ValueError(f'Incomplete DEFLATE bundle member: {info.filename}')
+    except zlib.error as exc:
+        raise ValueError(f'Invalid DEFLATE bundle member: {info.filename}') from exc
+    if remaining or chunk or decoder.unused_data or size != info.file_size or crc != info.CRC:
+        raise ValueError(f'Bundle member length or checksum does not match: {info.filename}')
+
+
 def extract(archive_path, destination):
     """Extract a verified dependency bundle into a new directory, never overlaying data."""
     prefix = 'LinkScribe/'
     manifest_name = prefix + MANIFEST
-    with zipfile.ZipFile(archive_path) as archive:
+    source = nullcontext(archive_path) if hasattr(archive_path, 'read') else open(archive_path, 'rb')
+    with source as raw, zipfile.ZipFile(raw) as archive:
         entries = archive.infolist()
         names = {entry.filename for entry in entries}
         if len(entries) != len(names) or manifest_name not in names or len(entries) > 2048:
@@ -115,7 +203,10 @@ def extract(archive_path, destination):
             raise ValueError('Non-regular bundle archive member.')
         if archive.getinfo(manifest_name).file_size > 1024 * 1024:
             raise ValueError('Bundle manifest exceeds the size limit.')
-        raw_manifest = archive.read(manifest_name)
+        offsets = {entry.filename: _member_data_offset(raw, entry) for entry in entries}
+        with io.BytesIO() as manifest_buffer:
+            _copy_member(archive, raw, archive.getinfo(manifest_name), manifest_buffer, offsets[manifest_name])
+            raw_manifest = manifest_buffer.getvalue()
         manifest = json.loads(raw_manifest)
         if manifest.get('format') != 1 or manifest.get('target') != target() or sys.platform != 'linux':
             raise ValueError('Bundle requires its original Linux architecture and Python minor version.')
@@ -137,8 +228,8 @@ def extract(archive_path, destination):
             for name, expected in files.items():
                 path = destination / name
                 path.parent.mkdir(parents=True, exist_ok=True)
-                with archive.open(prefix + name) as source, path.open('xb') as stream:
-                    shutil.copyfileobj(source, stream, length=1024 * 1024)
+                with path.open('xb') as stream:
+                    _copy_member(archive, raw, archive.getinfo(prefix + name), stream, offsets[prefix + name])
                 if digest(path) != expected:
                     raise ValueError(f'Bundle integrity check failed: {name}')
             (destination / MANIFEST).write_bytes(raw_manifest)
