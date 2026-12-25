@@ -8,6 +8,7 @@ from email.parser import BytesHeaderParser
 import hashlib
 import io
 import json
+import lzma
 import os
 from pathlib import Path
 import platform
@@ -164,7 +165,10 @@ def _member_data_offset(raw, info, boundary):
 
 
 def _copy_member(archive, raw, info, output, data_offset):
-    """Stream an admitted member; enforce complete DEFLATE and BZIP2 termination."""
+    """Stream an admitted member; enforce bounded compressed stream integrity."""
+    if info.compress_type == zipfile.ZIP_LZMA:
+        _copy_lzma_member(archive, raw, info, output, data_offset)
+        return
     if info.compress_type == zipfile.ZIP_BZIP2:
         _copy_bzip2_member(archive, raw, info, output, data_offset)
         return
@@ -231,6 +235,59 @@ def _copy_bzip2_member(archive, raw, info, output, data_offset):
             crc = zlib.crc32(data, crc)
     except (OSError, EOFError) as exc:
         raise ValueError(f'Invalid BZIP2 bundle member: {info.filename}') from exc
+    if remaining or decoder.unused_data or size != info.file_size or crc != info.CRC:
+        raise ValueError(f'Bundle member length or checksum does not match: {info.filename}')
+
+
+def _copy_lzma_member(archive, raw, info, output, data_offset):
+    # ZIP method 14 has a four-byte version/property-length header, followed
+    # by five LZMA1 properties and the raw compressed stream. ZipExtFile's
+    # LZMA adapter does not expose a maximum output length or unused data.
+    with archive.open(info):
+        pass
+    raw.seek(data_offset)
+    if info.compress_size < 9:
+        raise ValueError(f'Incomplete LZMA bundle member: {info.filename}')
+    header = raw.read(9)
+    if len(header) != 9 or struct.unpack_from('<H', header, 2)[0] != 5:
+        raise ValueError(f'Invalid LZMA bundle member properties: {info.filename}')
+    properties = header[4]
+    lc = properties % 9
+    lp = (properties // 9) % 5
+    pb = properties // 45
+    if pb > 4 or lc + lp > 4:
+        raise ValueError(f'Invalid LZMA bundle member properties: {info.filename}')
+    # A valid stream cannot refer to more history than its admitted output.
+    # Do not let a tiny member request a multi-gigabyte dictionary.
+    dictionary = max(4096, min(struct.unpack_from('<I', header, 5)[0], info.file_size))
+    remaining, size, crc = info.compress_size - 9, 0, 0
+    try:
+        decoder = lzma.LZMADecompressor(format=lzma.FORMAT_RAW, filters=[{
+            'id': lzma.FILTER_LZMA1, 'dict_size': dictionary,
+            'lc': lc, 'lp': lp, 'pb': pb,
+        }])
+        while not decoder.eof:
+            chunk = b''
+            if decoder.needs_input:
+                if not remaining:
+                    # ZIP permits raw LZMA without an end-of-stream marker
+                    # when general-purpose flag bit 1 is clear. For that
+                    # variant length and CRC are the available integrity checks.
+                    if not info.flag_bits & 2 and size == info.file_size:
+                        break
+                    raise ValueError(f'Incomplete LZMA bundle member: {info.filename}')
+                chunk = raw.read(min(65536, remaining))
+                if not chunk:
+                    raise ValueError(f'Truncated bundle member: {info.filename}')
+                remaining -= len(chunk)
+            data = decoder.decompress(chunk, max_length=min(65536, info.file_size - size + 1))
+            size += len(data)
+            if size > info.file_size:
+                raise ValueError(f'Bundle member exceeds declared length: {info.filename}')
+            output.write(data)
+            crc = zlib.crc32(data, crc)
+    except (lzma.LZMAError, EOFError) as exc:
+        raise ValueError(f'Invalid LZMA bundle member: {info.filename}') from exc
     if remaining or decoder.unused_data or size != info.file_size or crc != info.CRC:
         raise ValueError(f'Bundle member length or checksum does not match: {info.filename}')
 
