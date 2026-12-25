@@ -192,8 +192,19 @@ def install(root):
         # ignores extras, and --no-deps would silently admit incomplete bundles.
         # Every supplied wheel is already installed; no other candidates or
         # indexes are needed, and direct references were rejected above.
-        subprocess.run(pip + ['install', '--dry-run', '--no-index',
-                              '-r', str(root / 'requirements.txt')], check=True, env=env)
+        # pip treats an active request for an undeclared extra as a warning,
+        # even though its dependencies cannot be verified. Keep its diagnostics
+        # visible and reject that incomplete dependency contract as well.
+        resolved = subprocess.run(pip + ['--no-color', 'install', '--dry-run', '--no-index',
+                                         '-r', str(root / 'requirements.txt')],
+                                  env=env, stderr=subprocess.PIPE, text=True, errors='replace')
+        if resolved.stderr:
+            print(resolved.stderr, file=sys.stderr, end='')
+        resolved.check_returncode()
+        missing_extra = re.search(r'^WARNING: [^\r\n]+ does not provide the extra [^\r\n]+$',
+                                  resolved.stderr, re.MULTILINE)
+        if missing_extra:
+            raise ValueError(f'Offline dependency resolution: {missing_extra.group(0)}')
         subprocess.run(pip + ['check'], check=True, env=env)
     except BaseException:
         shutil.rmtree(venv)
