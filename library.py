@@ -17,6 +17,7 @@ from typing import Any
 from source_highlights import validate_highlights
 
 DB_FILE = Path(__file__).resolve().parent / "data" / "library.sqlite3"
+SUBTITLE_NUL_MESSAGE = "Subtitle text contains a NUL character. TXT and JSON retain the original text."
 
 
 def _connect():
@@ -896,6 +897,16 @@ def update_revision(identifier: str, title: str, segments: list[dict[str, Any]],
                 _processing_metadata_json(metadata)
                 metadata.pop("translation", None)
                 metadata.pop("summary", None)
+                # These specific export warnings describe current availability,
+                # not recognition history. Derived translations are invalidated
+                # by this edit; source subtitles may have been repaired too.
+                warnings = metadata.get("warnings")
+                if isinstance(warnings, list):
+                    obsolete = [f"translation_{lang}.srt / translation_{lang}.vtt unavailable: {SUBTITLE_NUL_MESSAGE}"
+                                for lang in ("en", "el")]
+                    if not any("\x00" in s["text"] or "\x00" in (s.get("speaker") or "") for s in segments):
+                        obsolete.append(f"transcript.srt / transcript.vtt unavailable: {SUBTITLE_NUL_MESSAGE}")
+                    metadata["warnings"] = [warning for warning in warnings if warning not in obsolete]
                 metadata["user_edited"] = True
                 metadata_json = _processing_metadata_json(metadata)
             except (ValueError, TypeError, RecursionError):

@@ -1314,7 +1314,7 @@ def _render_subtitles(segments: list[dict[str, Any]], fmt: str) -> str:
         payload = _shown_text(segment).replace("\r", " ").replace("\n", " ")
         # WebVTT replaces NUL with U+FFFD; some SRT readers drop the cue/file.
         if "\x00" in payload:
-            raise SubtitleTextError("Subtitle text contains a NUL character. TXT and JSON retain the original text.")
+            raise SubtitleTextError(library.SUBTITLE_NUL_MESSAGE)
         if fmt == "vtt":
             # Cue text is parsed as WebVTT markup, not literal transcript text.
             # Escape ampersands first, including already literal entity strings.
