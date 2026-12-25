@@ -28,13 +28,21 @@ def _islands(audio):
         if not np.isfinite(block).all():
             return None
         flags = np.any(block.reshape(-1, FRAME), axis=1)
-        for index in np.flatnonzero(flags):
-            index = first + int(index)
-            if last_active is None or index-last_active-1 >= MIN_PAUSE:
-                if last_active is not None:
-                    islands.append((active_start*FRAME, (last_active+1)*FRAME))
-                active_start = index
-            last_active = index
+        active = np.flatnonzero(flags)
+        if not active.size:
+            continue
+        # Only visit island boundaries in Python, not every nonzero frame.
+        # The previous block's final active frame remains authoritative.
+        initial = first + int(active[0])
+        if last_active is None or initial-last_active-1 >= MIN_PAUSE:
+            if last_active is not None:
+                islands.append((active_start*FRAME, (last_active+1)*FRAME))
+            active_start = initial
+        for split in np.flatnonzero(np.diff(active) > MIN_PAUSE):
+            end = first + int(active[split]) + 1
+            islands.append((active_start*FRAME, end*FRAME))
+            active_start = first + int(active[split+1])
+        last_active = first + int(active[-1])
     tail = audio[count*FRAME:]
     if not np.isfinite(tail).all():
         return None
