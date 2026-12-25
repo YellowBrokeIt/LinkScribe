@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from source_highlights import validate_highlights
+from sources import parse_source
 
 DB_FILE = Path(__file__).resolve().parent / "data" / "library.sqlite3"
 SUBTITLE_NUL_MESSAGE = "Subtitle text contains a NUL character. TXT and JSON retain the original text."
@@ -823,6 +824,20 @@ def _saved_translation_matches(raw_source: bytes, raw_translations: bytes,
     return int(any(_search_text_matches(_plain(items), term, search_key) for items in translations.values()))
 
 
+def _source_link_identity(value: str | None) -> tuple[str, str] | None:
+    """Use the existing allowlist for local lookup only, never for acquisition."""
+    if value is None or len(value) > 2048:
+        return None
+    try:
+        source = parse_source(value)
+    except ValueError:
+        return None
+    # Video IDs are case-sensitive; the provider is part of the identity.
+    # The Vimeo player/page distinction is relevant to acquisition, not to
+    # finding transcripts already saved for that same video.
+    return source.provider, source.video_id
+
+
 def list_page(query: str = "", limit: int = 50, *, before: tuple[float, str] | None = None) -> dict[str, Any]:
     """Seek through a stable descending order, including equal creation times."""
     limit = min(max(int(limit), 1), 100)
@@ -868,7 +883,16 @@ def list_page(query: str = "", limit: int = 50, *, before: tuple[float, str] | N
             else:
                 title_match = f"instr(linkscribe_search_key({title}), ?) > 0"
                 parameters.append(term)
-            clauses.append(f"(CASE WHEN {title_match} "
+            # A pasted supported video link also searches saved source identity.
+            # Keep ordinary title/text/translation matches, including URLs
+            # quoted in spoken text. No new parser routes or network calls.
+            link_identity = _source_link_identity(query)
+            link_match = ""
+            if link_identity is not None:
+                connection.create_function("linkscribe_saved_link_matches", 1,
+                    lambda value: int(_source_link_identity(value) == link_identity), deterministic=True)
+                link_match = f"WHEN linkscribe_saved_link_matches({core_text('source')}) = 1 THEN 1 "
+            clauses.append(f"(CASE {link_match}WHEN {title_match} "
                            f"OR linkscribe_source_matches({plain}) = 1 THEN 1 "
                            "ELSE linkscribe_translation_matches(CAST(segments AS BLOB), "
                            "CAST(translations AS BLOB)) END = 1)")
