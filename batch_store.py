@@ -137,7 +137,12 @@ def _admit_item_write(conn: sqlite3.Connection, job_id: str) -> dict[str, Any]:
         raise KeyError(f"Missing batch job: {job_id}")
     if row["status"] is None:
         raise ValueError(UNREADABLE_ITEM_METADATA)
-    if row["position"] is None:
+    # Creation assigns consecutive indices; item rows are retained even when
+    # their transcript is deleted. A positive integer outside the current
+    # extent is not a valid order and must not be used by a worker.
+    count = conn.execute("SELECT COUNT(*) FROM batch_queue_items WHERE batch_id=?",
+                         (row["batch_id"],)).fetchone()[0]
+    if row["position"] is None or row["position"] >= count:
         raise ValueError(UNREADABLE_ITEM_POSITION)
     if row["library_id"] is None:
         raise ValueError(UNREADABLE_LIBRARY_LINK)
@@ -277,12 +282,18 @@ def _read_batch(conn: sqlite3.Connection, batch: sqlite3.Row) -> dict[str, Any]:
     # Never use substituted text to resume or update a damaged journal.
     encoding = conn.execute("PRAGMA encoding").fetchone()[0]
     children = []
-    for row in conn.execute(f"""SELECT job_id id, {_POSITION_VALUE_SQL} AS position, {_STATUS_SQL}, {_LIBRARY_LINK_SQL},
+    count = conn.execute("SELECT COUNT(*) FROM batch_queue_items WHERE batch_id=?",
+                         (batch["id"],)).fetchone()[0]
+    # Use the same snapshot for the extent, projection and ordering. Never
+    # repair a gap by moving a stored item to an invented index.
+    position_sql = f"CASE WHEN ({_POSITION_VALUE_SQL}) < :count THEN position END"
+    for row in conn.execute(f"""SELECT job_id id, {position_sql} AS position, {_STATUS_SQL}, {_LIBRARY_LINK_SQL},
                      CAST(source AS BLOB) source, typeof(source) source_type,
                      CAST(title AS BLOB) title, typeof(title) title_type,
                      CAST(error AS BLOB) error, typeof(error) error_type
-                     FROM batch_queue_items WHERE batch_id=?
-                     ORDER BY ({_POSITION_VALUE_SQL}) IS NULL, {_POSITION_VALUE_SQL}, job_id""", (batch["id"],)):
+                     FROM batch_queue_items WHERE batch_id=:batch_id
+                     ORDER BY ({position_sql}) IS NULL, {position_sql}, job_id""",
+                     {"batch_id": batch["id"], "count": count}):
         item = dict(row)
         for field in ("source", "title", "error"):
             storage = item.pop(field + "_type")
