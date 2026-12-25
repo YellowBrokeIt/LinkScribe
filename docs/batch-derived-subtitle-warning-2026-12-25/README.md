@@ -1,0 +1,11 @@
+# Batch subtitle warning projection — 25 December 2026
+
+Parent 4a56feadab8cd4b2336af0d5a64e8360166c7b68, draft c7d4f84478a0a70a7ed22924048cf0a30544b9f7. Recovered archive 17728649153 at 4fd493d84, reconstructed library.py from the exact compare patch, and verified parent blob 660e1c4aa69858d6fa25b044a75ffa0ee03354f6. Other modules and existing tests are archived, not a complete exact-head reconstruction.
+
+An edit with 100 admitted historical warnings can add a source NUL without space to save the current subtitle note. The individual record correctly derived it but batch warning history omitted it. The batch projection now checks edited rows without that stored note in the same WAL snapshot. A SQL escape prefilter avoids decoding clean TEXT sources; legacy BLOB candidates are decoded one at a time. The existing validated segment decoder distinguishes actual NUL speech/speaker text from literal escape sequences. No write or metadata-cap changes; damaged candidate sources do not generate speculative warnings. For valid provenance, correction removes the current note and preserves all historical warnings.
+
+Focused parent: 1 passed, 9 failed. Candidate plus existing warning/storage/connection/edit-identity tests: **88 passed in 2.78s**, Python 3.13.5, real SQLite files including UTF-8/UTF-16LE/UTF-16BE. Tests verify unchanged rows and one actual candidate decode among four rows. Candidate library blob 06734417cec13d9ea1437456d9254cce3ce8baca; test blob b1b9e10c93b0b0f860bb6a8b96c0e434a0d2cedf.
+
+Command: python -m pytest -q tests/test_batch_derived_subtitle_warning.py tests/test_batch_warning_damage.py tests/test_batch_warning_storage.py tests/test_library_connection_lifetime.py tests/test_library_batch_edit_identity.py --tb=short
+
+This verifies the production library reader and SQLite edits, not full exact-head application/browser, native inference or language quality. Edited clean TEXT still incurs an SQLite scan of the serialized source; no whole-machine performance claim. Hosted job 159211952554 log retrieval again returned BlobNotFound/404; GitHub public status operational December 25. Direct git DNS resolution failed. No expensive rerun, release or gate changes.

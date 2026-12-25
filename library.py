@@ -625,7 +625,7 @@ def append_processing_warning(identifier: str, warning: str) -> bool:
 
 
 def get_processing_warnings(identifiers: list[str]) -> dict[str, list[str]]:
-    """Read saved warnings without loading transcript text or rebuilding exports.
+    """Read saved warnings without rebuilding exports or decoding ordinary source rows.
 
     Every existing selected ID is returned, even with no warnings. Missing
     IDs are omitted; damaged metadata is represented by a warning, not absence.
@@ -691,6 +691,25 @@ def get_processing_warnings(identifiers: list[str]) -> dict[str, list[str]]:
                         valid = []
                 if damaged:
                     valid.append(notice)
+                # A source edit can retain a derived subtitle warning only in
+                # its read view when durable provenance is at capacity. Check
+                # edited rows in the same snapshot, without fetching source
+                # text for ordinary rows or decoding a whole batch at once.
+                if (metadata.get("user_edited") is True and not damaged
+                        and _SOURCE_SUBTITLE_NUL_WARNING not in valid):
+                    source = connection.execute(
+                        "SELECT CASE WHEN typeof(segments)='blob' OR instr(segments, ?) > 0 "
+                        "THEN CAST(segments AS BLOB) END FROM transcripts WHERE id=?",
+                        (r"\u0000", row["id"])).fetchone()[0]
+                    if source is not None:
+                        try:
+                            # The escape is only a prefilter: a literal
+                            # backslash-u sequence is not an embedded NUL.
+                            if _source_has_nul(_decode_source_segments(source)):
+                                valid.append(_SOURCE_SUBTITLE_NUL_WARNING)
+                        except UnreadableTranscript:
+                            # Do not infer export availability from damaged source.
+                            pass
                 result[row["id"]] = list(dict.fromkeys(valid))
     finally:
         connection.close()
