@@ -681,39 +681,40 @@ def get_processing_warnings(identifiers: list[str]) -> dict[str, list[str]]:
                     if not isinstance(warnings, list) or len(warnings) > 100:
                         raise ValueError("Invalid warnings list")
                 except (ValueError, RecursionError):
-                    result[row["id"]] = [notice]
-                    continue
-                valid = []
-                damaged = False
-                for warning in warnings:
-                    if not isinstance(warning, str) or not warning.strip():
-                        continue
+                    valid = [notice]
+                else:
+                    valid = []
+                    damaged = False
+                    for warning in warnings:
+                        if not isinstance(warning, str) or not warning.strip():
+                            continue
+                        try:
+                            _processing_metadata_json({"warnings": [warning]})
+                        except ValueError:
+                            damaged = True
+                        else:
+                            valid.append(warning)
+                    # Preserve the legacy blank/nonstring filtering, but enforce
+                    # the same provenance bounds as the individual record reader.
+                    metadata["warnings"] = valid
                     try:
-                        _processing_metadata_json({"warnings": [warning]})
+                        _processing_metadata_json(metadata)
                     except ValueError:
                         damaged = True
-                    else:
-                        valid.append(warning)
-                # Preserve the legacy blank/nonstring filtering, but enforce
-                # the same provenance bounds as the individual record reader.
-                metadata["warnings"] = valid
-                try:
-                    _processing_metadata_json(metadata)
-                except ValueError:
-                    damaged = True
-                    try:
-                        _processing_metadata_json({"warnings": valid})
-                    except ValueError:
-                        valid = []
-                if damaged:
-                    valid.append(notice)
+                        try:
+                            _processing_metadata_json({"warnings": valid})
+                        except ValueError:
+                            valid = []
+                    if damaged:
+                        valid.append(notice)
                 # Older recordings, source edits and later generation may
                 # lack a current subtitle warning. Decode only candidates,
-                # in this same SQLite read snapshot.
+                # in this same SQLite read snapshot, independently of any
+                # damage to historical processing metadata.
                 source_check = (bool(row["source_candidate"])
                                 and _SOURCE_SUBTITLE_NUL_WARNING not in valid)
                 translation_check = bool(row["translation_candidate"])
-                if (source_check or translation_check) and not damaged:
+                if source_check or translation_check:
                     candidate = connection.execute(
                         "SELECT CAST(segments AS BLOB) AS source, "
                         "CASE WHEN ? THEN CAST(translations AS BLOB) END AS translations "
