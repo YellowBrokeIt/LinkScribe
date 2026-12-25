@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import bz2
 from contextlib import nullcontext
 from email.parser import BytesHeaderParser
 import hashlib
@@ -105,7 +106,7 @@ def verify(root):
     return wheels
 
 
-def _member_data_offset(raw, info):
+def _member_data_offset(raw, info, boundary):
     """Check local metadata against the central inventory, including ZIP64."""
     raw.seek(info.header_offset)
     header = raw.read(30)
@@ -144,13 +145,29 @@ def _member_data_offset(raw, info):
                 raise ValueError(f'Missing ZIP64 bundle member sizes: {info.filename}')
         if (crc, compressed, expanded) != (info.CRC, info.compress_size, info.file_size):
             raise ValueError(f'Bundle member headers disagree: {info.filename}')
+    data_offset = raw.tell()
+    if flags & 8:
+        # Streaming writers append a CRC/length descriptor after the payload.
+        # Its signature is optional; do not read into the next local header.
+        descriptor_offset = data_offset + info.compress_size
+        zip64 = (0xffffffff in (compressed, expanded) or
+                 max(info.compress_size, info.file_size) >= 0xffffffff)
+        expected = struct.pack('<IQQ' if zip64 else '<III',
+                               info.CRC, info.compress_size, info.file_size)
+        raw.seek(descriptor_offset)
+        descriptor = raw.read(max(0, min(len(expected) + 4, boundary - descriptor_offset)))
+        if not (descriptor.startswith(expected) or descriptor.startswith(b'PK\x07\x08' + expected)):
+            raise ValueError(f'Bundle member data descriptor disagrees: {info.filename}')
     if codec == zipfile.ZIP_STORED and info.compress_size != info.file_size:
         raise ValueError(f'Stored bundle member lengths disagree: {info.filename}')
-    return raw.tell()
+    return data_offset
 
 
 def _copy_member(archive, raw, info, output, data_offset):
-    """Stream an admitted member; enforce complete raw DEFLATE termination."""
+    """Stream an admitted member; enforce complete DEFLATE and BZIP2 termination."""
+    if info.compress_type == zipfile.ZIP_BZIP2:
+        _copy_bzip2_member(archive, raw, info, output, data_offset)
+        return
     if info.compress_type != zipfile.ZIP_DEFLATED:
         # The generated bundle uses STORED. Keep support for other standard
         # ZIP codecs with the local-header check and stdlib checksum reader.
@@ -188,6 +205,36 @@ def _copy_member(archive, raw, info, output, data_offset):
         raise ValueError(f'Bundle member length or checksum does not match: {info.filename}')
 
 
+def _copy_bzip2_member(archive, raw, info, output, data_offset):
+    # The standard ZIP reader does not bound BZIP2 expansion to the declared
+    # member length. Check the real stream in bounded blocks, including EOF.
+    with archive.open(info):
+        pass
+    raw.seek(data_offset)
+    decoder = bz2.BZ2Decompressor()
+    remaining, size, crc = info.compress_size, 0, 0
+    try:
+        while not decoder.eof:
+            chunk = b''
+            if decoder.needs_input:
+                if not remaining:
+                    raise ValueError(f'Incomplete BZIP2 bundle member: {info.filename}')
+                chunk = raw.read(min(65536, remaining))
+                if not chunk:
+                    raise ValueError(f'Truncated bundle member: {info.filename}')
+                remaining -= len(chunk)
+            data = decoder.decompress(chunk, max_length=min(65536, info.file_size - size + 1))
+            size += len(data)
+            if size > info.file_size:
+                raise ValueError(f'Bundle member exceeds declared length: {info.filename}')
+            output.write(data)
+            crc = zlib.crc32(data, crc)
+    except (OSError, EOFError) as exc:
+        raise ValueError(f'Invalid BZIP2 bundle member: {info.filename}') from exc
+    if remaining or decoder.unused_data or size != info.file_size or crc != info.CRC:
+        raise ValueError(f'Bundle member length or checksum does not match: {info.filename}')
+
+
 def extract(archive_path, destination):
     """Extract a verified dependency bundle into a new directory, never overlaying data."""
     prefix = 'LinkScribe/'
@@ -203,7 +250,10 @@ def extract(archive_path, destination):
             raise ValueError('Non-regular bundle archive member.')
         if archive.getinfo(manifest_name).file_size > 1024 * 1024:
             raise ValueError('Bundle manifest exceeds the size limit.')
-        offsets = {entry.filename: _member_data_offset(raw, entry) for entry in entries}
+        ordered = sorted(entries, key=lambda entry: entry.header_offset)
+        boundaries = [entry.header_offset for entry in ordered[1:]] + [archive.start_dir]
+        offsets = {entry.filename: _member_data_offset(raw, entry, boundary)
+                   for entry, boundary in zip(ordered, boundaries)}
         with io.BytesIO() as manifest_buffer:
             _copy_member(archive, raw, archive.getinfo(manifest_name), manifest_buffer, offsets[manifest_name])
             raw_manifest = manifest_buffer.getvalue()
