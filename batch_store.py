@@ -19,10 +19,14 @@ UNREADABLE_OPTIONS = "Saved batch settings could not be read; completed transcri
 UNREADABLE_BATCH_STATUS = "Saved batch status could not be read; stored batch data was not changed."
 UNREADABLE_BATCH_TIMESTAMPS = "Saved batch timestamps could not be read; stored batch data was not changed."
 UNREADABLE_ITEM_METADATA = "Saved batch item source, title, error or status could not be read; stored item data was not changed."
+UNREADABLE_ITEM_POSITION = "Saved batch item order could not be read; stored item data was not changed."
 
 # Only native, recognized states can be read or admitted for worker claims.
 # SQL projection avoids decoding malformed TEXT or interpreting BLOB states.
 _STATUS_SQL = "CASE WHEN typeof(status)='text' AND status IN ('queued','working','done','error') THEN status END AS status"
+# INTEGER affinity alone does not prevent damaged TEXT, REAL or BLOB positions.
+# Project invalid order metadata without decoding it or inventing its position.
+_POSITION_VALUE_SQL = "CASE WHEN typeof(position)='integer' AND position>=0 THEN position END"
 
 # Read options as bytes so invalid SQLite TEXT cannot abort the parent query.
 UNREADABLE_LIBRARY_LINK = "Saved batch item library link could not be read; stored item data was not changed."
@@ -124,6 +128,7 @@ def mark_batch(batch_id: str, status: str) -> None:
 def _admit_item_write(conn: sqlite3.Connection, job_id: str) -> dict[str, Any]:
     """Recheck journal admission inside the same transaction as the write."""
     row = conn.execute(f"""SELECT {_STATUS_SQL}, batch_id, {_LIBRARY_LINK_SQL},
+        {_POSITION_VALUE_SQL} AS position,
         CAST(source AS BLOB) source, typeof(source) source_type,
         CAST(title AS BLOB) title, typeof(title) title_type,
         CAST(error AS BLOB) error, typeof(error) error_type
@@ -132,6 +137,8 @@ def _admit_item_write(conn: sqlite3.Connection, job_id: str) -> dict[str, Any]:
         raise KeyError(f"Missing batch job: {job_id}")
     if row["status"] is None:
         raise ValueError(UNREADABLE_ITEM_METADATA)
+    if row["position"] is None:
+        raise ValueError(UNREADABLE_ITEM_POSITION)
     if row["library_id"] is None:
         raise ValueError(UNREADABLE_LIBRARY_LINK)
     parent = conn.execute(f"SELECT {_STATUS_SQL} FROM batch_queue WHERE id=?",
@@ -270,11 +277,12 @@ def _read_batch(conn: sqlite3.Connection, batch: sqlite3.Row) -> dict[str, Any]:
     # Never use substituted text to resume or update a damaged journal.
     encoding = conn.execute("PRAGMA encoding").fetchone()[0]
     children = []
-    for row in conn.execute(f"""SELECT job_id id, position, {_STATUS_SQL}, {_LIBRARY_LINK_SQL},
+    for row in conn.execute(f"""SELECT job_id id, {_POSITION_VALUE_SQL} AS position, {_STATUS_SQL}, {_LIBRARY_LINK_SQL},
                      CAST(source AS BLOB) source, typeof(source) source_type,
                      CAST(title AS BLOB) title, typeof(title) title_type,
                      CAST(error AS BLOB) error, typeof(error) error_type
-                     FROM batch_queue_items WHERE batch_id=? ORDER BY position""", (batch["id"],)):
+                     FROM batch_queue_items WHERE batch_id=?
+                     ORDER BY ({_POSITION_VALUE_SQL}) IS NULL, {_POSITION_VALUE_SQL}, job_id""", (batch["id"],)):
         item = dict(row)
         for field in ("source", "title", "error"):
             storage = item.pop(field + "_type")
@@ -294,6 +302,8 @@ def _read_batch(conn: sqlite3.Connection, batch: sqlite3.Row) -> dict[str, Any]:
             item["status"] = "error"
             item["error"] = UNREADABLE_ITEM_METADATA
             item["journal_warning"] = UNREADABLE_ITEM_METADATA
+        if item["position"] is None:
+            item.setdefault("journal_warning", UNREADABLE_ITEM_POSITION)
         if item["library_id"] is None:
             item["library_id"] = ""
             item.setdefault("journal_warning", UNREADABLE_LIBRARY_LINK)
