@@ -10,7 +10,7 @@ import evaluate_summary_quality as qa
 import pytest
 from test_greek_closing_source import (EARLIER_LABEL, VOLUNTEER, digest, qualification_excerpt,
                                        assert_prefill_replay_request, assert_prefill_replay_rejects_drift,
-                                       duplicate_count_excerpt, pending_consent_excerpt)
+                                       duplicate_count_excerpt, pending_consent_excerpt, repudiated_quote_excerpt)
 
 
 FIXTURE = Path(__file__).parent / 'fixtures' / 'summary_long_greek_3a3aa27.json.gz'
@@ -57,7 +57,7 @@ def test_exact_latest_native_capture_preserves_lost_context(monkeypatch, tmp_pat
     prior = deepcopy(CAPTURE['original_saved_summary'])
     assert prior['chapters'][0]['title'].endswith('συλλόγ')
     prior['chapters'][0]['title'] += 'ου'
-    prior['summary'] += EARLIER_LABEL + VOLUNTEER + qualification_excerpt(case) + duplicate_count_excerpt(case) + pending_consent_excerpt(case)
+    prior['summary'] += EARLIER_LABEL + VOLUNTEER + qualification_excerpt(case) + duplicate_count_excerpt(case) + pending_consent_excerpt(case) + repudiated_quote_excerpt(case)
     assert saved == prior
     assert qa.source_requests_preserve_source(case, chunks, events)
     effective = qa.effective_summary_requests(case, events, chunks)
@@ -66,7 +66,8 @@ def test_exact_latest_native_capture_preserves_lost_context(monkeypatch, tmp_pat
     for wrong in (saved['summary'].replace(EARLIER_LABEL + VOLUNTEER, '', 1),
                   saved['summary'].replace(qualification_excerpt(case), '', 1),
                   saved['summary'].replace(duplicate_count_excerpt(case), '', 1),
-                  saved['summary'].removesuffix(pending_consent_excerpt(case)),
+                  saved['summary'].replace(pending_consent_excerpt(case), '', 1),
+                  saved['summary'].removesuffix(repudiated_quote_excerpt(case)),
                   saved['summary'].replace('[45.5s] [speaker="Speaker 1"]', '[45.5s] [speaker="Speaker 2"]'),
                   saved['summary'].replace('[810.5s]', '[811.5s]'),
                   saved['summary'].replace('Άλλοι τρεις', 'Άλλοι τέσσερις'),

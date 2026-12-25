@@ -1840,6 +1840,34 @@ def expected_greek_schedule_projection(case, response):
     return prose.strip(), expected_points, True
 
 
+def expected_greek_repudiated_quote_excerpt(case, chunks, synthesis, prior_summary):
+    """Independently bind the complete repudiation to an original source note."""
+    turns = [part for group in chunks for part in group]
+    matches = []
+    for part in turns:
+        index = part["source_index"]
+        original = case["segments"][index]["text"]
+        if original != part["text"] or sum(p["source_index"] == index for p in turns) != 1:
+            continue
+        if (original.count("«") != 1 or original.count("»") != 1
+                or original.find("«") >= original.find("»")
+                or any(c in original for c in '“”„‟"‘’') or not original.rstrip().endswith(".")):
+            continue
+        tail = " ".join(unicodedata.normalize("NFC", original.partition("»")[2]).casefold().split())
+        if re.search(r"(?<!\w)δεν ήταν οδηγία\b[^.!?;]*\bδεν περιέγραφε πραγματική απόφαση\b", tail):
+            matches.append(part)
+    if len(matches) != 1:
+        return ""
+    part = matches[0]
+    raw = expected_source_request([part])
+    normalize = lambda value: " ".join(unicodedata.normalize("NFC", value).casefold().split())
+    addition = "\n\nΔιευκρίνιση από την πηγή (αυτούσια, όχι περίληψη):\n" + raw
+    if (synthesis.split("\n\n").count(raw) != 1 or normalize(part["text"]) in normalize(prior_summary)
+            or len(raw.encode("utf-8")) > 1600 or len(prior_summary + addition) > 12000):
+        return ""
+    return addition
+
+
 def greek_closing_source_projection_preserved(case, chunks, effective, summary):
     """Check separately labelled original closing and lost earlier context independently."""
     if case.get("source_language") != "el" or len(chunks) < 2 or not effective:
@@ -1873,6 +1901,7 @@ def greek_closing_source_projection_preserved(case, chunks, effective, summary):
         expected += expected_compact_source_qualification(case, chunks, text, expected)
         expected += expected_greek_duplicate_count_excerpt(case, chunks, expected)
         expected += expected_greek_pending_consent_excerpt(case, chunks, text, expected)
+        expected += expected_greek_repudiated_quote_excerpt(case, chunks, text, expected)
         return len(expected) <= 12000 and summary.get("summary") == expected
     except (AttributeError, IndexError, KeyError, TypeError, ValueError):
         return False

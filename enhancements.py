@@ -5945,6 +5945,8 @@ def summarize_segments(segments: list[dict[str, Any]],
         result["summary"] = _retain_greek_duplicate_count_context(result["summary"], chunks)
         result["summary"] = _retain_greek_pending_consent_context(
             result["summary"], chunks, synthesis_input)
+        result["summary"] = _retain_greek_repudiated_quote(
+            result["summary"], chunks, segments, synthesis_input)
     return result
 
 
@@ -6199,6 +6201,40 @@ def _retain_greek_closing_source(summary: str, chunks: list[list[dict[str, Any]]
     if len(combined) > 12000:
         raise EnhancementError("Ollama summary and closing source excerpt exceed the summary limit.")
     return combined
+
+
+def _retain_greek_repudiated_quote(summary, chunks, segments, synthesis_input):
+    """Keep a complete, explicitly repudiated quote that synthesis omitted.
+
+    Only an exact whole source turn supplied as its own synthesis note can
+    qualify. Preserve the speaker, offset and surrounding denial; never
+    present the quotation alone or treat it as a generated claim.
+    """
+    counts = Counter(part["source_index"] for group in chunks for part in group)
+    candidates = []
+    for group in chunks:
+        for part in group:
+            index, speech = part["source_index"], part["text"]
+            if counts[index] != 1 or speech != segments[index]["text"]:
+                continue
+            if (speech.count("«") != 1 or speech.count("»") != 1
+                    or speech.index("«") >= speech.index("»")
+                    or re.search(r'[“”„‟"‘’]', speech) or not speech.rstrip().endswith(".")):
+                continue
+            after = _greek_status_text(speech.split("»", 1)[1])
+            if not re.search(r"(?<!\w)δεν ήταν οδηγία\b[^.!?;]*\bδεν περιέγραφε πραγματική απόφαση\b", after):
+                continue
+            candidates.append(part)
+    if len(candidates) != 1:
+        return summary
+    part = candidates[0]
+    excerpt = _summary_excerpt([part])
+    if (synthesis_input.split("\n\n").count(excerpt) != 1
+            or _greek_status_text(part["text"]) in _greek_status_text(summary)
+            or len(excerpt.encode("utf-8")) > MAX_SUMMARY_INPUT_BYTES // 2):
+        return summary
+    combined = summary + "\n\nΔιευκρίνιση από την πηγή (αυτούσια, όχι περίληψη):\n" + excerpt
+    return combined if len(combined) <= 12000 else summary
 
 
 def _greek_volunteer_count_contrast(excerpt: str) -> bool:

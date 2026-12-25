@@ -1,0 +1,19 @@
+# Long Greek summary: preserve explicit criticism of a quoted example
+
+25 December 2026. Cumulative parent `e21ed5d1325205bfc95c70a652c1938f50b19135`; draft head `c7d4f84478a0a70a7ed22924048cf0a30544b9f7`. Read release gates and continuation #8062219517. No release criteria, version, model, input budgets, or generated output limits changed.
+
+## Actual failure and source
+
+Recovered the latest available candidate source archive at `4fd493d84dce8eeb241f908f851e5e0c1633604e` (Actions artifact 17728649153; inner ZIP SHA256 `ee019cb9723c613602d874abf0cc22070a06dda9f48338a08907cfda88cdf1cc`) and its real long Greek Qwen3 4B evaluation (artifact 17730449606, ZIP SHA256 `4128b17f29457aae3c1183f1481046ed98c61a4aa8166658930f6a195aaf208a`, summary-evaluation.json SHA256 `42957e5c83d8655142669269fc56479eb88c2629126345c8365f73d7ef8bf56c`). The actual 24 December run took 1536.616 s for the long case, 22 inference and 11 control calls. Structural pass was true, semantic quality unreviewed. The complete quotation and same-turn explicit repudiation at 450.5 s reached final synthesis but disappeared from saved summary and key points, violating a declared review criterion. This does not establish that the generated summary endorsed the false claim. Other omissions remain, including the unaccepted estimate in generated prose; the saved source excerpt supplies no payment, not a fully faithful generated summary.
+
+## Change
+
+When compact Greek synthesis omits an exact complete earlier source turn with a balanced quotation and explicit denial of its instruction and decision status, preserve that turn as a separately labelled verbatim source clarification, with offset and speaker. Require unique whole source binding, exact standalone synthesis note, existing byte/character limits, and no duplicate. Decline partial, competing, nested, unbound or oversized quotes. This is source evidence, not generated prose or a general semantic classifier. Existing independent evaluator checks the exact addition and rejects dropped or altered context. Existing captured replies remain unchanged; prior assertions now require the new source clarification and reject its removal in addition to prior corruptions.
+
+## Verification
+
+Reconstructed the current parent enhancements.py by applying the GitHub compare patch to the recovered archive, matching GitHub blob `b22abd6dd5944ee719e073ee5ea71fde1d823ce4`. Existing edited evaluator and regression parent blobs matched the archive and GitHub. All 33 requests and timeouts in the actual capture replayed exactly on the reconstructed current production module before and after the change. Parent reproduces the original saved summary; candidate differs only by the complete separately labelled original turn. The independent evaluator rejects the original omission. Fifteen new focused controls and the broader Greek summary/quote/context selection passed: 415 tests (6.94 s pytest, 11.40 s elapsed, 152460 KiB test-process max RSS). Earlier regression runs exposed stale expected saved-summary assertions, corrected to independently require the exact new excerpt and reject its removal. Storage/export/backup tests in that selection used the recovered archive's other modules; this is not full exact cumulative integration, new inference or whole-machine resource qualification.
+
+Replay from repository root with the original Actions artifact ZIP downloaded: `PYTHONPATH=.:tests python docs/greek-summary-repudiated-quote-2026-12-25/replay.py PATH_TO_ARTIFACT.zip`. For the parent use the same script with `--parent`.
+
+Direct Git DNS unavailable; exact draft API regression job 159155250522 log download again returns HTTP404 BlobNotFound and current candidate archive run has no artifacts. Native speech dependencies unavailable locally. Do not blindly rerun costly hosted jobs; real language, speech, browser, full install and whole-machine gates remain open. No v1.0 claim.
