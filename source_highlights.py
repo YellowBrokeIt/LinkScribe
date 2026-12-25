@@ -276,6 +276,12 @@ def select_highlights(segments: list[dict[str, Any]],
     closing = next(i for i in range(len(segments) - 1, -1, -1) if meaningful[i])
     closing_core = None
     omitted_oversized = False
+    source_start = segments[0]["start"]
+    # Passage counts can be highly skewed by dense dialogue early in a
+    # recording. Diversity should follow source time, not cue density. Use
+    # the last passage start so a long or overlapping end cannot skew buckets.
+    # Equal start times retain the previous ordinal fallback.
+    source_span = segments[passages[-1][0]]["start"] - source_start
     for index, ((first, last), (terms, priority)) in enumerate(zip(passages, feature_rows)):
         if not any(meaningful[first:last + 1]):
             continue
@@ -298,7 +304,8 @@ def select_highlights(segments: list[dict[str, Any]],
         score = topicality + priority + 0.2 * index / max(1, len(passages) - 1)
         # Keep only the context range. Materializing a union for every
         # candidate duplicates many term sets on long transcripts.
-        bucket = min(2, index * 3 // len(passages))
+        bucket = (min(2, int((segments[first]["start"] - source_start) * 3 / source_span))
+                  if source_span > 0 else min(2, index * 3 // len(passages)))
         candidates.append((left, right, score, terms, bucket, context_first, context_last, index))
         if first <= closing <= last:
             closing_core = (first, last, score, terms, bucket, index, index, index)
