@@ -497,6 +497,10 @@ def _stage_restore_records(text: str, manifest: dict, staging: BinaryIO) -> tupl
                         while True:
                             if count >= MAX_RECORDS:
                                 raise BackupError("Backup contains too many records.")
+                            # The admitted manifest already fixes the exact count.
+                            # Do not decode or stage records beyond that count.
+                            if count >= manifest["records"]:
+                                raise BackupError("Backup manifest does not match its records.")
                             record = value()
                             if (manifest["version"] == 1 and isinstance(record, dict)
                                     and record.get("highlights") is not None):
