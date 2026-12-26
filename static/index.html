@@ -1044,16 +1044,38 @@
      }
    }catch(e){if(request===batchHistoryRequest)target.textContent="Could not read batch history: "+e.message;}
  }
+ let libraryRestorePending=false;
  $("library-restore-btn").addEventListener("click",async()=>{
-   const file=$("library-restore-file").files[0];
-   if(!file){$("library-feedback").textContent="Select a LinkScribe backup ZIP first.";return;}
+   if(libraryRestorePending)return;
+   const input=$("library-restore-file"),button=$("library-restore-btn"),feedback=$("library-feedback");
+   const file=input.files[0];
+   if(!file){feedback.textContent="Select a LinkScribe backup ZIP first.";return;}
    if(!confirm("Import missing transcripts from this backup? Existing transcripts and edits will not be changed."))return;
-   $("library-feedback").textContent="Validating the backup...";
-   const body=new FormData();body.set("file",file);
-   try{const result=await api("/api/library/restore",{method:"POST",body});
-     $("library-feedback").textContent=`Restore complete: ${result.imported} imported; ${result.already_present} already in your library.`;
-     $("library-restore-file").value="";await loadLibrary();}
-   catch(e){$("library-feedback").textContent="Restore rejected: "+e.message;}
+   libraryRestorePending=true;button.disabled=true;input.disabled=true;
+   feedback.textContent="Validating the backup...";
+   try{
+     const body=new FormData();body.set("file",file);
+     const result=await api("/api/library/restore",{method:"POST",body});
+     const count=value=>Number.isSafeInteger(value)&&value>=0;
+     if(result?.ok!==true||!count(result.total)||!count(result.imported)||
+        !count(result.already_present)||result.imported>result.total||
+        result.total-result.imported!==result.already_present)
+       throw Error("The server did not return a valid restore receipt.");
+     const message=`Restore complete: ${result.imported} imported; ${result.already_present} already in your library.`;
+     feedback.textContent=message;
+     input.value="";
+     try{await loadLibrary();}
+     catch(e){feedback.textContent=message+" Library refresh failed; select Refresh to check the saved transcripts.";}
+   }catch(e){
+     if([400,403,409,413,422].includes(e.httpStatus)){
+       feedback.textContent="Restore rejected: "+e.message;
+     }else{
+       feedback.textContent="Restore outcome could not be confirmed: "+e.message+
+         " Refresh the library to check what was imported before retrying.";
+     }
+   }finally{
+     libraryRestorePending=false;button.disabled=false;input.disabled=false;
+   }
  });
  $("diagnostics-btn").addEventListener("click",async()=>{
    $("setup-info").hidden=false;$("setup-info").textContent="Checking local installation...";
