@@ -229,6 +229,12 @@ def mark_item(job_id: str, status: str, title: str = "", error: str = "", librar
                 value.encode("utf-8", errors="strict")
             except UnicodeError:
                 raise ValueError(UNREADABLE_ITEM_METADATA) from None
+        # Browser backups restore transcript records, not batch journals. A
+        # deliberate removal is terminal even if a same-ID transcript is
+        # subsequently restored before a stale worker acknowledges its work.
+        # Do not relink it, reopen processing, or rewrite the removal receipt.
+        if previous["status"] == "error" and previous["error"] == REMOVED_ERROR:
+            return "error"
         if status == "done":
             saved = conn.execute("SELECT CAST(title AS BLOB) AS title, typeof(title) AS title_type "
                                  "FROM transcripts WHERE id=?", (library_id,)).fetchone()
