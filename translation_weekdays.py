@@ -1,7 +1,8 @@
 """Conservative named-weekday substitution checks for English/Greek.
 
 This is not a date parser or semantic validator. Only an explicit temporal
-weekday replaced by a different explicit weekday is actionable. Ambiguous
+weekday replaced by a different explicit weekday, or a reversed single
+explicit directed range, is actionable. Ambiguous
 Greek ordinals and personal names are deliberately not inferred from spelling.
 """
 from __future__ import annotations
@@ -102,6 +103,48 @@ def _inventory(text: str, language: str) -> tuple[set[int], set[int]]:
     return explicit, possible
 
 
+def _directed_range(text: str, language: str) -> tuple[int, int] | None:
+    """Recognize one complete from/to pair, never an unordered between pair.
+
+    Decline multiple weekday mentions, ambiguous Greek names/ordinals and
+    possessive or otherwise qualified endpoints rather than guessing which
+    range corresponds to which in the translation.
+    """
+    text = unicodedata.normalize("NFC", text)
+    forms = _FORMS[language]
+    mentions = []
+    for match in _WORD.finditer(text):
+        day = forms.get(_fold(match.group()))
+        if day is not None:
+            mentions.append((match, day))
+            if len(mentions) > 2:
+                return None
+    if len(mentions) != 2:
+        return None
+    (first, start), (second, end) = mentions
+    if start == end or not re.match(r"^\s*(?:[,.;!?·…:]|$)", text[second.end():]):
+        return None
+    before = _fold(text[max(0, first.start() - 96):first.start()])
+    between = _fold(text[first.end():second.start()])
+    if language == "en":
+        if (not re.search(r"\bfrom\s+(?:the\s+)?$", before)
+                or not re.fullmatch(r"\s+to\s+(?:the\s+)?", between)
+                or any(_fold(m.group()) != _fold(_EN[d]) for m, d in mentions)):
+            return None
+    else:
+        if (not _EL_RANGE_START.search(before)
+                or not re.fullmatch(r"\s+(?:μεχρι|εωσ|ωσ)\s+(?:(?:τη|την|το)\s+)?", between)
+                or any(d in (4, 6) or not m.group()[0].isupper()
+                       or _fold(m.group()) != _fold(_EL[d]) for m, d in mentions)):
+            return None
+    return start, end
+
+
+def _range_reversed(original: str, translated: str, source: str, target: str) -> bool:
+    original_range = _directed_range(original, source)
+    return original_range is not None and _directed_range(translated, target) == original_range[::-1]
+
+
 def weekday_guidance(texts: list[str], source: str | None, target: str) -> str:
     if {source, target} != {"en", "el"}:
         return ""
@@ -121,12 +164,14 @@ def weekday_substituted(original: str, translated: str, source: str | None, targ
     # Require evidence of both a missing explicit source day and a genuinely
     # new explicit target day. Relative paraphrases, ambiguous names, and
     # repeated same-day mentions are not rejected by this narrow guard.
-    return bool(source_explicit - target_possible and target_explicit - source_possible)
+    return (bool(source_explicit - target_possible and target_explicit - source_possible)
+            or _range_reversed(original, translated, source, target))
 
 
 def weekday_recovery_preserved(original: str, translated: str, source: str, target: str) -> bool:
     """After an observed substitution, require the original named days back."""
-    return not (_inventory(original, source)[0] - _inventory(translated, target)[1])
+    return (not (_inventory(original, source)[0] - _inventory(translated, target)[1])
+            and not _range_reversed(original, translated, source, target))
 
 
 _DAY_MARKER = re.compile(r"\[\[LSDAY_[A-Z]\]\]")
