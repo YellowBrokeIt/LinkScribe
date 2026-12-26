@@ -104,7 +104,7 @@ def _inventory(text: str, language: str) -> tuple[set[int], set[int]]:
 
 
 def _directed_range(text: str, language: str) -> tuple[int, int] | None:
-    """Recognize one complete from/to pair, never an unordered between pair.
+    """Recognize one complete directed from/to range, never an unordered between pair.
 
     Decline multiple weekday mentions, ambiguous Greek names/ordinals and
     possessive or otherwise qualified endpoints rather than guessing which
@@ -128,7 +128,7 @@ def _directed_range(text: str, language: str) -> tuple[int, int] | None:
     between = _fold(text[first.end():second.start()])
     if language == "en":
         if (not re.search(r"\bfrom\s+(?:the\s+)?$", before)
-                or not re.fullmatch(r"\s+to\s+(?:the\s+)?", between)
+                or not re.fullmatch(r"\s+(?:to|through|until|till)\s+(?:the\s+)?", between)
                 or any(_fold(m.group()) != _fold(_EN[d]) for m, d in mentions)):
             return None
     else:
