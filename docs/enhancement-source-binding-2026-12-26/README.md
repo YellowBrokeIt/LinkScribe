@@ -1,0 +1,9 @@
+# Bind saved enhancement responses to their requested source — 26 December 2026
+
+Parent 1ed7754f875dc0f9c8042805405e9235040daeda; feature head c7d4f84478a0a70a7ed22924048cf0a30544b9f7; HTML blob 53086368b46087d9dab68792074cf2023e56d4d9. Read documented acceptance gates and latest PR evidence 8100128251. Review parent 64 ahead / 0 behind feature.
+
+The actual app.py generation/highlight handlers return the exact committed record, with library._next_revision advancing the revision. The prior client accepted any response with the matching ID, including old revisions, changed source text, speaker/timing, or absent requested outputs, then reported generation success or replaced the editor source. Capture the selected source's title, language, method and segment text/timing/speaker before awaiting the POST. Validate the returned identity, advancing finite revision, unchanged source, and requested output presence/basic shape before any editor or result reconciliation. Empty legacy translation strings remain accepted as in the server contract. No retry or model change; server remains responsible for complete schema and content validation. This is not a semantic/ASR accuracy check.
+
+Exact production functions in V8 with controlled replies and DOM stubs: 43/99 parent, 99/99 candidate. Prior 37 identity/save controls retained with API-consistent successful generation fixtures; new 62 cases include each of highlights, English, Greek and summary and empty legacy translation text. Both actual hosted log requests (160112353523 and 159155250522) again returned HTTP404 BlobNotFound on this run. Local Git DNS and av/faster_whisper/ctranslate2 remain unavailable. No redundant hosted execution, no full browser/HTTP/native inference claim, no gate closure or changed version.
+
+Run node tests/test_library_response_identity.mjs from the checkout. The exact functions and test cases were executed in V8 rather than Node file-loading wrapper.
