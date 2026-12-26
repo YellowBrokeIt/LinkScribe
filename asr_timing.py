@@ -198,6 +198,13 @@ def project_segments(baseline, raw, adjusted, mapping, windows, duration, bound:
             except (ValueError, TypeError, KeyError):
                 valid = False
                 break
+        # A changed segment interval comes from the same optional alignment
+        # as its words. If that evidence is incomplete or invalid, do not
+        # pass the altered interval to whole-segment speaker assignment.
+        # Keep valid unchanged intervals and the complete original text.
+        if not valid and (item["start"], item["end"]) != (original["start"], original["end"]):
+            item.update(start=original["start"], end=original["end"])
+            fallback.add(index)
         item["_words"] = private if valid else []
         output.append(item)
     output, conflicts = resolve_interval_conflicts(output, baseline, duration)

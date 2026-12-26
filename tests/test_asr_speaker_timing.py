@@ -371,5 +371,72 @@ def test_production_projection_matches_all_five_retained_offline_results():
                 windows[index] = (window["seek"] / 100, min(duration, (window["seek"] + window["num_frames"]) / 100))
         result = timing.project_segments(baseline, case["raw_segments"], adjusted, mapping, windows,
                                           duration, app._bounded_asr_interval)
-        assert result.segments == reviewed["candidate_segments"]
-        assert result.provenance["original_timing_segments"] == len(reviewed["projection"]["fallback_segment_indices"])
+        expected_segments = deepcopy(reviewed["candidate_segments"])
+        reverted = set(reviewed["projection"]["fallback_segment_indices"])
+        if case["id"] == "official-tears-of-steel-stereo-full":
+            # Six historical intervals had already lost all word evidence;
+            # restoring segment 58 also conflicts with its valid neighbor 59.
+            # Keep the old reviewed output as an immutable comparison, not a
+            # reference for fresh acoustic accuracy.
+            for index in (55, 58, 65, 66, 67, 78):
+                assert not expected_segments[index]["_words"]
+                assert expected_segments[index]["start"] != baseline[index]["start"] or expected_segments[index]["end"] != baseline[index]["end"]
+            assert expected_segments[59]["_words"]
+            assert expected_segments[59]["start"] < baseline[58]["end"]
+            for index in (55, 58, 59, 65, 66, 67, 78):
+                expected_segments[index] = {**baseline[index], "_words": []}
+                reverted.add(index)
+        assert result.segments == expected_segments
+        assert result.provenance["original_timing_segments"] == len(reverted)
+        assert [s["text"] for s in result.segments] == [s["text"] for s in baseline]
+        assert all(a["end"] <= b["start"] + 1e-9 for a, b in zip(result.segments, result.segments[1:]))
+
+
+@pytest.mark.parametrize("damage", ["zero", "reverse", "nan", "outside", "overlap", "missing", "wrong_text", "unmapped"])
+def test_changed_optional_interval_requires_complete_word_evidence(damage):
+    baseline = [{"start": 1., "end": 3., "text": "Owned words"}]
+    raw = [{**baseline[0], "tokens": [1, 2]}]
+    adjusted = [{**raw[0], "start": 0.5, "end": 2.5, "words": [
+        {"word": "Owned", "start": 0.5, "end": 1.5},
+        {"word": " words", "start": 1.5, "end": 2.5}]}]
+    words = adjusted[0]["words"]
+    if damage == "zero": words[0]["end"] = 0.5
+    elif damage == "reverse": words[0]["end"] = 0.4
+    elif damage == "nan": words[0]["end"] = float("nan")
+    elif damage == "outside": words[1]["end"] = 2.8
+    elif damage == "overlap": words[1]["start"] = 1.2
+    elif damage == "missing": words.clear()
+    elif damage == "wrong_text": words[1]["word"] = " changed"
+    result = timing.project_segments(baseline, raw, adjusted, [damage != "unmapped"], [(0, 4)], 4, app._bounded_asr_interval)
+    assert result.segments == [{**baseline[0], "_words": []}]
+    assert result.provenance["original_timing_segments"] == 1
+    assert result.provenance["word_timed_segments"] == 0
+    assert result.warnings and result.provenance["status"] == "partial"
+
+
+def test_valid_changed_interval_and_unchanged_invalid_interval_remain_distinct():
+    baseline = [{"start": 1., "end": 3., "text": "Owned words"}, {"start": 4., "end": 5., "text": "Other"}]
+    raw = [{**item, "tokens": [1]} for item in baseline]
+    adjusted = [{**raw[0], "start": 0.5, "end": 2.5, "words": [{"word": "Owned words", "start": 0.5, "end": 2.5}]},
+                {**raw[1], "words": [{"word": "Other", "start": 4., "end": 4.}]}]
+    original = deepcopy((baseline, raw, adjusted))
+    result = timing.project_segments(baseline, raw, adjusted, [True, True], [(0, 6)] * 2, 6, app._bounded_asr_interval)
+    assert result.segments == [{"start": 0.5, "end": 2.5, "text": "Owned words", "_words": adjusted[0]["words"]},
+                               {**baseline[1], "_words": []}]
+    assert result.provenance["original_timing_segments"] == 0
+    assert result.provenance["word_timed_segments"] == 1 and len(result.warnings) == 1
+    assert (baseline, raw, adjusted) == original
+
+
+def test_retained_actual_two_reader_timing_projection_is_unchanged():
+    path = Path(__file__).resolve().parents[1] / "docs/hosted-speaker-f2ebd04-2026-11-28/hosted/artifact/speaker-app-report.json"
+    report = json.loads(path.read_text(encoding="utf-8"))
+    observed = report["fixed_text_timing_calls"][0]
+    baseline, raw, expected = observed["baseline_segments"], observed["raw_segments"], observed["segments"]
+    duration = observed["waveform"]["sample_count"] / 16000
+    adjusted = [{**native, "start": item["start"], "end": item["end"], "words": item["_words"]}
+                for native, item in zip(raw, expected)]
+    windows = [(native["seek"] / 100, min(duration, native["seek"] / 100 + 30)) for native in raw]
+    result = timing.project_segments(baseline, raw, adjusted, [True] * len(raw), windows, duration, app._bounded_asr_interval)
+    assert result.segments == expected == report["actual_speaker_calls"][0]["input_segments"]
+    assert result.provenance == observed["provenance"] and result.warnings == observed["warnings"]
