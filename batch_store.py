@@ -274,10 +274,14 @@ def delete_library_record(identifier: str) -> bool:
         deleted = conn.execute("DELETE FROM transcripts WHERE id=?", (identifier,))
         if not deleted.rowcount:
             return False
+        # A restored transcript can be removed again independently. Preserve
+        # the original terminal receipt rather than dating the old batch item
+        # with the deletion of a separate library-only restoration.
         conn.execute("""UPDATE batch_queue_items SET status='error', error=?,
-                     library_id='', updated_at=? WHERE job_id=?""",
+                     library_id='', updated_at=? WHERE job_id=?
+                       AND NOT (status='error' AND error=? AND library_id='')""",
                      (REMOVED_ERROR,
-                      time.time(), identifier))
+                      time.time(), identifier, REMOVED_ERROR))
         return True
 
 

@@ -15,8 +15,8 @@ def seed(tmp_path, monkeypatch, raw, encoding="UTF-8"):
         conn.execute(f"PRAGMA encoding='{encoding}'")
         conn.execute("CREATE TABLE encoding_probe (value TEXT)")
     with library._transaction() as conn:
-        conn.execute("CREATE TABLE batch_queue_items (job_id TEXT, library_id TEXT, title TEXT, updated_at REAL)")
-        conn.execute("INSERT INTO batch_queue_items VALUES ('a','a','Original',1)")
+        conn.execute("CREATE TABLE batch_queue_items (job_id TEXT, library_id TEXT, title TEXT, updated_at REAL, status TEXT NOT NULL DEFAULT 'done', error TEXT NOT NULL DEFAULT '')")
+        conn.execute("INSERT INTO batch_queue_items (job_id,library_id,title,updated_at) VALUES ('a','a','Original',1)")
         conn.execute("""INSERT INTO transcripts
             (id,source,title,language,method,segments,plain_text,translations,summary,highlights,processing_metadata,created_at,updated_at)
             VALUES ('a','source','Original','el','local_audio_ai',?,?,'{"en":[]}','{"summary":"saved"}','{}',?,1,1)""",
@@ -39,7 +39,7 @@ def test_rename_keeps_raw_data_and_source_edit_conflicts(tmp_path, monkeypatch, 
     revision = library.update_revision("a", "Μετονομασία", SEGMENTS, expected_updated_at=1)
     after, updated_journal = snapshot()
     assert after == ("Μετονομασία", revision, *before[2:])
-    assert updated_journal == (*journal[:2], "Μετονομασία", revision)
+    assert updated_journal == (*journal[:2], "Μετονομασία", revision, *journal[4:])
     with pytest.raises(library.EditConflict, match="metadata is damaged"):
         library.update_revision("a", "Do not save", CHANGED, expected_updated_at=revision)
     assert snapshot() == (after, updated_journal)

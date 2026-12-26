@@ -83,8 +83,8 @@ def test_failed_batch_title_update_rolls_back_and_closes(tracked):
     connection = real_connect(library.DB_FILE)
     try:
         with connection:
-            connection.execute("CREATE TABLE batch_queue_items (title TEXT, updated_at REAL, library_id TEXT, job_id TEXT)")
-            connection.execute("INSERT INTO batch_queue_items VALUES ('Greek', 1, 'a', 'a')")
+            connection.execute("CREATE TABLE batch_queue_items (title TEXT, updated_at REAL, library_id TEXT, job_id TEXT, status TEXT NOT NULL DEFAULT 'done', error TEXT NOT NULL DEFAULT '')")
+            connection.execute("INSERT INTO batch_queue_items (title,updated_at,library_id,job_id) VALUES ('Greek', 1, 'a', 'a')")
             connection.execute("CREATE TRIGGER reject_title BEFORE UPDATE ON batch_queue_items BEGIN SELECT RAISE(ABORT, 'blocked'); END")
         with pytest.raises(sqlite3.IntegrityError, match="blocked"):
             library.update_revision("a", "Wrong", SEGMENTS)

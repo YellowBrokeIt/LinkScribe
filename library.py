@@ -1012,9 +1012,13 @@ def update_revision(identifier: str, title: str, segments: list[dict[str, Any]],
         if connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='batch_queue_items'").fetchone():
             # A journal pointer is not an independent identity. Match the job
             # itself, and do not rewrite rows with damaged/cross-job pointers.
+            # Library-only restoration does not resurrect a removed batch item.
+            # Its title and timestamp describe the original removal receipt.
+            from batch_store import REMOVED_ERROR
             connection.execute("""UPDATE batch_queue_items SET title=?,updated_at=?
-                WHERE job_id=? AND typeof(library_id)='text' AND library_id IN ('', job_id)""",
-                               (title, now, identifier))
+                WHERE job_id=? AND typeof(library_id)='text' AND library_id IN ('', job_id)
+                  AND NOT (status='error' AND error=?)""",
+                               (title, now, identifier, REMOVED_ERROR))
         return now if cursor.rowcount > 0 else None
 
 

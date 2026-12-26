@@ -1,0 +1,17 @@
+# Preserve removed batch receipts during independent library edits (26 December 2026)
+
+Draft PR #2 feature head c7d4f84478a0a70a7ed22924048cf0a30544b9f7; cumulative parent ed007ee93805299e5b3200c463aae47e6f1a5ef4. Read release acceptance gates and latest continuation #8089653365 before choosing work. Exact parent library.py (1607c385526e24c53ce4b05972b0392fcb9ca4d7) and batch_store.py (755249e0844a1db2eeba67c8983f772237dffff6) reconstructed from verified source archive 17728649153 at 4fd493d (outer SHA256 25a690b37fc0d68bcd4a869645a1e4ed585d7e182344666dec5aa866ed8247a4, inner SHA256 ee019cb9723c613602d874abf0cc22070a06dda9f48338a08907cfda88cdf1cc), applying the exact cumulative comparison patch and verifying Git blob IDs.
+
+## Failure and correction
+
+A library-only backup restore cannot reattach a transcript to its old batch, but the prior edit path still rewrites the removed item's historical title and timestamp; deleting the restored record again also rewrites its removal timestamp. The regression is constructed with actual SQLite and backup round trips, not a reported production incident. The candidate excludes terminal removal receipts from title mirroring and skips re-dating an already removed, detached item. The independently restored transcript remains editable and deletable, source edits still invalidate translations, and ordinary attached and pending-item title mirroring remains intact. Three older narrow test fixtures are updated to include the status and error columns already present in all production journals; assertions are preserved, including rollback and unchanged journal columns.
+
+## Verification
+
+Parent: 9 failed / 3 passed in 1.84s. Candidate: 126 passed, 2 skipped in 25.37s, exit 0 with plugin autoload disabled. Twelve new cases cover rename, source edit, second deletion and attached peer edits in UTF-8/UTF-16LE/UTF-16BE. Nine corrected cases also open the on-disk database in a genuinely separate Python interpreter; this is a database restart check, not a full ASGI server restart. Actual ZIP backup and restore, translation invalidation, retained peer records, receipt and late acknowledgement checks. Exact modified production modules and three existing fixture blobs were verified against parent before changing. Supporting library_backup.py, source_highlights.py, app.py and other modules are archival, not full cumulative source. A broader run timed out after partial progress; not counted. Two inherited skipped controls remain.
+
+Reproduce: PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q tests/test_restored_batch_receipt_edits.py tests/test_library_batch_edit_identity.py tests/test_library_connection_lifetime.py tests/test_metadata_edit_damage.py tests/test_batch_ack_identity.py tests/test_batch_ack_text.py
+
+Candidate tested blobs: library.py bcfedd926cab246298d6ae49d60abbbb55810073; batch_store.py 0e232ce24844b8968f7a90f3613d2ad37b66c7e4; new test 5bd71e2a205599cc4b62f95488c76272de248569; core mutation fixture dfaace53f99eabf6cf43ad72f245fc88d0ae5092; connection fixture 68a59fae53c2e568096e6cc228d5f9b143142fa3; metadata fixture 075d7f005cfee3da2cb105538976f2224750cd1c.
+
+Fresh hosted job logs 160112353523 and 159155250522 at 10:28 UTC both returned HTTP404 BlobNotFound; job step lookups empty. Direct Git DNS failed; Faster Whisper, PyAV and CTranslate2 unavailable locally. No redundant hosted retry, native inference or full cumulative qualification. Release version and acceptance gates unchanged.
