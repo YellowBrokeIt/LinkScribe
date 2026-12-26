@@ -425,8 +425,17 @@ def _sentence_units(text: str, source: str):
     start = 0
     for boundary in re.finditer(f"({punctuation})(\\s+)", text):
         if boundary.group(1) == ".":
-            match = re.search(r"([\w.]+)$", text[:boundary.start()])
-            preceding = match.group(1) if match else ""
+            # Scan only the adjacent word/dot run. An unanchored regex
+            # search of the entire prefix can be quadratic when a long run
+            # ends in an unrelated punctuation mark. Preserve Python's $ rule
+            # of also matching immediately before a single final newline.
+            end = boundary.start()
+            if end and text[end - 1] == "\n":
+                end -= 1
+            begin = end
+            while begin and (text[begin - 1].isalnum() or text[begin - 1] in "_."):
+                begin -= 1
+            preceding = text[begin:end]
             if (preceding.casefold() in abbreviations or
                     (len(preceding) == 1 and preceding.isupper()) or
                     (preceding.replace(".", "").isupper() and

@@ -1,0 +1,11 @@
+# Bounded Marian sentence lookbehind — 26 December 2026
+
+Exact cumulative parent c9ebf7ee1502b365687d79225c8ab2dafb9ffbbd; draft PR #2 head c7d4f84478a0a70a7ed22924048cf0a30544b9f7. Read release gates and continuation comment 8080171109. The source archive for 4fd493d was recovered from artifact 17728649153; outer SHA256 25a690b37fc0d68bcd4a869645a1e4ed585d7e182344666dec5aa866ed8247a4, inner SHA256 ee019cb9723c613602d874abf0cc22070a06dda9f48338a08907cfda88cdf1cc (manifest match). Its marian_translation.py matched exact cumulative parent blob 70c3dc1cbdd1da4fbf57f6f7d0aa356b13d94b53. Other test files are archival.
+
+The prior sentence splitter searched every possible start in an entire prefix for a word/dot run ending at the period. For a valid near-limit segment with 24,990 ASCII letters followed by comma, period and space, that unsuccessful search took 4.568 seconds on this worker. The candidate scans only the adjacent run, preserving Unicode word semantics and the original regex's final-newline rule. The same input took 0.000080 seconds (single timed calls, sentence splitting only, not translation speed or whole-process resource qualification). Model inputs, source characters, limits, and translation settings are unchanged.
+
+New focused tests: parent 2 passed/3 failed; candidate 5/5. 2,400 seeded bilingual parity cases preserve exact units and characters. Combined candidate: 37 passed (sentence scan, layout preservation, nested quotes, assembly bound). The retained actual provider recording from artifact 17623077062 (outer SHA256 d7ec6c2874687d438be40b2a2a3c348b80c2478ee039ede7c88fe1dfcc3ca947) has identical text units for 74/74 segments. No new speech or translation inference, semantic approval or gate closure.
+
+Tested production blob 3e6c2ce9b6da2fd6b125c6a676546db943c3aceb; test blob e4703aa2685f23101467eca575062482b749153b. Run python -m pytest -q tests/test_marian_sentence_scan.py tests/test_marian_layout_preservation.py tests/test_marian_nested_quotes.py tests/test_marian_assembly_bound.py.
+
+Git DNS still fails. Native faster_whisper, PyAV and CTranslate2 are missing; installed Torch and SpeechBrain do not supply the missing models. Full cumulative qualification remains outstanding. Version 0.3.0; no provider access workaround or changed release thresholds.
