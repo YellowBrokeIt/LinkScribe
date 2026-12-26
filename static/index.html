@@ -689,6 +689,7 @@
  function markEditorDirty(){editorDirty=true;editorRevision++;$("editor-highlights").disabled=true;updateEditorGenerationControls();}
  $("edit-title").addEventListener("input",()=>{if(editing){editing.title=$("edit-title").value;markEditorDirty();}});
  async function showResults(job, scroll=true, savedRecord=null) {
+   if(job.library_id&&job.library_id!==job.id)throw Error("Saved transcript identity could not be confirmed.");
    resultJob=job;
    const root=$("results");
    $("result-meta").textContent=`${job.title} · ${job.language} · ${job.method.replaceAll("_"," ")} · ${job.segments} segments`;
@@ -713,6 +714,7 @@
        // snapshot. Do not fetch it again and risk losing committed details.
        const record=savedRecord||await readStatus(`/api/library/${encodeURIComponent(job.library_id)}`);
        if(resultJob!==job)return;
+       if(record?.id!==job.library_id)throw Error("Saved transcript identity could not be confirmed.");
        renderDownloads($("downloads"),downloadRoot,{summary:!!record.summary,translation:Object.keys(record.translations||{}),highlights:!!record.highlights});
        renderHighlights($("highlights-result"),record.highlights,record.segments,index=>openEditor(job.library_id,index));
        renderSummary($("summary-result"),record.summary,record.segments,(index,start)=>openEditor(job.library_id,index,start));
@@ -1128,7 +1130,7 @@
        $("editor-message").textContent="Newer edits were kept. Save or discard them before opening another transcript.";
        return;
      }
-     if(reviewRegion&&saved.id!==id)throw Error("Saved transcript identity could not be confirmed.");
+     if(saved?.id!==id)throw Error("Saved transcript identity could not be confirmed.");
      editing=saved;rememberEditorSource(saved);editorRevision=0;
      const reviewBound=!reviewRegion||hasAudioReviewRegion(saved.processing_metadata?.warnings,reviewRegion);
      const chapterBound=chapterStart===null||saved.segments[sourceIndex]?.start===chapterStart;
@@ -1158,6 +1160,7 @@
    editorHighlighting=true;$("editor-highlights").disabled=true;$("editor-save").disabled=true;updateEditorGenerationControls();
    try{
      const saved=await api(`/api/library/${encodeURIComponent(id)}/highlights?expected_updated_at=${encodeURIComponent(expected)}`,{method:"POST"});
+     if(saved?.id!==id)throw Error("Saved transcript identity could not be confirmed. Reload before retrying.");
      // Only reconcile the exact revision selected by this operation. Preserve
      // unsaved text, even when the same transcript was closed and reopened.
      if(!editing||editing.id!==id||editing.updated_at!==expected)return;
@@ -1185,6 +1188,7 @@
      $("editor-message").textContent="Waiting for local AI. You can continue reading or close the editor; the saved transcript stays available.";
      try{
        const saved=await api(`/api/library/${encodeURIComponent(id)}/generate/${kind}?expected_updated_at=${encodeURIComponent(expected)}`,{method:"POST"});
+       if(saved?.id!==id)throw Error("Saved transcript identity could not be confirmed. Reload before retrying.");
        if(tab==="library")loadLibrary();
        void refreshBatchAfterLibraryChange(id);
        if(resultJob?.library_id===id && !$("results").hidden){
@@ -1256,6 +1260,7 @@
      }
      const receipt=operation.receipt;
      const saved=await readStatus(`/api/library/${encodeURIComponent(id)}`);
+     if(saved?.id!==id)throw Error("Saved transcript identity could not be confirmed.");
      if(saved.updated_at===expected)throw Error("The saved version has not arrived yet.");
      operation.pending=false;
      if(saved.updated_at!==receipt.updated_at){
