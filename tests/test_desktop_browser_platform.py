@@ -22,7 +22,10 @@ def test_platform_browser_dispatch(monkeypatch, platform, available, expected):
     monkeypatch.setattr(launcher, "sys", SimpleNamespace(platform=platform, stderr=sys.stderr))
     monkeypatch.setattr(launcher.shutil, "which", available.get)
     calls = []
-    monkeypatch.setattr(launcher.subprocess, "Popen", lambda *a, **k: calls.append((a, k)))
+    def spawn(*a, **k):
+        calls.append((a, k))
+        return SimpleNamespace(wait=lambda timeout: 0)
+    monkeypatch.setattr(launcher.subprocess, "Popen", spawn)
     launcher.open_browser(URL)
     assert calls == [(([expected, URL],), dict(stdin=subprocess.DEVNULL,
                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,

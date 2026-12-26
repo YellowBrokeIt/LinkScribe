@@ -185,17 +185,29 @@ def open_browser(url: str) -> None:
         except OSError:
             print(f"Could not start the browser. Open {url} manually.", file=sys.stderr)
         return
-    # macOS uses Launch Services to open the user's default browser.
-    browser = shutil.which("open") if sys.platform == "darwin" else None
-    browser = browser or shutil.which("google-chrome") or shutil.which("xdg-open")
-    if not browser:
-        print(f"No desktop browser launcher was found. Open {url} manually.", file=sys.stderr)
-        return
-    try:
-        subprocess.Popen([browser, url], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, start_new_session=True)
-    except OSError:
+    # Keep the platform preference, but try another opener after a definite
+    # launch failure. A running browser is not a failure; never stop it or
+    # open a duplicate merely because it takes longer to initialize.
+    names = ("open", "google-chrome", "xdg-open") if sys.platform == "darwin" else ("google-chrome", "xdg-open")
+    attempted = set()
+    for name in names:
+        browser = shutil.which(name)
+        if not browser or browser in attempted:
+            continue
+        attempted.add(browser)
+        try:
+            child = subprocess.Popen([browser, url], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL, start_new_session=True)
+            if child.wait(timeout=0.25) == 0:
+                return
+        except subprocess.TimeoutExpired:
+            return
+        except OSError:
+            continue
+    if attempted:
         print(f"Could not start the browser. Open {url} manually.", file=sys.stderr)
+    else:
+        print(f"No desktop browser launcher was found. Open {url} manually.", file=sys.stderr)
 
 
 def main(*, foreground: bool = False) -> int:
