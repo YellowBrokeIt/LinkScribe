@@ -338,6 +338,7 @@
       (submissionReceipt.tab==="batch"?"batch":"job")===kind)saveSubmissionReceipt(null);
  }
  let batchViewRequest=0, batchHistoryRequest=0, batchRefreshRequest=0;
+ let batchLibraryRevision=0;
  let displayedBatch=null, displayedBatchView=0;
  let editorSession=0, editorRevision=0, editorSaving=false, editorSavedSource=null, editorGenerating=false, editorHighlighting=false;
  let editorLastSave=null;
@@ -809,8 +810,11 @@
    let failures=0;
    while(batchId===currentBatch){
      try{
+       const revision=batchLibraryRevision;
        const batch=await readStatus(`/api/batches/${encodeURIComponent(batchId)}`);
        if(batchId!==currentBatch)return;
+       // Do not finalize a terminal receipt read before an acknowledged edit.
+       if(revision!==batchLibraryRevision)continue;
        failures=0;
        if(view===batchViewRequest)renderBatch(batch);
        if(batch.status==="done"||batch.status==="error"){
@@ -965,8 +969,10 @@
    let first=true, failures=0;
    while(view===batchViewRequest){
      try{
+       const revision=batchLibraryRevision;
        const batch=await readStatus(`/api/batches/${encodeURIComponent(id)}`);
        if(view!==batchViewRequest)return;
+       if(revision!==batchLibraryRevision)continue;
        failures=0;
        feedback.textContent="";
        renderBatch(batch);
@@ -987,6 +993,8 @@
  // title, warnings or available record; refresh that view without selecting
  // another batch, scrolling the editor, or interfering with active polling.
  async function refreshBatchAfterLibraryChange(id){
+   // Fence pending status reads even when no terminal batch is displayed yet.
+   ++batchLibraryRevision;
    if(tab==="library")void loadSavedBatches();
    const batch=displayedBatch,view=batchViewRequest;
    if(!batch||displayedBatchView!==view||$("batch-results").hidden||

@@ -1,0 +1,9 @@
+# Fence in-flight batch status reads — 26 December 2026
+
+Parent 090e00eba6877b5e4f5bdf96554eaad1c8cc8ab4; exact prior HTML blob e54bc642d578d6dd1d251eeb6ac6dd2f1a327982; feature head c7d4f84478a0a70a7ed22924048cf0a30544b9f7. Read release gates and continuation comment 8095511937. Prior cumulative comparison 60 ahead / zero behind.
+
+The preceding terminal refresh ignored a hidden selection while its first GET was in flight, and ignored a still-active batch. A GET initiated before an acknowledged edit could render stale terminal data, stop polling and finalize a stale receipt. Increment a shared mutation revision at the acknowledged library mutation hook; fence selection and active poll responses before rendering/finalizing. Only a GET is reissued. Existing view identity guards are unchanged.
+
+Exact fetched production functions executed in V8 with deferred status responses and explicit rendering/receipt stubs: parent 2/4, candidate 4/4. Both stale-response failures reproduced; ordinary selection and active completion retained one GET. Active stale parent also finalized its receipt; candidate did not. Reproduction: node tests/test_batch_mutation_read_fence.mjs (standalone runner wrapper not separately executed in Node here). A broader first tool attempt timed out without a published branch or reliable results, and is not counted. No live browser, HTTP, native model or full application qualification claimed.
+
+Both actual hosted log requests (160112353523, 159155250522) again returned HTTP404 BlobNotFound. Git DNS failed; faster-whisper, PyAV, CTranslate2 and yt-dlp absent; pip index lookup for faster-whisper returned no matching distribution. No provider bypass or redundant hosted rerun, no gate weakened or closed; version remains 0.3.0. Native execution and cumulative qualification remain open.
