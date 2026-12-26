@@ -371,9 +371,17 @@ def select_highlights(segments: list[dict[str, Any]],
         final_position = next(i for i, (first, last) in enumerate(passages)
                               if first <= closing <= last)
         first, last = passages[final_position]
-        # Only inspect the bounded feature set, not unbounded concatenation.
         terms, priority = feature_rows[final_position]
-        if terms.intersection(_FINAL_CUES) and priority >= 4:
+        # The topical vocabulary is capped, but an explicit closing cue may
+        # occur after that cap. Only rescan a group that could fit the existing
+        # closing reservation, without concatenating or growing the term set.
+        if (priority >= 4 and _bytes(sizes, first, last) <= budget // 2
+                and last - first + 1 <= MAX_SELECTED_SEGMENTS
+                and (terms.intersection(_FINAL_CUES)
+                     or (len(terms) >= MAX_FEATURE_TERMS and any(
+                         word in _FINAL_CUES
+                         for segment in segments[first:last + 1]
+                         for word in _words(segment["text"]))))):
             eligible = [c for c in candidates if c[0] <= first and c[1] >= last
                         and _bytes(sizes, c[0], c[1]) <= budget // 2
                         and c[1] - c[0] + 1 <= MAX_SELECTED_SEGMENTS]
