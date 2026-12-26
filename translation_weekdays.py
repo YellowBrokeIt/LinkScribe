@@ -35,10 +35,24 @@ _EN_BEFORE = re.compile(r"\b(?:on|by|until|till|before|after|from|through|since|
 # Require an adjacent explicit range, not a bare "to" before a possible name.
 _EN_RANGE_END = re.compile(r"\bfrom\s+(?:the\s+)?(?:" + "|".join(day.lower() for day in _EN)
                            + r")\s+to\s+(?:the\s+)?$")
+# Admit both endpoints only when the complete adjacent between/and pair exists.
+_EN_BETWEEN_RANGE = re.compile(
+    r"\bbetween\s+(?:the\s+)?(" + "|".join(_EN)
+    + r")\s+and\s+(?:the\s+)?(" + "|".join(_EN)
+    + r")\b(?!['’]\w)", re.IGNORECASE,
+)
 _EN_AFTER = re.compile(r"^\s+(?:morning|afternoon|evening|night|meeting|appointment|session|deadline|schedule)\b")
 _EL_STRONG_BEFORE = re.compile(r"\b(?:μεχρι|εωσ|ωσ|πριν|μετα|απο|για|καθε)\s+(?:(?:την?|το|τισ|τα)\s+)?$|\b(?:την?|το)\s+(?:επομενη|προηγουμενη|περασμενη|επομενο|περασμενο)\s+$")
 _EL_CALENDAR_BEFORE = re.compile(r"\bκαθε\s+$|\b(?:την?|το)\s+(?:επομενη|προηγουμενη|περασμενη|επομενο|περασμενο)\s+$")
 _EL_GENITIVE_BEFORE = re.compile(r"(?:\b(?:συναντηση|συναντησησ|συνεδρια|ραντεβου|ημερομηνια|προθεσμια|πρωι|απογευμα|βραδυ|ωρα)\s+|\d{1,2}:\d{2}\s+)(?:τησ|του)\s+$")
+# A first weekday in an explicit from/until pair is temporal even when
+# the following preposition is not an ordinary weekday ending.
+_EL_RANGE_START = re.compile(r"\bαπο\s+(?:(?:την?|το)\s+)?$")
+_EL_RANGE_NEXT = re.compile(
+    r"^\s+(?:μεχρι|εωσ|ωσ)\s+(?:(?:τη|την|το)\s+)?"
+    r"(?:δευτερα|τριτη|τεταρτη|πεμπτη|σαββατο)\b"
+    r"(?=\s*[,.;!?·…:]|\s*$|\s+(?:και|η|αλλα|ενω|στις|στη|στην)\b)"
+)
 _EL_ARTICLE = re.compile(r"\b(?:την?|το|τισ|τα)\s+$")
 _EL_AFTER = re.compile(r"^(?:\s*[,.;!?·…:]|\s*$|\s+(?:και|η|αλλα|ενω|πριν|μετα|στισ|στη|στην|το\s+πρωι|το\s+απογευμα|το\s+βραδυ)\b)")
 # A lowercase ordinal followed by a noun (e.g. "την τρίτη εβδομάδα")
@@ -51,6 +65,11 @@ def _inventory(text: str, language: str) -> tuple[set[int], set[int]]:
     explicit, possible = set(), set()
     text = unicodedata.normalize("NFC", text)
     forms = _FORMS[language]
+    if language == "en":
+        for pair in _EN_BETWEEN_RANGE.finditer(text):
+            first, second = (forms.get(_fold(word)) for word in pair.groups())
+            if first is not None and second is not None:
+                explicit.update((first, second))
     for match in _WORD.finditer(text):
         word = match.group()
         day = forms.get(_fold(word))
@@ -70,7 +89,8 @@ def _inventory(text: str, language: str) -> tuple[set[int], set[int]]:
             if day not in (4, 6) and _fold(word).endswith(("σ", "ου")):
                 explicit.add(day)
             continue
-        ending = bool(_EL_AFTER.match(after)) or not _EL_ORDINAL_NOUN.match(after)
+        ending = (bool(_EL_AFTER.match(after)) or not _EL_ORDINAL_NOUN.match(after)
+                  or bool(_EL_RANGE_START.search(before) and _EL_RANGE_NEXT.match(after)))
         if _EL_CALENDAR_BEFORE.search(before) and ending and word[0].isupper():
             explicit.add(day)
         elif _EL_STRONG_BEFORE.search(before) and ending:
