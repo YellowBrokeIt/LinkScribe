@@ -73,6 +73,11 @@ def probe(root: Path, *, port: int = PORT, timeout: float = 10) -> bool:
                 raise LauncherError(problem)
             # The actual FastAPI JSON response includes Content-Length. Reject
             # an unknown or excessive body rather than reading arbitrary data.
+            # A Transfer-Encoding header overrides or conflicts with the
+            # fixed-length framing. In particular, reading exactly count
+            # decoded chunk bytes can accept an unterminated chunked reply.
+            if response.getheader("Transfer-Encoding") is not None:
+                raise LauncherError(problem)
             length = response.getheader("Content-Length", "")
             if not length.isascii() or not length.isdecimal() or len(length) > 5:
                 raise LauncherError(problem)
