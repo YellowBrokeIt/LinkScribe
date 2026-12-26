@@ -758,6 +758,7 @@
          job=jobFromSavedRecord(jobId,savedRecord);
        }
        if(jobId!==currentJob)return;
+       if(job?.id!==jobId||!["queued","working","done","error"].includes(job.status))throw Error("Job identity or status could not be confirmed.");
        failures=0;
        if(job.status==="done"){showStatus(job.fromLibrary?"Saved transcript recovered":"Transcript created","Saved to your local library.",false,false);await showResults(job,true,savedRecord);if(jobId!==currentJob)return;clearSubmissionReceipt(jobId,"job");currentJob=null;setWorking(false);return;}
        if(job.status==="error"){showStatus("Unable to transcribe",job.error,true,false);clearSubmissionReceipt(jobId,"job");currentJob=null;setWorking(false);return;}
@@ -815,6 +816,7 @@
        if(batchId!==currentBatch)return;
        // Do not finalize a terminal receipt read before an acknowledged edit.
        if(revision!==batchLibraryRevision)continue;
+       if(batch?.id!==batchId||!["queued","working","done","error"].includes(batch.status)||!Array.isArray(batch.jobs))throw Error("Batch identity or status could not be confirmed.");
        failures=0;
        if(view===batchViewRequest)renderBatch(batch);
        if(batch.status==="done"||batch.status==="error"){
@@ -973,6 +975,7 @@
        const batch=await readStatus(`/api/batches/${encodeURIComponent(id)}`);
        if(view!==batchViewRequest)return;
        if(revision!==batchLibraryRevision)continue;
+       if(batch?.id!==id||!["queued","working","done","error"].includes(batch.status)||!Array.isArray(batch.jobs))throw Error("Batch identity or status could not be confirmed.");
        failures=0;
        feedback.textContent="";
        renderBatch(batch);
@@ -1006,7 +1009,7 @@
    try{
      const updated=await readStatus(`/api/batches/${encodeURIComponent(batch.id)}`);
      if(!current())return;
-     if(updated.id!==batch.id)throw Error("Batch identity could not be confirmed.");
+     if(updated?.id!==batch.id||!["done","error"].includes(updated.status)||!Array.isArray(updated.jobs))throw Error("Batch identity or terminal status could not be confirmed.");
      renderBatch(updated);
    }catch(e){
      if(current())feedback.textContent="Saved batch information may be outdated. Select View in the library to refresh it: "+e.message;

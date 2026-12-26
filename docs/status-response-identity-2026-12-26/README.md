@@ -1,0 +1,9 @@
+# Validate job and batch response identity — 26 December 2026
+
+Parent 23df709cab43c457c5fe92fea8105af6ce52d96d; exact prior HTML blob ac3fb23c3b37564c9af5feebe8c547026de08cf9; feature head c7d4f84478a0a70a7ed22924048cf0a30544b9f7. Read release gates (acceptance table and evidence rules) and continuation comment 8096500992. Parent 61 ahead / zero behind feature. The app.py status endpoints bind id and declare queued/working/done/error; the batch response supplies jobs.
+
+Constructed controlled-response regression: active job and batch accepted a terminal result for a different or missing ID and cleared the expected submission receipt. Selected batch rendered mismatched IDs, unknown statuses and malformed lists. Unknown active status continued polling. Terminal refresh previously checked identity but could render a nonterminal or malformed same-ID response. Require expected identity, recognized status and batch array before rendering/finalizing; refresh remains terminal-only. Invalid replies use existing status-unavailable feedback and leave submission receipt untouched. No submission is reissued.
+
+Exact fetched production functions executed in V8 with controlled response and DOM stubs: parent 16/34, candidate 34/34; prior mutation fence 4/4. Node runner source retained (wrapper not independently executed in Node here). This is not live HTTP/browser or native inference. Tests stub rendering, not full payload schema verification. No fresh native speech/translation quality, provider access or resource approval.
+
+Fresh hosted job logs 160112353523 and 159155250522 returned 404 BlobNotFound. Exact feature push workflows returned four failures. Local Git DNS failure; faster-whisper, PyAV, CTranslate2 and yt-dlp absent. No redundant hosted rerun, no gate changes or release; version remains 0.3.0.
