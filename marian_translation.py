@@ -153,7 +153,8 @@ def _download_archive(spec: dict[str, Any], destination: Path) -> None:
                     raise TranslationError("Translation model download exceeded its size or time limit. Please retry model setup.")
                 if not chunk:
                     break
-                output.write(chunk)
+                if output.write(chunk) != len(chunk):
+                    raise TranslationError("Incomplete translation model archive write; retry model setup.")
                 digest.update(chunk)
     except (OSError, TimeoutError, http.client.HTTPException) as exc:
         raise TranslationError("Unable to download the public translation model. Check the connection and retry; the original transcript is retained.") from exc
@@ -177,7 +178,9 @@ def _extract_model(archive_path: Path, output: Path) -> None:
             raise TranslationError("The model archive contents do not match the expected model.")
         for info in selected:
             with archive.open(info) as source, (output / info.filename).open("wb") as destination:
-                shutil.copyfileobj(source, destination, 4 * 1024 * 1024)
+                while chunk := source.read(4 * 1024 * 1024):
+                    if destination.write(chunk) != len(chunk):
+                        raise TranslationError("Incomplete translation model member write; retry model setup.")
 
 
 @contextmanager
@@ -278,7 +281,11 @@ def prepare_model(pair: str, *, repair: bool = False) -> Path:
                 MarianConverter(str(original / WEIGHTS_NAME), [str(original / VOCAB_NAME)]).convert(
                     str(converted), quantization="int8")
                 for name in ("source.spm", "target.spm", "LICENSE", "README.md"):
-                    shutil.copyfile(original / name, converted / name)
+                    source, destination = original / name, converted / name
+                    source_digest = _sha256(source)
+                    shutil.copyfile(source, destination)
+                    if _sha256(destination) != source_digest:
+                        raise TranslationError("Translation model source file copy failed verification; retry model setup.")
                 manifest = {"format": "linkscribe-marian-v1", "pair": pair,
                             "source": MODEL_SPECS[pair], "license": "CC-BY-4.0",
                             "quantization": "int8", "converter_version": importlib.metadata.version("ctranslate2"),
