@@ -946,7 +946,7 @@
    if(append){params.set("before_created_at",String(libraryCursor.created_at));params.set("before_id",libraryCursor.id);}
    try{
      const data=await api("/api/library?"+params.toString());
-     if(request!==libraryRequest)return;
+     if(request!==libraryRequest)return false;
      if(!append)container.replaceChildren();
      if(!data.items.length && !append)container.textContent="No saved transcripts found yet.";
      for(const item of data.items){
@@ -959,10 +959,12 @@
      libraryCursor=data.next_cursor||null;
      more.hidden=!libraryCursor;
      $("library-page-message").textContent="";
+     return true;
    }catch(e){
-     if(request!==libraryRequest)return;
+     if(request!==libraryRequest)return false;
      if(append)$("library-page-message").textContent="Could not load more transcripts: "+e.message;
      else {container.textContent="Could not load library: "+e.message;$("library-page-message").textContent="";}
+     return false;
    }finally{if(request===libraryRequest)more.disabled=false;}
  }
  async function viewSavedBatch(id){
@@ -1064,8 +1066,9 @@
      const message=`Restore complete: ${result.imported} imported; ${result.already_present} already in your library.`;
      feedback.textContent=message;
      input.value="";
-     try{await loadLibrary();}
-     catch(e){feedback.textContent=message+" Library refresh failed; select Refresh to check the saved transcripts.";}
+     try{
+       if(await loadLibrary()===false)feedback.textContent=message+" Library refresh could not be confirmed; select Refresh to check the saved transcripts.";
+     }catch(e){feedback.textContent=message+" Library refresh failed; select Refresh to check the saved transcripts.";}
    }catch(e){
      if([400,403,409,413,422].includes(e.httpStatus)){
        feedback.textContent="Restore rejected: "+e.message;
