@@ -237,6 +237,7 @@
           <div class="library-tools">
             <h3>Recent batches (available after restart)</h3>
             <div id="saved-batches" class="saved-batches" aria-live="polite">Checking saved batches...</div>
+            <p id="saved-batch-history-status" class="library-feedback" role="status" aria-live="polite"></p>
             <p id="saved-batch-status" class="library-feedback" role="status" aria-live="polite"></p>
           </div>
           <p class="input-note">Stored in SQLite on this machine, not in your GitHub repository. Saved text remains until you delete it.</p>
@@ -1021,12 +1022,25 @@
  }
  async function loadSavedBatches(){
    const request=++batchHistoryRequest;
-   const target=$("saved-batches");
+   const target=$("saved-batches"), feedback=$("saved-batch-history-status");
+   feedback.textContent="";
    try{
      const response=await api("/api/batches");
      if(request!==batchHistoryRequest)return;
-     target.replaceChildren();
-     if(!response.items.length){target.textContent="No previous batches yet.";return;}
+     const count=value=>Number.isSafeInteger(value)&&value>=0;
+     const seen=new Set();
+     if(!Array.isArray(response?.items)||response.items.some(item=>{
+       if(!item||typeof item.id!=="string"||!/^[a-f0-9]{32}$/.test(item.id)||seen.has(item.id)||
+          !["queued","working","done","error"].includes(item.status)||
+          !count(item.total)||!count(item.completed)||!count(item.failed)||!count(item.with_warnings)||
+          item.completed>item.total||item.failed>item.completed||item.with_warnings>item.completed-item.failed||
+          !(item.created_at===null||typeof item.created_at==="number"&&Number.isFinite(item.created_at))||
+          !(item.first_item===null||item.first_item&&typeof item.first_item.title==="string"&&typeof item.first_item.source==="string")||
+          (item.timestamp_warning!==undefined&&typeof item.timestamp_warning!=="string"))return true;
+       seen.add(item.id);return false;
+     }))throw Error("The server did not return valid batch history.");
+     // Build off-screen so a failed refresh cannot destroy the last valid list.
+     const rows=[];
      for(const item of response.items.slice(0,20)){
        const box=document.createElement("div");box.className="batch-item";
        const info=document.createElement("div");
@@ -1042,9 +1056,11 @@
        info.append(identity,counts);
        if(item.timestamp_warning){const note=document.createElement("small");note.textContent=item.timestamp_warning;info.appendChild(note);}
        const button=addButton(box,"View",()=>viewSavedBatch(item.id));
-       box.insertBefore(info,button);target.appendChild(box);
+       box.insertBefore(info,button);rows.push(box);
      }
-   }catch(e){if(request===batchHistoryRequest)target.textContent="Could not read batch history: "+e.message;}
+     if(rows.length)target.replaceChildren(...rows);
+     else target.textContent="No previous batches yet.";
+   }catch(e){if(request===batchHistoryRequest)feedback.textContent="Could not refresh batch history: "+e.message+". Previously displayed entries may be outdated; select Refresh to try again.";}
  }
  let libraryRestorePending=false;
  $("library-restore-btn").addEventListener("click",async()=>{
