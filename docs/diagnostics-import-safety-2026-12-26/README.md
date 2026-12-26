@@ -1,0 +1,13 @@
+# Optional speaker dependency discovery — 26 December 2026
+
+Exact cumulative parent 66fab61aad6d7d6c40f72db1728a8e3cd9702068, 49 commits ahead and zero behind draft PR #2 head c7d4f84478a0a70a7ed22924048cf0a30544b9f7. Read V1-RELEASE-GATES.md and latest continuation comment 8082298850. Source artifact 17728649153 verified: outer SHA256 25a690b37fc0d68bcd4a869645a1e4ed585d7e182344666dec5aa866ed8247a4; inner SHA256 ee019cb9723c613602d874abf0cc22070a06dda9f48338a08907cfda88cdf1cc (manifest match).
+
+Python's util.find_spec("pyannote.audio") executes pyannote's parent initializer. A locally created incomplete package with an initializer raising RuntimeError or OSError reproduced HTTP 500 on the real ASGI diagnostics endpoint; even successful discovery executed initializer code. The correction walks declared package search paths without executing loaders. Missing child and non-package parent report unavailable; normal and namespace layouts remain discoverable. Discovery still means package presence only, never successful import, model validity or inference. Packages that dynamically add search locations only during initialization may be conservatively reported absent. No provider, authorization, dependency requirement or readiness schema changes.
+
+Python 3.13.5 Linux: exact-parent focused 0/7; candidate 7/7, combined 66/66 (2.80 s). Actual temporary package files, import discovery and FastAPI TestClient; simulated Ollama tags and runtime selection. The two HTTP failures now return 200; no parent initializer marker or imported pyannote module, and fixture token never appears in output. The test uses an intentionally broken package fixture, not an observed user's installation.
+
+Parent production diagnostics blob c7018e9a298d6ce0ca6b10b6610648ab8c8a88b2 and all three existing test blobs match the exact cumulative parent. Candidate diagnostics blob ad6b08d5c88f6cdcaf37d94308cd18a984aae738; new test blob 5ea3499438a1f567b1f16f2965ba5cb211640887. App route matches exact parent; other application dependencies remain archival (app and enhancements blobs differ), not a full cumulative checkout.
+
+Reproduce: python -m pytest -q tests/test_diagnostics_import_safety.py tests/test_enhancement_robustness.py tests/test_speaker_integration.py tests/test_v03_reliability.py
+
+Git DNS still fails. Native Faster Whisper, PyAV and CTranslate2 absent; fresh hosted job 160112353523 log retrieval at 03:20 UTC returned HTTP 404 BlobNotFound. No redundant hosted retry, fresh native inference, semantic approval or full cumulative qualification. Version 0.3.0 and all original acceptance gates unchanged.

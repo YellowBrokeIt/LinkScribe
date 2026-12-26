@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+from importlib.machinery import PathFinder
 import os
 import shutil
 import sys
@@ -14,9 +15,24 @@ from enhancements import (EnhancementError, local_ollama_json, ollama_settings,
 
 
 def _module_available(name: str) -> bool:
+    """Check discoverable package files, not successful imports or inference."""
     try:
-        return importlib.util.find_spec(name) is not None
-    except (ImportError, ModuleNotFoundError, ValueError):
+        # util.find_spec on a dotted name imports its parent. In particular,
+        # an incomplete optional pyannote installation can execute package
+        # initialization (or crash the entire diagnostics endpoint). Walk the
+        # declared search locations without importing any package instead.
+        first, *children = name.split(".")
+        spec = importlib.util.find_spec(first)
+        for child in children:
+            locations = getattr(spec, "submodule_search_locations", None)
+            if locations is None:
+                return False
+            # Only presence matters here. Use the leaf name with an explicit
+            # search path so namespace discovery does not require a parent in
+            # sys.modules. No loader is executed.
+            spec = PathFinder.find_spec(child, list(locations))
+        return spec is not None
+    except (ImportError, ModuleNotFoundError, ValueError, OSError):
         return False
 
 
