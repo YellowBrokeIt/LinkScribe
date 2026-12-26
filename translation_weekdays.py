@@ -32,6 +32,9 @@ _FORMS = {
 }
 _WORD = re.compile(r"[^\W\d_]+")
 _EN_BEFORE = re.compile(r"\b(?:on|by|until|till|before|after|from|through|since|next|last|this|every|each)\s+(?:the\s+)?$")
+# Require an adjacent explicit range, not a bare "to" before a possible name.
+_EN_RANGE_END = re.compile(r"\bfrom\s+(?:the\s+)?(?:" + "|".join(day.lower() for day in _EN)
+                           + r")\s+to\s+(?:the\s+)?$")
 _EN_AFTER = re.compile(r"^\s+(?:morning|afternoon|evening|night|meeting|appointment|session|deadline|schedule)\b")
 _EL_STRONG_BEFORE = re.compile(r"\b(?:μεχρι|εωσ|ωσ|πριν|μετα|απο|για|καθε)\s+(?:(?:την?|το|τισ|τα)\s+)?$|\b(?:την?|το)\s+(?:επομενη|προηγουμενη|περασμενη|επομενο|περασμενο)\s+$")
 _EL_CALENDAR_BEFORE = re.compile(r"\bκαθε\s+$|\b(?:την?|το)\s+(?:επομενη|προηγουμενη|περασμενη|επομενο|περασμενο)\s+$")
@@ -57,7 +60,8 @@ def _inventory(text: str, language: str) -> tuple[set[int], set[int]]:
         before = _fold(text[max(0, match.start() - 96):match.start()])
         after = _fold(text[match.end():match.end() + 96])
         if language == "en":
-            if _EN_BEFORE.search(before) or _EN_AFTER.match(after):
+            if (_EN_BEFORE.search(before) or _EN_AFTER.match(after)
+                    or _EN_RANGE_END.search(before)):
                 explicit.add(day)
             continue
         if _EL_GENITIVE_BEFORE.search(before):

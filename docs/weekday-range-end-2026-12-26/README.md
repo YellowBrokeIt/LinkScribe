@@ -1,0 +1,9 @@
+# Weekday range endpoint validation — 26 December 2026
+
+Exact cumulative parent f6b3263003b6693848abd802f6160ce4942aee85, 52 ahead / 0 behind feature head c7d4f84478a0a70a7ed22924048cf0a30544b9f7. Read release gates and continuation comment 8085551315 and its evidence. Parent production blob f2536fae652f5f362098d512bd95d5a4212e603a matches local git hash-object.
+
+Constructed bilingual regression: “from Monday to Tuesday” previously only considered Monday explicit; substituting Thursday for Tuesday escaped the existing guard in either direction. Guidance also omitted Tuesday and retry preservation could accept dropping Tuesday. The narrow candidate recognizes the endpoint of adjacent English “from [weekday] to [weekday]” expressions; standalone “to” is not recognized. Existing Greek name/ordinal ambiguity policy, set-based substitution semantics, marker handling, model configuration and all release requirements remain unchanged. This does not detect every date error, swapped endpoints with identical weekday sets, or arbitrary semantic errors.
+
+Reproduction: python -m pytest -q tests/test_weekday_range_end.py. Parent 8 passed / 5 failed (0.16s); candidate 13 passed (0.05s) in local Python 3.13. Includes two prior observed weekday substitutions copied from tests/test_translation_weekdays.py, seven negative controls and five failing-parent cases. Constructed range cases, not a new inference result. Exact candidate module blob d1dcc4047fe14cd7543084ac5073da0df092efb7; test blob 8804d3394ac8ab7813b52cb06996fa47e2f298b5. Full application or prior integration suite not run.
+
+Fresh qualification job 160112353523 log retrieval at 06:16 UTC returned HTTP404 BlobNotFound. Git DNS failed; Faster Whisper, PyAV and CTranslate2 absent locally. No redundant hosted retry, native inference, semantic approval or full cumulative qualification. Version 0.3.0 remains unchanged, no gate weakened or closed.
