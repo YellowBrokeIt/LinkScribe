@@ -1359,10 +1359,21 @@
    }
    finally{editorSaving=false;$("editor-save").disabled=editorGenerating;$("editor-highlights").disabled=editorDirty||editorGenerating||editorHighlighting||editorNeedsSavedRefresh();updateEditorGenerationControls();}
  });
+ const pendingLibraryDeletes=new Set();
  $("editor-delete").addEventListener("click",async()=>{
-   if(!editing||!confirm("Permanently delete this saved transcript?"))return;
+   if(!editing)return;
    const id=editing.id,session=editorSession;
+   if(pendingLibraryDeletes.has(id)||!confirm("Permanently delete this saved transcript?"))return;
+   pendingLibraryDeletes.add(id);
    try{const receipt=await api(`/api/library/${encodeURIComponent(id)}`,{method:"DELETE"});
+     // A successful HTTP status alone does not confirm the database deletion.
+     // Keep the editor and results until the existing API receipt is valid.
+     if(!receipt||typeof receipt!=="object"||Array.isArray(receipt)||receipt.ok!==true||
+        ("id" in receipt&&receipt.id!==id)||
+        ("cleanup_warning" in receipt&&(typeof receipt.cleanup_warning!=="string"||!receipt.cleanup_warning.trim()))){
+       const error=Error("The server may have deleted the transcript, but its acknowledgement could not be verified.");
+       error.deleteUnverified=true;throw error;
+     }
      if(resultJob?.library_id===id){
        resultJob=null;$("results").hidden=true;
        for(const key of ["preview","result-meta","summary-result","result-warnings"])$(key).textContent="";
@@ -1379,7 +1390,14 @@
      loadLibrary();void refreshBatchAfterLibraryChange(id);
      if(receipt.cleanup_warning)showStatus("Temporary file cleanup incomplete",receipt.cleanup_warning,true,false);
    }
-   catch(e){if(editing?.id===id&&session===editorSession)$("editor-message").textContent="Delete failed: "+e.message;}
+   catch(e){
+     const uncertain=e.deleteUnverified||!e.httpStatus||e.httpStatus===408||e.httpStatus>=500;
+     const title=uncertain?"Delete not confirmed":"Delete failed";
+     const detail=e.message+(uncertain?" Reload the library to verify the saved state before retrying.":"");
+     if(editing?.id===id&&session===editorSession)$("editor-message").textContent=title+": "+detail;
+     else showStatus(title,detail,true,false);
+   }
+   finally{pendingLibraryDeletes.delete(id);}
  });
  $("recover-submission").addEventListener("click",()=>{if(!$("submit").disabled&&canReconnectSubmission())void restoreSubmission();});
  void restoreSubmission();
