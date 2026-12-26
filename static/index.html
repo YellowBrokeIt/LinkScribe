@@ -264,6 +264,7 @@
     <section id="batch-results" class="results" aria-label="Batch results" hidden>
       <h2 class="result-title">Batch transcription</h2>
       <p class="result-meta" id="batch-progress"></p>
+      <p id="batch-refresh-status" class="input-note" role="status" hidden></p>
       <div id="batch-list" class="batch-list"></div>
       <div id="batch-download" class="downloads"></div>
       <p id="batch-retry-note" class="input-note" role="status" hidden></p>
@@ -336,7 +337,8 @@
    if(submissionReceipt?.state==="accepted"&&submissionReceipt.id===id&&
       (submissionReceipt.tab==="batch"?"batch":"job")===kind)saveSubmissionReceipt(null);
  }
- let batchViewRequest=0, batchHistoryRequest=0;
+ let batchViewRequest=0, batchHistoryRequest=0, batchRefreshRequest=0;
+ let displayedBatch=null, displayedBatchView=0;
  let editorSession=0, editorRevision=0, editorSaving=false, editorSavedSource=null, editorGenerating=false, editorHighlighting=false;
  let editorLastSave=null;
  const perPage=30;
@@ -767,6 +769,8 @@
    }
  }
  function renderBatch(batch){
+   displayedBatch=batch;displayedBatchView=batchViewRequest;
+   $("batch-refresh-status").hidden=true;$("batch-refresh-status").textContent="";
    $("batch-results").hidden=false;
    $("batch-progress").textContent=`${batch.completed}/${batch.total} completed · ${batch.failed} failed · ${batch.with_warnings||0} completed with warnings · ${batch.stage}`;
    const list=$("batch-list");list.replaceChildren();
@@ -979,6 +983,27 @@
      await delay(1700);
    }
  }
+ // A terminal batch is no longer polled. A library mutation may change its
+ // title, warnings or available record; refresh that view without selecting
+ // another batch, scrolling the editor, or interfering with active polling.
+ async function refreshBatchAfterLibraryChange(id){
+   if(tab==="library")void loadSavedBatches();
+   const batch=displayedBatch,view=batchViewRequest;
+   if(!batch||displayedBatchView!==view||$("batch-results").hidden||
+      !["done","error"].includes(batch.status)||
+      !batch.jobs.some(item=>item.library_id===id||item.id===id))return;
+   const request=++batchRefreshRequest,feedback=$("batch-refresh-status");
+   const current=()=>view===batchViewRequest&&request===batchRefreshRequest&&displayedBatch===batch&&!$("batch-results").hidden;
+   feedback.hidden=false;feedback.textContent="Refreshing saved batch…";
+   try{
+     const updated=await readStatus(`/api/batches/${encodeURIComponent(batch.id)}`);
+     if(!current())return;
+     if(updated.id!==batch.id)throw Error("Batch identity could not be confirmed.");
+     renderBatch(updated);
+   }catch(e){
+     if(current())feedback.textContent="Saved batch information may be outdated. Select View in the library to refresh it: "+e.message;
+   }
+ }
  async function loadSavedBatches(){
    const request=++batchHistoryRequest;
    const target=$("saved-batches");
@@ -1150,6 +1175,7 @@
      try{
        const saved=await api(`/api/library/${encodeURIComponent(id)}/generate/${kind}?expected_updated_at=${encodeURIComponent(expected)}`,{method:"POST"});
        if(tab==="library")loadLibrary();
+       void refreshBatchAfterLibraryChange(id);
        if(resultJob?.library_id===id && !$("results").hidden){
          await showResults({...resultJob,extras:{...resultJob.extras,summary:!!saved.summary,translation_language:Object.keys(saved.translations||{})[0]||"",translation_languages:Object.keys(saved.translations||{}),highlights:!!saved.highlights}},false,saved);
        }
@@ -1197,6 +1223,7 @@
      if(!retry){
        operation.receipt=await api(`/api/library/${encodeURIComponent(id)}`,{method:"PUT",headers:{"Content-Type":"application/json"},body});
        operation.pending=true;editorLastSave=operation;
+       void refreshBatchAfterLibraryChange(id);
        // The editor's saved enhancements are invalidated at acknowledgement,
        // not when the follow-up read eventually completes. Keep unsaved source
        // fields and the expected revision intact for read-only recovery.
@@ -1300,7 +1327,7 @@
        $("editor-translation-note").hidden=true;
        for(const key of ["editor-warnings","editor-message","editor-page-label"])$(key).textContent="";
      }
-     loadLibrary();loadSavedBatches();
+     loadLibrary();void refreshBatchAfterLibraryChange(id);
      if(receipt.cleanup_warning)showStatus("Temporary file cleanup incomplete",receipt.cleanup_warning,true,false);
    }
    catch(e){if(editing?.id===id&&session===editorSession)$("editor-message").textContent="Delete failed: "+e.message;}
