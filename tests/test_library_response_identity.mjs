@@ -34,7 +34,7 @@ async function run(html){
  const good={id:"expected",title:"Updated",language:"en",method:"whisper",updated_at:2,segments:[{start:0,end:1,text:"Updated"}],summary:{marker:"expected"},highlights:null,translations:{}};
  for(const kind of ["open","result","highlights","generate","save"]){
    for(const [name,reply] of [["valid",good],["wrong",{...good,id:"foreign",summary:{marker:"foreign"}}],["missing",{...good,id:undefined}],["null",null]]){
-     const x=await make(html,kind,kind==="save"?[{updated_at:2,source_changed:false},reply]:[reply]).run();
+     const x=await make(html,kind,kind==="save"?[{ok:true,id:"expected",updated_at:2,source_changed:false},reply]:[reply]).run();
      let pass;
      if(kind==="result")pass=name==="valid"?x.summaries.length===1&&x.summaries[0].marker==="expected":x.summaries.length===0&&x.notes.includes("Saved details unavailable");
      else if(name==="valid")pass=x.id==="expected"&&x.title==="Updated"&&x.revision===2&&!x.pending&&!x.threw;
@@ -43,6 +43,22 @@ async function run(html){
    }
  }
  const x=await make(html,"foreign-job",[good]).run();results.push({kind:"foreign-job",name:"wrong",pass:x.threw&&x.calls.length===0&&!x.result,...x});
+ const receipt={ok:true,id:"expected",updated_at:2,source_changed:false};
+ for(const [name,ack,valid] of [
+   ["valid unchanged",receipt,true],["valid changed",{...receipt,source_changed:true},true],
+   ["wrong identity",{...receipt,id:"foreign"},false],["missing identity",{...receipt,id:undefined},false],
+   ["null",null,false],["false success",{...receipt,ok:false},false],["missing success",{...receipt,ok:undefined},false],
+   ["string success",{...receipt,ok:"true"},false],["same revision",{...receipt,updated_at:1},false],
+   ["older revision",{...receipt,updated_at:0},false],["string revision",{...receipt,updated_at:"2"},false],
+   ["boolean revision",{...receipt,updated_at:true},false],["nonfinite revision",{...receipt,updated_at:Infinity},false],
+   ["missing revision",{...receipt,updated_at:undefined},false],["missing invalidation flag",{...receipt,source_changed:undefined},false],
+   ["string invalidation flag",{...receipt,source_changed:"false"},false]
+ ]){
+   const x=await make(html,"save",[ack,good]).run();
+   const pass=valid?x.title==="Updated"&&x.revision===2&&!x.pending&&x.calls.map(c=>c[0]).join()==="PUT,GET"&&!x.threw:
+    x.title==="Original"&&x.revision===1&&!x.pending&&!x.threw&&x.calls.map(c=>c[0]).join()==="PUT"&&x.message.includes("Save not confirmed")&&x.message.includes("may have saved");
+   results.push({kind:"save acknowledgement",name,pass,...x});
+ }
  return results;
 }
 const html=readFileSync(new URL("../static/index.html",import.meta.url),"utf8");

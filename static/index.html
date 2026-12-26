@@ -1236,7 +1236,14 @@
    $("editor-message").textContent=retry?"Refreshing saved version...":"Saving...";
    try{
      if(!retry){
-       operation.receipt=await api(`/api/library/${encodeURIComponent(id)}`,{method:"PUT",headers:{"Content-Type":"application/json"},body});
+       const acknowledgement=await api(`/api/library/${encodeURIComponent(id)}`,{method:"PUT",headers:{"Content-Type":"application/json"},body});
+        if(acknowledgement?.ok!==true||acknowledgement.id!==id||
+           !Number.isFinite(acknowledgement.updated_at)||acknowledgement.updated_at<=expected||
+           typeof acknowledgement.source_changed!=="boolean"){
+          operation.unverified=true;
+          throw Error("The server may have saved your changes, but its acknowledgement could not be verified. Copy any unsaved edits and reload the saved transcript before retrying.");
+        }
+        operation.receipt=acknowledgement;
        operation.pending=true;editorLastSave=operation;
        void refreshBatchAfterLibraryChange(id);
        // The editor's saved enhancements are invalidated at acknowledgement,
@@ -1321,7 +1328,7 @@
        }
        $("editor-message").textContent="Saved on disk, but the saved version could not be refreshed. Click Save changes to refresh first; newer edits are kept. "+e.message;
      }else if(!operation.receipt&&editing?.id===id&&session===editorSession){
-       $("editor-message").textContent="Save failed: "+e.message;
+       $("editor-message").textContent=(operation.unverified?"Save not confirmed: ":"Save failed: ")+e.message;
      }
    }
    finally{editorSaving=false;$("editor-save").disabled=editorGenerating;$("editor-highlights").disabled=editorDirty||editorGenerating||editorHighlighting||editorNeedsSavedRefresh();updateEditorGenerationControls();}
