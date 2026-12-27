@@ -173,8 +173,26 @@ def _depends_on_previous(segments, first: int, last: int) -> bool:
     remaining_count = (len(beginning) >= 3
                        and tuple(beginning[:2]) in _REMAINING_OPENINGS
                        and (beginning[2] in _COUNT_WORDS or beginning[2].isdecimal()))
+    # Explicit self-corrections are dependencies too, even when the verb is
+    # inflected or the opening is split across adjacent source cues. Keep
+    # this narrow: ordinary document editing is not a discourse correction.
+    correction_phrases = (
+        ("let", "me", "correct", "that"), ("let", "us", "correct", "that"),
+        ("i", "need", "to", "correct", "that"), ("i", "should", "correct", "that"),
+        ("διορθωνω", "αυτο", "που", "ειπα"),
+        ("διορθωνουμε", "αυτο", "που", "ειπαμε"),
+        ("να", "διορθωσω", "αυτο", "που", "ειπα"),
+        ("να", "διορθωσουμε", "αυτο", "που", "ειπαμε"),
+    )
+    explicit_correction = any(tuple(beginning[:len(phrase)]) == phrase
+                              for phrase in correction_phrases)
+    # A colon immediately after the Greek first-person correction is an
+    # explicit discourse cue; do not treat all correction verbs this way.
+    explicit_correction |= bool(re.match(
+        r"\s*(?:διορθωνω|διορθωνουμε|(?:να|ας)\s+διορθωσ(?:ω|ουμε)(?:\s+κατι)?)\s*:",
+        _normalize(segments[first]["text"][:256])))
     return bool(beginning and (beginning[0] in _DEPENDENT_STARTS
-                               or remaining_count
+                               or remaining_count or explicit_correction
                                or any(word in _CORRECTION for word in beginning[:3])))
 
 
