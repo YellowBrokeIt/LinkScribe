@@ -65,6 +65,11 @@ def parse_source(raw: str) -> Source:
     else:
         video_id = ""
     if VIDEO_ID_RE.fullmatch(video_id):
+        # Path-based links may also carry an explicit v parameter. Do not
+        # discard a conflicting, blank or repeated ID during canonicalization.
+        values = parse_qs(url.query, keep_blank_values=True).get("v", [])
+        if values and values != [video_id]:
+            raise ValueError("Use a YouTube link with one unambiguous video ID.")
         return Source("youtube", video_id, f"https://www.youtube.com/watch?v={video_id}")
     if host in {"vimeo.com", "www.vimeo.com", "player.vimeo.com"}:
         if host == "player.vimeo.com":
