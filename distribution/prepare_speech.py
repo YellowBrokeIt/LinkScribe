@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -55,6 +56,46 @@ def cache_layout(snapshot: Path) -> tuple[str, str]:
     return repo, revision
 
 
+def _read_copy_manifest(path: Path) -> dict:
+    """Admit bounded, unambiguous JSON before trusting cache identities."""
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError('Duplicate manifest key.')
+            result[key] = value
+        return result
+
+    def reject_constant(value):
+        raise ValueError('Non-finite manifest number.')
+
+    try:
+        with path.open('rb') as stream:
+            raw = stream.read(65537)
+        if len(raw) > 65536:
+            raise ValueError('Oversized manifest.')
+        manifest = json.loads(raw.decode('utf-8'), object_pairs_hook=unique_object,
+                              parse_constant=reject_constant)
+        if not isinstance(manifest, dict):
+            raise ValueError('Expected a manifest object.')
+        # Format 1 is shallow. Bound optional metadata too; never let a deeply
+        # nested extension or an overflowing JSON exponent certify the cache.
+        pending = [(manifest, 0)]
+        while pending:
+            value, depth = pending.pop()
+            if depth > 64:
+                raise ValueError('Manifest nesting exceeds limit.')
+            if isinstance(value, dict):
+                pending.extend((child, depth + 1) for child in value.values())
+            elif isinstance(value, list):
+                pending.extend((child, depth + 1) for child in value)
+            elif isinstance(value, float) and not math.isfinite(value):
+                raise ValueError('Non-finite manifest number.')
+        return manifest
+    except (ValueError, RecursionError) as exc:
+        raise ValueError('Invalid portable speech cache manifest.') from exc
+
+
 def verify_copy(size: str, root: Path) -> Path:
     """Check a portable cache without importing or contacting the Hub."""
     if size not in MODELS:
@@ -63,11 +104,10 @@ def verify_copy(size: str, root: Path) -> Path:
     if (root.is_symlink() or manifest_path.is_symlink() or not manifest_path.is_file()
             or manifest_path.stat().st_size > 65536):
         raise ValueError('Invalid portable speech cache manifest.')
-    manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
-    if not isinstance(manifest, dict):
-        raise ValueError('Invalid portable speech cache manifest.')
+    manifest = _read_copy_manifest(manifest_path)
     repo, revision, files = manifest.get('repo'), manifest.get('revision'), manifest.get('files')
-    if (manifest.get('format') != 1 or manifest.get('model') != size
+    if (type(manifest.get('format')) is not int or manifest['format'] != 1
+            or manifest.get('model') != size
             or repo != MODEL_REPOS[size]
             or not isinstance(revision, str) or not REVISION.fullmatch(revision)
             or not isinstance(files, dict) or not set(REQUIRED).issubset(files)
