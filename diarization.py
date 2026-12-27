@@ -280,7 +280,11 @@ def cluster_windows(embeddings, config):
 
 
 def make_turns(regions, windows, decisions):
-    """Window-center boundaries are acoustic estimates, never word timestamps."""
+    """Window-center boundaries are acoustic estimates, never word timestamps.
+
+    Preserve sample geometry through alignment; rounding here can bridge gaps
+    or create overlaps between short and labeled regions.
+    """
     if len(windows) != len(decisions):
         raise DiarizationError("Speaker decisions do not cover the acoustic windows.")
     turns = []
@@ -316,8 +320,8 @@ def make_turns(regions, windows, decisions):
                 for left, right, a, b in zip(members, members[1:], centers, centers[1:])]
         boundaries = [region["start"], *cuts, covered_end]
         for position, (_window, decision) in enumerate(members):
-            turn = {"start": round(boundaries[position] / SAMPLE_RATE, 4),
-                    "end": round(boundaries[position + 1] / SAMPLE_RATE, 4), **decision}
+            turn = {"start": boundaries[position] / SAMPLE_RATE,
+                    "end": boundaries[position + 1] / SAMPLE_RATE, **decision}
             if (turns and turns[-1]["end"] == turn["start"] and
                     turns[-1]["speaker"] == turn["speaker"] and turns[-1]["reason"] == turn["reason"]):
                 turns[-1]["end"] = turn["end"]
@@ -326,8 +330,8 @@ def make_turns(regions, windows, decisions):
                         turns[-1][key] = min(turns[-1][key], turn[key])
             else:
                 turns.append(turn)
-        tail_start = round(covered_end / SAMPLE_RATE, 4)
-        tail_end = round(region["end"] / SAMPLE_RATE, 4)
+        tail_start = covered_end / SAMPLE_RATE
+        tail_end = region["end"] / SAMPLE_RATE
         if tail_end > tail_start:
             turns.append({"start": tail_start, "end": tail_end,
                           "speaker": None, "similarity": None, "margin": None,

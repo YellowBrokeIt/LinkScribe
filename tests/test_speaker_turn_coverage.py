@@ -21,8 +21,8 @@ def test_omitted_near_duplicate_tail_is_explicitly_unassigned(end):
     windows, short = speaker.make_windows(regions, speaker.DiarizationConfig())
     assert not short and windows[-1]["end"] < end
     turns = speaker.make_turns(regions, windows, [decision("Speaker 1")] * len(windows))
-    assert turns[0]["end"] == round(windows[-1]["end"] / speaker.SAMPLE_RATE, 4)
-    assert turns[1] == {"start": turns[0]["end"], "end": round(end / speaker.SAMPLE_RATE, 4),
+    assert turns[0]["end"] == (windows[-1]["end"] / speaker.SAMPLE_RATE)
+    assert turns[1] == {"start": turns[0]["end"], "end": (end / speaker.SAMPLE_RATE),
                         "speaker": None, "similarity": None, "margin": None,
                         "reason": "uncovered_acoustic_tail"}
 
@@ -73,15 +73,15 @@ def test_randomized_window_support_and_coverage():
         assert not short
         decisions = [decision(f"Speaker {i+1}") for i in range(len(windows))]
         turns = speaker.make_turns(regions, windows, decisions)
-        assert turns[0]["start"] == round(start / speaker.SAMPLE_RATE, 4)
-        assert turns[-1]["end"] == round(end / speaker.SAMPLE_RATE, 4)
+        assert turns[0]["start"] == (start / speaker.SAMPLE_RATE)
+        assert turns[-1]["end"] == (end / speaker.SAMPLE_RATE)
         assert all(t["start"] < t["end"] for t in turns)
         assert all(a["end"] == b["start"] for a, b in zip(turns, turns[1:]))
         for turn, w in zip(turns, windows):
             assert turn["speaker"] is not None
-            assert turn["start"] >= round(w["start"] / speaker.SAMPLE_RATE, 4)
-            assert turn["end"] <= round(w["end"] / speaker.SAMPLE_RATE, 4)
-        if round(windows[-1]["end"] / speaker.SAMPLE_RATE, 4) < round(end / speaker.SAMPLE_RATE, 4):
+            assert turn["start"] >= (w["start"] / speaker.SAMPLE_RATE)
+            assert turn["end"] <= (w["end"] / speaker.SAMPLE_RATE)
+        if (windows[-1]["end"] / speaker.SAMPLE_RATE) < (end / speaker.SAMPLE_RATE):
             assert len(turns) == len(windows) + 1 and turns[-1]["speaker"] is None
         else:
             assert len(turns) == len(windows)
