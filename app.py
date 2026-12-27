@@ -1777,6 +1777,12 @@ def _write_batch_archive(batch_id: str, stream: BinaryIO) -> None:
         records: list[dict[str, Any]] = []
         with zipfile.ZipFile(_CheckedExportWriter(stream), "w", compression=zipfile.ZIP_DEFLATED) as archive:
             for index, item in enumerate(stored["jobs"], start=1):
+                # ZIP entry numbering follows the safe projection, which may
+                # move a damaged position to the end. Preserve the actual
+                # journal identity and zero-based position separately; null
+                # means unknown, not an inferred replacement position.
+                identity = {"number": index, "job_id": item["id"],
+                            "journal_position": item["position"]}
                 journal_warnings = [item["journal_warning"]] if item.get("journal_warning") else []
                 try:
                     recoverable = (stored["status"] == "error" and item["status"] in {"queued", "working"})
@@ -1796,13 +1802,13 @@ def _write_batch_archive(batch_id: str, stream: BinaryIO) -> None:
                     # A damaged saved value is local to this transcript.
                     # Do not discard the other exports or mutate the journal;
                     # report the omission explicitly in this archive instead.
-                    records.append({"number": index, "source": item["source"],
+                    records.append({**identity, "source": item["source"],
                                     "status": "error", "title": item["title"],
                                     "error": "Saved transcript data could not be read for export; "
                                              "the library record was not changed.",
                                     "warnings": journal_warnings, "library_id": item["id"]})
                     continue
-                entry = {"number": index, "source": item["source"], "status": item["status"],
+                entry = {**identity, "source": item["source"], "status": item["status"],
                          "title": record["title"] if record else item["title"],
                          "error": item["error"], "warnings": journal_warnings,
                          "library_id": item["id"] if record else None}
