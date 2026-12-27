@@ -192,7 +192,9 @@ def project_segments(baseline, raw, adjusted, mapping, windows, duration, bound:
                 start, end = _bounded(bound, word["start"], word["end"], duration)
                 _require(isinstance(word["word"], str) and bool(word["word"].strip()) and
                          start >= previous_end - 0.001 and start >= item["start"] - 0.05 and
-                         end <= item["end"] + 0.05, "Invalid optional word evidence")
+                         end <= item["end"] + 0.05 and
+                         start >= window[0] - 1e-9 and end <= window[1] + 1e-9,
+                         "Invalid optional word evidence")
                 private.append({"word": word["word"], "start": start, "end": end})
                 previous_end = end
             except (ValueError, TypeError, KeyError):
