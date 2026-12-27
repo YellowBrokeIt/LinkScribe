@@ -50,8 +50,13 @@ def cache_layout(snapshot: Path) -> tuple[str, str]:
             or not REVISION.fullmatch(revision)):
         raise ValueError('Expected a standard Hub model snapshot with an exact revision.')
     ref = snapshot.parent.parent / 'refs/main'
-    if (not ref.is_file() or ref.stat().st_size > 256
-            or ref.read_text(encoding='ascii').strip() != revision):
+    # Hub offline resolution uses the literal ref contents as a directory name.
+    # Do not strip whitespace or certify a reference the runtime cannot resolve.
+    if not ref.is_file() or ref.stat().st_size != len(revision):
+        raise ValueError('Cached main reference does not match the selected snapshot.')
+    with ref.open('rb') as stream:
+        raw_ref = stream.read(len(revision) + 1)
+    if raw_ref != revision.encode('ascii'):
         raise ValueError('Cached main reference does not match the selected snapshot.')
     return repo, revision
 
