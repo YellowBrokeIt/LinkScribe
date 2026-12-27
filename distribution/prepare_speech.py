@@ -31,7 +31,10 @@ def snapshot_files(snapshot: Path) -> list[Path]:
     if any(not p.is_file() or p.stat().st_size == 0 for p in required):
         raise ValueError('Incomplete speech model cache; prepare the model online first.')
     vocab = sorted(p for p in snapshot.glob('vocabulary.*') if VOCABULARY.fullmatch(p.name))
-    if not vocab or len(vocab) > 16 or any(not p.is_file() or p.stat().st_size == 0 for p in vocab):
+    # CTranslate2 resolves only vocabulary.json or vocabulary.txt for Whisper.
+    # Keep existing extra vocabulary files, but do not count them as the model's vocabulary.
+    if (not any(p.name in ('vocabulary.json', 'vocabulary.txt') for p in vocab)
+            or len(vocab) > 16 or any(not p.is_file() or p.stat().st_size == 0 for p in vocab)):
         raise ValueError('Incomplete speech model vocabulary; prepare the model online first.')
     optional = [snapshot / name for name in OPTIONAL if (snapshot / name).exists() or (snapshot / name).is_symlink()]
     if any(not p.is_file() or p.stat().st_size == 0 for p in optional):
