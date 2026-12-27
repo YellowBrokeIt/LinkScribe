@@ -1,11 +1,11 @@
 async function runSuite(html) {
  const begin=html.indexOf(" async function viewSavedBatch(id){"), end=html.indexOf(" async function loadSavedBatches(){",begin);
  if(begin<0||end<0)throw Error("production function missing");
- const fn=html.slice(begin,end);
- const create=new Function("$","api","readStatus","renderBatch","delay", "let batchViewRequest=0;\n"+fn+"\nreturn {viewSavedBatch,invalidate:()=>++batchViewRequest};");
+ const fn=html.slice(html.indexOf(" function verifyBatchStatus("),html.indexOf(" function renderBatch("))+html.slice(begin,end);
+ const create=new Function("$","api","readStatus","renderBatch","delay", "let batchViewRequest=0,batchLibraryRevision=0;\n"+fn+"\nreturn {viewSavedBatch,invalidate:()=>++batchViewRequest};");
  const check=(condition,msg)=>{if(!condition)throw Error(msg);};
  const error=(message,retry=true)=>Object.assign(new Error(message),{statusRetryable:retry});
- const data=(status,id="one")=>({status,id});
+ const data=(status,id="one")=>({status,id,stage:"Test",total:0,completed:0,failed:0,with_warnings:0,jobs:[],failed_sources:[]});
  function harness(queue){
    const els={"saved-batch-status":{textContent:""},"library-feedback":{textContent:"Restore complete"},"batch-results":{hidden:false,scrollIntoView(){}}};
    const seen=[],reads=[],delays=[],status=[];

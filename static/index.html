@@ -773,6 +773,36 @@
      await delay(1600);
    }
  }
+ function verifyBatchStatus(batch,id,terminalOnly=false){
+   const states=["queued","working","done","error"];
+   const terminal=status=>status==="done"||status==="error";
+   const count=value=>Number.isSafeInteger(value)&&value>=0;
+   const identity=value=>typeof value==="string"&&/^[a-f0-9]{32}$/.test(value);
+   const fail=()=>{throw Error("Batch identity, status or result details could not be confirmed.");};
+   if(!batch||batch.id!==id||!states.includes(batch.status)||(terminalOnly&&!terminal(batch.status))||
+      typeof batch.stage!=="string"||!Array.isArray(batch.jobs)||
+      ![batch.total,batch.completed,batch.failed,batch.with_warnings].every(count)||
+      batch.total!==batch.jobs.length||!Array.isArray(batch.failed_sources))fail();
+   let completed=0,failed=0,warned=0;
+   const ids=new Set(),retryable=new Set();
+   for(const item of batch.jobs){
+     // A damaged journal can still supply an explicit diagnostic row. Never
+     // turn its unverified identity into an actionable transcript link.
+     if(!item||typeof item.id!=="string"||!item.id||ids.has(item.id)||!states.includes(item.status)||
+        ![item.title,item.source,item.stage,item.error].every(value=>typeof value==="string")||
+        !Array.isArray(item.warnings)||!item.warnings.every(value=>typeof value==="string")||
+        !(item.library_id===""||identity(item.library_id)&&item.library_id===item.id))fail();
+     ids.add(item.id);
+     if(terminal(item.status))completed++;
+     if(item.status==="error"){failed++;if(item.error&&!item.library_id)retryable.add(item.source);}
+     if(item.status==="done"&&item.warnings.length)warned++;
+   }
+   if(completed!==batch.completed||failed!==batch.failed||warned!==batch.with_warnings||
+      (batch.status==="done"&&completed!==batch.total)||
+      (batch.status!=="done"&&batch.failed_sources.length)||
+      new Set(batch.failed_sources).size!==batch.failed_sources.length||
+      batch.failed_sources.some(source=>typeof source!=="string"||!source||!retryable.has(source)))fail();
+ }
  function renderBatch(batch){
    displayedBatch=batch;displayedBatchView=batchViewRequest;
    $("batch-refresh-status").hidden=true;$("batch-refresh-status").textContent="";
@@ -819,7 +849,7 @@
        if(batchId!==currentBatch)return;
        // Do not finalize a terminal receipt read before an acknowledged edit.
        if(revision!==batchLibraryRevision)continue;
-       if(batch?.id!==batchId||!["queued","working","done","error"].includes(batch.status)||!Array.isArray(batch.jobs))throw Error("Batch identity or status could not be confirmed.");
+       verifyBatchStatus(batch,batchId);
        failures=0;
        if(view===batchViewRequest)renderBatch(batch);
        if(batch.status==="done"||batch.status==="error"){
@@ -980,7 +1010,7 @@
        const batch=await readStatus(`/api/batches/${encodeURIComponent(id)}`);
        if(view!==batchViewRequest)return;
        if(revision!==batchLibraryRevision)continue;
-       if(batch?.id!==id||!["queued","working","done","error"].includes(batch.status)||!Array.isArray(batch.jobs))throw Error("Batch identity or status could not be confirmed.");
+       verifyBatchStatus(batch,id);
        failures=0;
        feedback.textContent="";
        renderBatch(batch);
@@ -1014,7 +1044,7 @@
    try{
      const updated=await readStatus(`/api/batches/${encodeURIComponent(batch.id)}`);
      if(!current())return;
-     if(updated?.id!==batch.id||!["done","error"].includes(updated.status)||!Array.isArray(updated.jobs))throw Error("Batch identity or terminal status could not be confirmed.");
+     verifyBatchStatus(updated,batch.id,true);
      renderBatch(updated);
    }catch(e){
      if(current())feedback.textContent="Saved batch information may be outdated. Select View in the library to refresh it: "+e.message;
