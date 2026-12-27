@@ -59,8 +59,14 @@ def report() -> dict[str, Any]:
         translation["backend"] = translation_backend()
         if translation["backend"] == "marian":
             import marian_translation
-            translation.update(marian_translation.cache_status())
             translation["dependencies_available"] = libraries["ctranslate2"] and libraries["sentencepiece"]
+            try:
+                # Validate the configured root separately: cache_status treats
+                # an invalid root as an ordinary missing model manifest.
+                marian_translation.cache_root()
+                translation.update(marian_translation.cache_status())
+            except (marian_translation.TranslationError, RuntimeError, OSError, ValueError):
+                translation["error"] = "Check LINKSCRIBE_TRANSLATION_CACHE: use a valid accessible local folder."
     except (EnhancementError, ValueError) as exc:
         translation["error"] = str(exc)
     tasks = ("summary", "translation") if translation["backend"] == "ollama" else ("summary",)
@@ -103,14 +109,19 @@ def report() -> dict[str, Any]:
         speaker_details["backend"] = backend
         if backend == "speechbrain":
             from diarization import MODEL_ID, MODEL_REVISION
-            needed = ("speechbrain", "torch", "torchaudio", "scipy", "faster_whisper", "onnxruntime", "av")
-            speaker_ready = all(libraries[name] for name in needed)
-            cache = speaker_cache_dir()
-            files = ("hyperparams.yaml", "embedding_model.ckpt", "classifier.ckpt",
-                     "mean_var_norm_emb.ckpt", "label_encoder.ckpt")
-            speaker_details.update({"dependencies_available": speaker_ready, "token_required": False,
-                                    "model": MODEL_ID, "revision": MODEL_REVISION,
-                                    "model_cache_files_present": all((cache / name).is_file() for name in files)})
+            needed = ("speechbrain", "torch", "torchaudio", "scipy", "faster_whisper", "ctranslate2", "onnxruntime", "av")
+            dependencies_ready = all(libraries[name] for name in needed)
+            speaker_details.update({"dependencies_available": dependencies_ready, "token_required": False,
+                                    "model": MODEL_ID, "revision": MODEL_REVISION})
+            try:
+                cache = speaker_cache_dir()
+                files = ("hyperparams.yaml", "embedding_model.ckpt", "classifier.ckpt",
+                         "mean_var_norm_emb.ckpt", "label_encoder.ckpt")
+                speaker_details["model_cache_files_present"] = all((cache / name).is_file() for name in files)
+            except (EnhancementError, RuntimeError, OSError, ValueError):
+                speaker_details["error"] = "Check LINKSCRIBE_SPEAKER_CACHE: use a valid accessible local cache directory."
+            else:
+                speaker_ready = dependencies_ready
         else:
             dependencies_ready = libraries["pyannote"] and ffmpeg
             speaker_ready = dependencies_ready and bool(os.getenv("HF_TOKEN", "").strip())
@@ -119,8 +130,12 @@ def report() -> dict[str, Any]:
     except EnhancementError as exc:
         speaker_details["error"] = str(exc)
     warnings: list[str] = []
-    if not libraries["faster_whisper"] or not libraries["av"]:
+    if not all(libraries[name] for name in ("faster_whisper", "av", "ctranslate2")):
         warnings.append("Install the core speech packages from requirements.txt.")
+    if not libraries["yt_dlp"]:
+        warnings.append("The video downloader is missing. Install requirements.txt for link audio transcription.")
+    if not libraries["youtube_transcript_api"]:
+        warnings.append("The caption reader is missing. Install requirements.txt for YouTube caption transcription.")
     if not libraries["curl_cffi"]:
         warnings.append("The public-video download transport is missing. Install requirements.txt to enable the supported Dailymotion transport.")
     if not js["supported"]:
