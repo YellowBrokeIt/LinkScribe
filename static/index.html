@@ -963,38 +963,61 @@
    showStatus("Reconnecting to submitted work","Checking the existing job without restarting it.");
    await monitorSubmission(receipt,++batchViewRequest);
  }
- let libraryQuery="", libraryCursor=null, libraryRequest=0;
+ let libraryQuery="", libraryCursor=null, libraryRequest=0, libraryHasPage=false, librarySeen=new Set();
  function loadLibrary(){return loadLibraryPage(false);}
  async function loadLibraryPage(append){
    const query=$("library-search").value.trim();
    if(append && query!==libraryQuery)append=false;
-   if(append && !libraryCursor)return;
+   if(append && !libraryCursor)return false;
    const request=++libraryRequest;
-   const more=$("library-more"), container=$("library-items");
-   if(!append){libraryQuery=query;libraryCursor=null;container.textContent="Loading saved transcripts…";more.hidden=true;}
+   const more=$("library-more"), container=$("library-items"), feedback=$("library-page-message");
+   const before=append?libraryCursor:null;
+   const seen=append?new Set(librarySeen):new Set();
+   if(!append){feedback.textContent="Loading saved transcripts…";more.hidden=true;}
    more.disabled=true;
    const params=new URLSearchParams({q:query});
-   if(append){params.set("before_created_at",String(libraryCursor.created_at));params.set("before_id",libraryCursor.id);}
+   if(before){params.set("before_created_at",String(before.created_at));params.set("before_id",before.id);}
    try{
      const data=await api("/api/library?"+params.toString());
      if(request!==libraryRequest)return false;
-     if(!append)container.replaceChildren();
-     if(!data.items.length && !append)container.textContent="No saved transcripts found yet.";
+     const validId=id=>typeof id==="string"&&/^[a-f0-9]{32}$/.test(id);
+     const validTime=value=>typeof value==="number"&&Number.isFinite(value)&&value>=0;
+     const key=item=>({created_at:item.created_at===null?-1:item.created_at,id:item.id});
+     const precedes=(a,b)=>a.created_at>b.created_at||(a.created_at===b.created_at&&a.id>b.id);
+     const invalid=()=>{throw Error("The server did not return a valid library page.");};
+     if(!Array.isArray(data?.items)||data.items.length>50)invalid();
+     let last=before;
+     const rows=[];
      for(const item of data.items){
+       if(!item||!validId(item.id)||seen.has(item.id)||typeof item.title!=="string"||
+          typeof item.language!=="string"||typeof item.preview!=="string"||
+          !(item.created_at===null||validTime(item.created_at)))invalid();
+       const position=key(item);
+       if(last&&!precedes(last,position))invalid();
+       last=position;seen.add(item.id);
        const row=document.createElement("div");row.className="library-item";
        const text=document.createElement("div");const title=document.createElement("strong");title.textContent=item.title;
        const meta=document.createElement("small");meta.textContent=`${item.language} · ${item.created_at===null?"Saved creation time unreadable":new Date(item.created_at*1000).toLocaleString()} · ${item.preview||""}`;
        text.append(title,meta);row.appendChild(text);
-       addButton(row,"Open / edit",()=>openEditor(item.id));container.appendChild(row);
+       addButton(row,"Open / edit",()=>openEditor(item.id));rows.push(row);
      }
-     libraryCursor=data.next_cursor||null;
+     const next=data.next_cursor;
+     if(next!==null&&(!next||!data.items.length||!validId(next.id)||
+        next.id!==last.id||next.created_at!==last.created_at))invalid();
+     // Commit only a complete validated current page.
+     if(!append)container.replaceChildren(...rows);
+     else for(const row of rows)container.appendChild(row);
+     if(!data.items.length&&!append)container.textContent="No saved transcripts found yet.";
+     libraryQuery=query;librarySeen=seen;libraryCursor=next;libraryHasPage=true;
      more.hidden=!libraryCursor;
-     $("library-page-message").textContent="";
+     feedback.textContent="";
      return true;
    }catch(e){
      if(request!==libraryRequest)return false;
-     if(append)$("library-page-message").textContent="Could not load more transcripts: "+e.message;
-     else {container.textContent="Could not load library: "+e.message;$("library-page-message").textContent="";}
+     const message=(append?"Could not load more transcripts: ":"Could not load library: ")+e.message;
+     if(libraryHasPage)feedback.textContent=message+". Previously displayed results may be outdated.";
+     else {container.textContent=message;feedback.textContent="";}
+     more.hidden=!libraryCursor||query!==libraryQuery;
      return false;
    }finally{if(request===libraryRequest)more.disabled=false;}
  }

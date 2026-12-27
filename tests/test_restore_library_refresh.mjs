@@ -14,12 +14,12 @@ export async function runRestoreRefreshIntegration(html){
     const pending=new Promise(r=>resolve=r),started=new Promise(r=>entered=r);
     function element(){return {textContent:"",value:"",hidden:false,disabled:false,children:[],
       append(...items){this.children.push(...items);},appendChild(item){this.children.push(item);},
-      replaceChildren(){this.children=[];this.textContent="";},addEventListener(type,fn){handler=fn;}};}
+      replaceChildren(...items){this.children=items;this.textContent="";},addEventListener(type,fn){handler=fn;}};}
     const nodes=Object.fromEntries(["library-search","library-more","library-items","library-page-message","library-restore-btn","library-restore-file","library-feedback"].map(id=>[id,element()]));
     nodes["library-restore-file"].files=[{name:"backup.zip"}];nodes["library-restore-file"].value="backup.zip";
     class Form{set(){}}
     class Params{constructor(values){this.values=values;}set(k,v){this.values[k]=v;}toString(){return Object.entries(this.values).map(([k,v])=>k+"="+encodeURIComponent(v)).join("&");}}
-    const page={items:[{id:"saved",title:"Restored",language:"el",created_at:1,preview:"κείμενο"}],next_cursor:null};
+    const page={items:[{id:"00000000000000000000000000000001",title:"Restored",language:"el",created_at:1,preview:"κείμενο"}],next_cursor:null};
     const api=async(url,request)=>{
       if(url==="/api/library/restore"){
         posts++;return {ok:true,total:1,imported:1,already_present:0};
