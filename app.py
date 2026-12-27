@@ -220,6 +220,14 @@ class ReadableError(Exception):
     """Error that can be safely displayed in the browser."""
 
 
+class LocalDependencyError(ReadableError):
+    """A required local package failed to import, not a media/provider error."""
+
+    def __init__(self, component: str):
+        super().__init__(f"Local {component} could not be loaded. Repair the LinkScribe installation "
+                         "using requirements.txt, then retry.")
+
+
 class ASRStartOutsideRecording(ReadableError):
     """Finite, positive model interval starting at or beyond decoded EOF."""
 
@@ -540,7 +548,10 @@ def _preserve_native_order(segments: list[dict[str, Any]], native_intervals: lis
 
 
 def _captions(video_id: str, language: str) -> tuple[list[dict[str, Any]], str]:
-    from youtube_transcript_api import YouTubeTranscriptApi
+    try:
+        from youtube_transcript_api import YouTubeTranscriptApi
+    except (ImportError, OSError) as exc:
+        raise LocalDependencyError("caption reader (youtube-transcript-api)") from exc
 
     def primary_language(track):
         return track.language_code.lower().replace("_", "-").split("-", 1)[0]
@@ -636,7 +647,10 @@ def _provider_download_message(source: Source, exc: Exception) -> str:
 
 
 def _download_source_audio(job_id: str, source: Source) -> tuple[Path, str]:
-    import yt_dlp
+    try:
+        import yt_dlp
+    except (ImportError, OSError) as exc:
+        raise LocalDependencyError("video downloader (yt-dlp)") from exc
 
     job = jobs[job_id]
     # The downloader must not reuse an old output (overwrites=False), or
@@ -772,6 +786,9 @@ def _download_youtube_audio(job_id: str, video_id: str) -> tuple[Path, str]:
 def _check_uploaded_duration(path: Path) -> None:
     try:
         import av
+    except (ImportError, OSError) as exc:
+        raise LocalDependencyError("audio decoder (PyAV)") from exc
+    try:
         with av.open(str(path)) as container:
             if container.duration is not None and container.duration / av.time_base > MAX_SECONDS:
                 raise ReadableError("The recording exceeds the 2-hour limit.")
@@ -881,9 +898,12 @@ def _whisper_model(size: str):
     # A cache miss constructs the new size before lru_cache evicts the old one.
     # The single inference worker owns these models; release the old size first.
     _release_audio_models(recognizer_only=True)
-    import onnxruntime
+    try:
+        import onnxruntime
+        from faster_whisper import WhisperModel
+    except (ImportError, OSError) as exc:
+        raise LocalDependencyError("speech recognition runtime (ONNX Runtime / faster-whisper)") from exc
     onnxruntime.disable_telemetry_events()
-    from faster_whisper import WhisperModel
     device = os.getenv("LINKSCRIBE_DEVICE", "cpu").lower()
     if device not in {"cpu", "cuda"}:
         device = "cpu"
@@ -932,8 +952,14 @@ def _bounded_asr_interval(start: Any, end: Any, duration: float) -> tuple[float,
 
 def _decode_bounded_audio(path: str, sampling_rate: int = 16000):
     """Match the mono PCM frontend while enforcing the decoded sample cap incrementally."""
-    import av
-    import numpy as np
+    try:
+        import av
+    except (ImportError, OSError) as exc:
+        raise LocalDependencyError("audio decoder (PyAV)") from exc
+    try:
+        import numpy as np
+    except (ImportError, OSError) as exc:
+        raise LocalDependencyError("audio array runtime (NumPy)") from exc
 
     maximum_samples = sampling_rate * MAX_SECONDS
     samples = 0
@@ -1742,6 +1768,9 @@ def _process_link(job_id: str, source: Source, mode: str, language: str, model: 
         try:
             segments, used_language = _captions(source.video_id, language)
             method = "youtube_captions"
+        except LocalDependencyError:
+            if mode == "captions":
+                raise
         except Exception as exc:
             if mode == "captions":
                 raise ReadableError("Captions are not available for this link or language. Try Smart or AI audio mode.") from exc
