@@ -123,7 +123,8 @@ def _repeat_review_regions(audio, segments, no_speech_scores):
 
     This is advisory, not a calibrated speech detector. Keep every cue, even
     punctuation-only cues. Gaps, low/unknown scores and different text break a
-    run; require four cues spanning at least six seconds of admitted time.
+    run; require four distinct cue intervals spanning at least six seconds of
+    admitted time. Duplicate intervals are not independent timing evidence.
     """
     if (not isinstance(audio, np.ndarray) or audio.ndim != 1 or
             audio.dtype != np.float32 or not 0 < len(audio) <= 7200*RATE or
@@ -132,6 +133,7 @@ def _repeat_review_regions(audio, segments, no_speech_scores):
         return []
     hints = []
     key, start, end, count = '', 0, 0, 0
+    seen = set()
     previous_start = -1
 
     def finish():
@@ -154,7 +156,12 @@ def _repeat_review_regions(audio, segments, no_speech_scores):
         if not candidate or candidate != key or a > end + RATE//2:
             finish()
             key, start, end, count = candidate, a, b, int(bool(candidate))
-        else:
+            seen = {(a, b)} if candidate else set()
+        elif (a, b) not in seen:
+            # Native ordering admits equal starts and overlapping cues. Keep
+            # those cues in the transcript, but never count a repeated exact
+            # sample interval as additional evidence for this advisory.
+            seen.add((a, b))
             end = max(end, b)
             count += 1
     finish()
