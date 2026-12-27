@@ -57,19 +57,42 @@ def _islands(audio):
     return islands
 
 
+def _stretch_candidates(intervals):
+    """Yield long intervals with an eligible, temporally disjoint short cue.
+
+    Sweep by duration. As the long duration grows, the set of eligible shorter
+    intervals only grows. Its earliest end and latest start suffice to prove
+    disjointness, avoiding a quadratic pairwise comparison of repeated text.
+    """
+    ordered = sorted(intervals, key=lambda row: row[1]-row[0])
+    cursor = 0
+    earliest_end = latest_start = None
+    for a, b in ordered:
+        while cursor < len(ordered):
+            c, d = ordered[cursor]
+            short = d-c
+            if b-a < max(short*2.5, short+5*RATE):
+                break
+            earliest_end = d if earliest_end is None else min(earliest_end, d)
+            latest_start = c if latest_start is None else max(latest_start, c)
+            cursor += 1
+        if earliest_end is not None and (earliest_end <= a or latest_start >= b):
+            yield a, b
+
+
 def _all_review_regions(audio, segments):
     """Collect chronological (start_sample, end_sample, reason) hints.
 
     A missing island must be almost entirely outside all recognized intervals.
     A stretched repeat must be much longer than the exact same recognized text
-    elsewhere and contain substantial parts of multiple separated sound groups.
+    in a disjoint interval and contain substantial parts of multiple separated sound groups.
     Continuous background audio and unsupported inputs are not assessed.
     """
     if (not isinstance(audio, np.ndarray) or audio.ndim != 1 or
             audio.dtype != np.float32 or not 10*RATE <= len(audio) <= 7200*RATE or
             not isinstance(segments, list) or not 0 < len(segments) <= 30000):
         return []
-    rows, shortest, merged = [], {}, []
+    repeats, merged = {}, []
     previous = -1
     for s in segments:
         if not isinstance(s, dict):
@@ -84,8 +107,7 @@ def _all_review_regions(audio, segments):
         # Only exact case/space-normalized text, no fuzzy or language assumptions.
         key = ' '.join(text.casefold().split()) if len(text) <= 1024 else ''
         if len(key.split()) >= 5:
-            shortest[key] = min(shortest.get(key, b-a), b-a)
-        rows.append((a, b, key))
+            repeats.setdefault(key, []).append((a, b))
         if merged and a <= merged[-1][1]:
             merged[-1] = (merged[-1][0], max(b, merged[-1][1]))
         else:
@@ -105,16 +127,16 @@ def _all_review_regions(audio, segments):
             j += 1
         if j == len(merged) or merged[j][0] >= b-TOLERANCE:
             hints.append((a, b, 'uncovered_sound'))
-    for a, b, key in rows:
-        short = shortest.get(key, b-a)
-        if b-a < max(short*2.5, short+5*RATE):
+    for intervals in repeats.values():
+        if len(intervals) < 2:
             continue
-        # For disjoint qualifying islands only the first and last may be
-        # partial. These bounds count intersections of at least MIN_ISLAND.
-        lo = bisect_left(ends, a+MIN_ISLAND)
-        hi = bisect_right(starts, b-MIN_ISLAND)
-        if hi-lo >= 2:
-            hints.append((a, b, 'stretched_repeat'))
+        for a, b in _stretch_candidates(intervals):
+            # For disjoint qualifying islands only the first and last may be
+            # partial. These bounds count intersections of at least MIN_ISLAND.
+            lo = bisect_left(ends, a+MIN_ISLAND)
+            hi = bisect_right(starts, b-MIN_ISLAND)
+            if hi-lo >= 2:
+                hints.append((a, b, 'stretched_repeat'))
     return sorted(hints)
 
 
