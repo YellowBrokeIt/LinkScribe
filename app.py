@@ -1766,6 +1766,17 @@ def _process_upload(job_id: str, file_path: Path, language: str, model: str,
                       speakers, target, summary_enabled, recognition=recognition, highlights_enabled=highlights_enabled)
 
 
+_INCOMPLETE_BATCH_WARNING = (
+    "Saved batch is marked complete but contains unfinished items; stored batch data was not changed."
+)
+
+
+def _incomplete_completed_batch(batch: dict[str, Any]) -> bool:
+    return batch["status"] == "done" and any(
+        item["status"] not in {"done", "error"} for item in batch["jobs"]
+    )
+
+
 def _write_batch_archive(batch_id: str, stream: BinaryIO) -> None:
     """Rebuild the archive from durable transcripts, even after a restart.
 
@@ -1837,6 +1848,8 @@ def _write_batch_archive(batch_id: str, stream: BinaryIO) -> None:
                 manifest["options_warning"] = batch_store.UNREADABLE_OPTIONS
             if stored.get("journal_warning"):
                 manifest["batch_status_warning"] = stored["journal_warning"]
+            elif _incomplete_completed_batch(stored):
+                manifest["batch_status_warning"] = _INCOMPLETE_BATCH_WARNING
             if stored.get("timestamp_warning"):
                 manifest["batch_timestamp_warning"] = stored["timestamp_warning"]
             _write_export_member(archive, "batch-report.json", json.dumps(manifest, ensure_ascii=False, indent=2))
@@ -2339,7 +2352,8 @@ def list_saved_batches():
         item["library_id"] for batch in saved for item in batch["jobs"]
         if item["status"] == "done"
     ])
-    return {"items": [{"id": batch["id"], "status": batch["status"],
+    return {"items": [{"id": batch["id"],
+                       "status": "error" if _incomplete_completed_batch(batch) else batch["status"],
                        "created_at": batch["created_at"],
                        "first_item": _batch_history_first_item(batch),
                        "total": len(batch["jobs"]),
@@ -2358,6 +2372,7 @@ def batch_status(batch_id: str):
     if not JOB_ID_RE.fullmatch(batch_id): raise HTTPException(404, "Batch not found.")
     saved = batch_store.get(batch_id)
     if saved is None: raise HTTPException(404, "Batch not found.")
+    incomplete = _incomplete_completed_batch(saved)
     with lock:
         batch = batches.get(batch_id)
         children = []
@@ -2366,7 +2381,9 @@ def batch_status(batch_id: str):
             # Terminal journal entries are authoritative even while old job
             # objects remain in memory. In particular, deletion clears the
             # library ID and warnings and must not be hidden by a cached job.
-            durable = item["status"] in {"done", "error"} or child is None
+            # A contradictory completed parent must show the journal, not
+            # stale cached success for an unacknowledged item.
+            durable = incomplete or item["status"] in {"done", "error"} or child is None
             current = child is not None and (not durable or child.status == item["status"])
             finalizing = (not durable and child.cleanup_pending and child.status in {"done", "error"})
             children.append({"id": item["id"], "title": item["title"] if durable else child.title,
@@ -2385,6 +2402,8 @@ def batch_status(batch_id: str):
         stage = batch_store.UNREADABLE_ITEM_METADATA
     if saved.get("journal_warning"):
         status, stage = "error", saved["journal_warning"]
+    elif incomplete:
+        status, stage = "error", _INCOMPLETE_BATCH_WARNING
     if saved.get("timestamp_warning"):
         stage = f'{stage} · {saved["timestamp_warning"]}'
     # Offer only verified, terminal failed links for an explicitly submitted
