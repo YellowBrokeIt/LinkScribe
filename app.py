@@ -1937,6 +1937,46 @@ def _transcript_download(record: dict[str, Any], name: str) -> StreamingResponse
                                       "Cache-Control": "no-store"})
 
 
+def _recover_saved_batch_item(job_id: str) -> bool:
+    """Publish an admitted saved transcript or its explicit read failure, never retry it."""
+    saved = None
+    unreadable = False
+    with lock:
+        try:
+            saved = library.get(job_id)
+            if saved is not None:
+                # Reuse the source-only backup admission contract; a
+                # damaged saved row is not a completed batch item.
+                library_backup._validate_timed_enhancements(saved["segments"], {}, None)
+        except (library.UnreadableTranscript, library_backup.BackupError,
+                json.JSONDecodeError, UnicodeDecodeError, RecursionError):
+            unreadable = True
+        except sqlite3.OperationalError as exc:
+            # sqlite3 can report invalid TEXT as an OperationalError
+            # without an SQLite error code (rather than UnicodeError).
+            if (getattr(exc, "sqlite_errorcode", None) is not None
+                    or not str(exc).startswith("Could not decode to UTF-8 column ")):
+                raise
+            unreadable = True
+        if saved is not None and not unreadable:
+            # Even parseable JSON can contain the wrong top-level
+            # shape. Do not publish a broken preview or export as done.
+            if (not isinstance(saved["segments"], list)
+                    or any(not isinstance(segment, dict) or not isinstance(segment.get("text"), str)
+                           for segment in saved["segments"])
+                    or not isinstance(saved["translations"], dict)
+                    or (saved["summary"] is not None and not isinstance(saved["summary"], dict))):
+                unreadable = True
+            else:
+                _complete_job(job_id, saved, "Restored completed transcript from library")
+    if unreadable:
+        _set(job_id, status="error", stage="Saved transcript unreadable",
+             error="Saved transcript data could not be read; the library record was not changed.",
+             library_id="", warnings=[], finished_at=time.time())
+        return True
+    return saved is not None
+
+
 def _process_batch(batch_id: str, items: list[Source], mode: str, language: str,
                    model: str, speakers: bool, target: str, summary_enabled: bool,
                    highlights_enabled: bool = False) -> None:
@@ -1954,49 +1994,12 @@ def _process_batch(batch_id: str, items: list[Source], mode: str, language: str,
         job = jobs[job_id]
         old = previous[job_id]
         batch.stage = f"Processing {index + 1} of {len(items)}: {source.provider}"
-        # If a crash occurred after the transcript was saved but before the
-        # journal acknowledged it, skip costly retranscription on recovery.
-        saved = None
-        unreadable = False
-        ran_worker = False
         # A terminal failure must remain terminal even if a record exists.
-        # A damaged saved record must not cause retranscription or stop later
-        # items from running. Unexpected database failures still propagate.
-        if old["status"] != "error":
-            with lock:
-                try:
-                    saved = library.get(job_id)
-                    if saved is not None:
-                        # Reuse the source-only backup admission contract; a
-                        # damaged saved row is not a completed batch item.
-                        library_backup._validate_timed_enhancements(saved["segments"], {}, None)
-                except (library.UnreadableTranscript, library_backup.BackupError,
-                        json.JSONDecodeError, UnicodeDecodeError, RecursionError):
-                    unreadable = True
-                except sqlite3.OperationalError as exc:
-                    # sqlite3 can report invalid TEXT as an OperationalError
-                    # without an SQLite error code (rather than UnicodeError).
-                    if (getattr(exc, "sqlite_errorcode", None) is not None
-                            or not str(exc).startswith("Could not decode to UTF-8 column ")):
-                        raise
-                    unreadable = True
-                if saved is not None and not unreadable:
-                    # Even parseable JSON can contain the wrong top-level
-                    # shape. Do not publish a broken preview or export as done.
-                    if (not isinstance(saved["segments"], list)
-                            or any(not isinstance(segment, dict) or not isinstance(segment.get("text"), str)
-                                   for segment in saved["segments"])
-                            or not isinstance(saved["translations"], dict)
-                            or (saved["summary"] is not None and not isinstance(saved["summary"], dict))):
-                        unreadable = True
-                    else:
-                        _complete_job(job_id, saved, "Restored completed transcript from library")
-        if unreadable:
-            _set(job_id, status="error", stage="Saved transcript unreadable",
-                 error="Saved transcript data could not be read; the library record was not changed.",
-                 library_id="", warnings=[], finished_at=time.time())
-        elif saved is not None:
-            pass  # Already published under the deletion lock above.
+        # If a crash occurred after saving but before acknowledgement, avoid
+        # retranscription. A damaged record must not stop later items either.
+        ran_worker = False
+        if old["status"] != "error" and _recover_saved_batch_item(job_id):
+            pass
         elif old["status"] == "done" or job.recovery_saved_cleanup_blocked and old["status"] != "error":
             # A previously saved record is now missing. Never recreate it or
             # start a download against the blocked temporary media.
@@ -2014,11 +2017,18 @@ def _process_batch(batch_id: str, items: list[Source], mode: str, language: str,
                                   "speakers": speakers, "target": target, "summary": summary_enabled,
                                   "highlights": highlights_enabled})
             if terminal is not None:
-                # The journal may have changed since the batch snapshot, e.g.
-                # a user deleted a later saved item while this batch resumed.
-                _set(job_id, status="error", stage="Previous item no longer pending",
-                     error=terminal["error"] or batch_store.REMOVED_ERROR,
-                     finished_at=time.time())
+                # Completion may have been committed after the first library
+                # read. Reuse the same admitted-record path; do not convert
+                # a successful terminal receipt into a false deletion.
+                if terminal["status"] == "done":
+                    if not _recover_saved_batch_item(job_id):
+                        _set(job_id, status="error", stage="Transcript removed from library",
+                             error=batch_store.REMOVED_ERROR, finished_at=time.time())
+                else:
+                    # A terminal failure (including removal) is authoritative.
+                    _set(job_id, status="error", stage="Previous item no longer pending",
+                         error=terminal["error"] or batch_store.REMOVED_ERROR,
+                         finished_at=time.time())
             else:
                 ran_worker = True
                 _guarded_worker(job_id, _process_link, source, mode, language, model,
