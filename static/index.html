@@ -617,7 +617,11 @@
    for(const chapter of summary.chapters){
      const index=starts.get(chapter.start),label=sourceTime(chapter.start)+" · "+chapter.title;
      if(index===undefined){const missing=document.createElement("p");missing.textContent=label+" (source segment unavailable)";chapters.appendChild(missing);}
-     else addButton(chapters,label+` · View source segment ${index+1}`,()=>onSource(index,chapter.start));
+     else {
+       const source=segments[index];
+       const ref={start:chapter.start,title:chapter.title,source:{start:source.start,end:source.end,text:source.text,speaker:source.speaker||""}};
+       addButton(chapters,label+` · View source segment ${index+1}`,()=>onSource(index,chapter.start,ref));
+     }
    }
    target.appendChild(chapters);
  }
@@ -627,9 +631,18 @@
    const row=$("editor-rows").children[index%perPage];
    if(row){row.scrollIntoView({behavior:"smooth",block:"center"});row.querySelector("textarea").focus({preventScroll:true});}
  }
+ function chapterStillAvailable(record,index,ref){
+   const source=record.segments?.[index];
+   return !!source&&source.start===ref.source.start&&source.end===ref.source.end&&
+     source.text===ref.source.text&&(source.speaker||"")===ref.source.speaker&&
+     Array.isArray(record.summary?.chapters)&&record.summary.chapters.some(chapter=>
+       chapter.start===ref.start&&chapter.title===ref.title);
+ }
  function renderEditorSummary(saved){
-   renderSummary($("editor-summary-result"),saved.summary,saved.segments,(index,start)=>{
-     if(editing?.id===saved.id&&editing.segments[index]?.start===start)jumpEditorSource(index);
+   renderSummary($("editor-summary-result"),saved.summary,saved.segments,(index,start,ref)=>{
+     if(editing?.id!==saved.id)return;
+     if(chapterStillAvailable(editing,index,ref))jumpEditorSource(index);
+     else $("editor-message").textContent="The source or summary changed; the requested chapter is no longer available. Save or reopen the transcript to refresh chapters.";
    });
  }
  // Match the server's verbatim, contiguous excerpt projection. A source
@@ -782,7 +795,7 @@
        verifySavedRecord(record,job.library_id);
        renderDownloads($("downloads"),downloadRoot,{summary:!!record.summary,translation:Object.keys(record.translations||{}),highlights:!!record.highlights});
        renderHighlights($("highlights-result"),record.highlights,record.segments,(index,excerpt)=>openEditor(job.library_id,index,null,null,excerpt));
-       renderSummary($("summary-result"),record.summary,record.segments,(index,start)=>openEditor(job.library_id,index,start));
+       renderSummary($("summary-result"),record.summary,record.segments,(index,start,ref)=>openEditor(job.library_id,index,start,null,null,ref));
      }catch(_){
        if(resultJob!==job)return;
        const note=document.createElement("p");note.className="input-note";
@@ -1270,7 +1283,7 @@
    $("editor-prev").disabled=editorPage===0;
    $("editor-next").disabled=last>=editing.segments.length;
  }
- async function openEditor(id,sourceIndex=0,chapterStart=null,reviewRegion=null,highlightRef=null){
+ async function openEditor(id,sourceIndex=0,chapterStart=null,reviewRegion=null,highlightRef=null,chapterRef=null){
    if(editorDirty&&!confirm("Discard your unsaved edits and open the saved transcript?"))return;
    const session=++editorSession,revision=editorRevision;
    try{
@@ -1295,7 +1308,8 @@
      }
      editing=saved;rememberEditorSource(saved);editorRevision=0;
      const reviewBound=!reviewRegion||hasAudioReviewRegion(saved.processing_metadata?.warnings,reviewRegion);
-     const chapterBound=chapterStart===null||saved.segments[sourceIndex]?.start===chapterStart;
+     const chapterBound=chapterStart===null||(saved.segments[sourceIndex]?.start===chapterStart&&
+       (!chapterRef||chapterStillAvailable(saved,sourceIndex,chapterRef)));
      const highlightBound=!highlightRef||highlightStillAvailable(saved,highlightRef);
      if(!chapterBound||!highlightBound)sourceIndex=0;
      editorPage=Math.floor(Math.max(0,Math.min(sourceIndex,editing.segments.length-1))/perPage);editorDirty=false;
@@ -1303,7 +1317,7 @@
      $("edit-title").value=editing.title;
      $("editor-message").textContent=!reviewBound?"The saved warning changed; the requested review interval is no longer available.":
        !highlightBound?"The saved source or highlights changed; the requested highlight is no longer available.":
-       chapterBound?"":"The saved source changed; the requested chapter could not be located.";
+       chapterBound?"":"The saved source or summary changed; the requested chapter could not be located.";
      $("editor").hidden=false;
      renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{summary:!!editing.summary,translation:Object.keys(editing.translations||{}),highlights:!!editing.highlights});
      renderEditorWarnings(saved);
