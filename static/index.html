@@ -680,7 +680,12 @@
      const block=document.createElement("article");block.className="highlight-excerpt";
      const first=excerpt.segment_indices[0],last=excerpt.segment_indices[excerpt.segment_indices.length-1];
      const label=sourceTime(excerpt.start)+"–"+sourceTime(excerpt.end)+` · View source segments ${first+1}–${last+1}`;
-     if(highlightSourceMatches(excerpt,segments))addButton(block,label,()=>onSource(first,excerpt));
+     if(highlightSourceMatches(excerpt,segments)){
+       const source=excerpt.segment_indices.map(i=>{
+         const s=segments[i];return {start:s.start,end:s.end,text:s.text,speaker:s.speaker||""};
+       });
+       addButton(block,label,()=>onSource(first,excerpt,source));
+     }
      else {const unavailable=document.createElement("p");unavailable.textContent=label+" (source segment unavailable)";block.appendChild(unavailable);}
      // Use the same saved source snapshot as the validated excerpt, never
      // the editor's unsaved values or an inferred label. If the source data
@@ -702,6 +707,18 @@
      target.appendChild(block);
    }
    if(highlights.warnings?.length){const warnings=document.createElement("p");warnings.className="input-note";warnings.textContent=highlights.warnings.join(" ");target.appendChild(warnings);}
+ }
+ function renderEditorHighlights(saved){
+   const id=saved.id;
+   renderHighlights($("editor-highlights-result"),saved.highlights,saved.segments,(index,excerpt,source)=>{
+     if(editing?.id!==id)return;
+     if(highlightStillAvailable(editing,excerpt)&&source.every((cue,i)=>{
+       const current=editing.segments[excerpt.segment_indices[i]];
+       return current&&current.start===cue.start&&current.end===cue.end&&
+         current.text===cue.text&&(current.speaker||"")===cue.speaker;
+     }))jumpEditorSource(index);
+     else $("editor-message").textContent="The source or highlights changed; the requested highlight is no longer available. Save or reopen the transcript to refresh highlights.";
+   });
  }
  function rememberEditorSource(saved){
    editorSavedSource={title:saved.title,texts:saved.segments.map(s=>s.text),speakers:saved.segments.map(s=>s.speaker||"")};
@@ -1322,7 +1339,7 @@
      renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{summary:!!editing.summary,translation:Object.keys(editing.translations||{}),highlights:!!editing.highlights});
      renderEditorWarnings(saved);
      renderEditorSummary(saved);
-     renderHighlights($("editor-highlights-result"),editing.highlights,saved.segments,index=>{editorPage=Math.floor(index/perPage);showEditorPage();$("editor-rows").scrollIntoView({behavior:"smooth",block:"start"});});
+     renderEditorHighlights(saved);
      showEditorPage();
      if(reviewRegion&&reviewBound){$("editor").scrollIntoView({behavior:"smooth",block:"start"});jumpEditorReview(reviewRegion);}
      else if(chapterStart!==null&&chapterBound)jumpEditorSource(sourceIndex);
@@ -1377,7 +1394,7 @@
      renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{summary:!!saved.summary,translation:Object.keys(saved.translations||{}),highlights:!!saved.highlights});
      renderEditorWarnings(saved);
      renderEditorSummary(saved);
-     renderHighlights($("editor-highlights-result"),saved.highlights,saved.segments,index=>{editorPage=Math.floor(index/perPage);showEditorPage();$("editor-rows").scrollIntoView({behavior:"smooth",block:"start"});});
+     renderEditorHighlights(saved);
      $("editor-message").textContent=dirty?"Highlights saved for the earlier source. Your unsaved edits are still here; saving source changes will clear those highlights.":"Source highlights saved. Review them with the full transcript.";
      if(resultJob?.library_id===id&&!$("results").hidden)await showResults({...resultJob,extras:{...resultJob.extras,highlights:!!saved.highlights}},false,saved);
    }catch(e){if(editing?.id===id&&editing.updated_at===expected)$("editor-message").textContent="Could not create highlights: "+e.message;}
@@ -1512,7 +1529,7 @@
      renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{summary:!!saved.summary,translation:Object.keys(saved.translations||{}),highlights:!!saved.highlights});
      renderEditorWarnings(saved);
      renderEditorSummary(saved);
-     renderHighlights($("editor-highlights-result"),saved.highlights,saved.segments,index=>{editorPage=Math.floor(index/perPage);showEditorPage();$("editor-rows").scrollIntoView({behavior:"smooth",block:"start"});});
+     renderEditorHighlights(saved);
      rememberEditorSource(saved);
      if(editorDirty&&(reopened||revision!==editorRevision)){
        editing.updated_at=saved.updated_at;editing.summary=saved.summary;editing.translations=saved.translations;editing.highlights=saved.highlights;editing.processing_metadata=saved.processing_metadata;

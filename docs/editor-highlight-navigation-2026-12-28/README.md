@@ -1,0 +1,9 @@
+# Saved editor highlight navigation — 2026-12-28
+
+Parent f7afb6d4a1de6f4c67f5939e1ffb04b89b4d8180; feature/PR #2 c7d4f84478a0a70a7ed22924048cf0a30544b9f7. Read release gates and latest chapter-navigation evidence. Reproduced editor source buttons navigating after an unsaved English/Greek cue text edit, speaker edit, interior timestamp change preserving the aggregate excerpt range, removal/replacement of the saved selection, and a detached click after switching records. The result-preview fix from e889898 did not protect the three editor rendering paths (open, generation receipt, save refresh).
+
+Use a render-time value snapshot of each bound cue, including individual timestamps and speaker label, and verify current editor record identity, current excerpt membership and all cue values before navigating. Unchanged excerpts remain clickable after unrelated title and cue edits. The source remains literal; no changes to server data, requirements, generation or release gates.
+
+Actual production JS functions executed in V8 with simulated DOM and saved-record transport: parent 3/11, candidate 11/11; prior result-highlight 14/14 and chapter 13/13, full inline script parsed. Existing standalone runners updated to include the new helper; their assertions unchanged. New tests are constructed regression cases, not real Chromium or native speech. This checkpoint does not change result-preview excerpt binding or qualify the full app.
+
+Fresh exact feature Ubuntu log (159155279324) returned HTTP404 BlobNotFound and run 51499775348 has no artifacts. Direct Git clone/ls-remote DNS fails; local faster_whisper, av, ctranslate2 absent. No redundant hosted execution dispatched for this narrow fix. Version remains 0.3.0; no gate closed or weakened. Full cumulative integration and real bilingual qualification remain outstanding.
