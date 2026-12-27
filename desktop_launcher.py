@@ -29,6 +29,19 @@ def installation_id(root: Path) -> str:
     return hashlib.sha256(os.fsencode(os.path.normcase(str(root.resolve())))).hexdigest()
 
 
+def _unique_health_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate health response key")
+        result[key] = value
+    return result
+
+
+def _reject_health_constant(value):
+    raise ValueError(f"Invalid JSON health constant: {value}")
+
+
 def probe(root: Path, *, port: int = PORT, timeout: float = 10) -> bool:
     """Return False only for a refused connection; reject an occupied wrong port.
 
@@ -87,7 +100,10 @@ def probe(root: Path, *, port: int = PORT, timeout: float = 10) -> bool:
             body = response.read(count)
             if len(body) != count:
                 raise LauncherError(problem)
-        health = json.loads(body)
+        # Do not let permissive decoding silently choose the last identity
+        # field, or accept a nonstandard JSON response as this installation.
+        health = json.loads(body.decode("utf-8"), object_pairs_hook=_unique_health_object,
+                            parse_constant=_reject_health_constant)
         if (not isinstance(health, dict) or health.get("status") != "ok"
                 or health.get("service") != "LinkScribe"
                 or health.get("installation_id") != installation_id(root)):
