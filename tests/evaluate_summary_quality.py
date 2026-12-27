@@ -608,7 +608,7 @@ def observed_conditional_postponement_conflict(source, output):
     source_sentences, output_sentences = sentences(source), sentences(output)
     if any(ch in source + output for ch in '«»“”„‟"‘’'):
         return False
-    if any(re.search(r"\bαναβλήθηκ(?:ε|αν)\b", line) for line in source_sentences):
+    if any(re.search(r"\b(?:αναβλήθηκ(?:ε|αν)|αναβαλλόταν|αναβάλλονταν)\b", line) for line in source_sentences):
         return False
     for line in source_sentences:
         condition, comma, rest = line.partition(", ")
@@ -646,12 +646,14 @@ def observed_conditional_postponement_conflict(source, output):
             for subject_text in {subject, " ".join(parts[:2])}:
                 for conjunction in ("αν", "εάν"):
                     for variant in variants:
-                        before = f"{conjunction} {variant}, {subject_text} {past}"
-                        after = f"{subject_text} {past} {conjunction} {variant}"
-                        for sentence in output_sentences:
-                            text = sentence.removesuffix(".")
-                            if text in {before, after} or text.endswith(tuple(prefix + form for prefix in (", ", " και ") for form in (before, after))):
-                                return True
+                        imperfect = "αναβαλλόταν" if past == "αναβλήθηκε" else "αναβάλλονταν"
+                        for tense in (past, imperfect):
+                            before = f"{conjunction} {variant}, {subject_text} {tense}"
+                            after = f"{subject_text} {tense} {conjunction} {variant}"
+                            for sentence in output_sentences:
+                                text = sentence.removesuffix(".")
+                                if text in {before, after} or text.endswith(tuple(prefix + form for prefix in (", ", " και ") for form in (before, after))):
+                                    return True
     return False
 
 

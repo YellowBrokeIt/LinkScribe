@@ -6674,10 +6674,10 @@ def _greek_conditional_postponements(source: str) -> list[tuple[str, str, str]]:
     """Explicit conditional future postponements, with no mixed/quoted source.
 
     This is deliberately not a tense classifier. A question, quotation or
-    source mentioning a completed postponement is too ambiguous for this check.
+    source mentioning a past postponement is too ambiguous for this check.
     """
     source = _greek_status_text(source)
-    if re.search(r'\bαναβλήθηκ(?:ε|αν)\b|[«»“”„‟"‘’]', source):
+    if re.search(r'\b(?:αναβλήθηκ(?:ε|αν)|αναβαλλόταν|αναβάλλονταν)\b|[«»“”„‟"‘’]', source):
         return []
     planned = re.compile(
         r"^(?:αν|εάν) (?P<condition>[^,;.!?;]{8,180}), "
@@ -6695,7 +6695,7 @@ def _greek_conditional_postponements(source: str) -> list[tuple[str, str, str]]:
 
 
 def _reject_greek_conditional_postponement(source: str, summary: str) -> None:
-    """Reject a completed action under the identical condition or as an asserted fact.
+    """Reject past tense under the identical condition or an asserted completion.
 
     The latter requires the full qualified subject, not a shortened noun.
     Ambiguous questions, quotations and conditional reports are left alone.
@@ -6718,9 +6718,13 @@ def _reject_greek_conditional_postponement(source: str, summary: str) -> None:
             condition = "(?:" + re.escape(condition) + "|" + re.escape(without_article) + ")"
         else:
             condition = re.escape(condition)
+        # Imperfect past is also wrong with the same explicit future
+        # condition, but does not by itself assert completed postponement.
+        imperfect = "αναβαλλόταν" if completed == "αναβλήθηκε" else "αναβάλλονταν"
+        past_pattern = "(?:" + completed + "|" + imperfect + ")"
         alternatives = (
-            rf"(?:^|, | και ){subject_pattern} {completed} (?:αν|εάν) {condition}\.?$",
-            rf"(?:^|, | και )(?:αν|εάν) {condition}, {subject_pattern} {completed}\.?$",
+            rf"(?:^|, | και ){subject_pattern} {past_pattern} (?:αν|εάν) {condition}\.?$",
+            rf"(?:^|, | και )(?:αν|εάν) {condition}, {subject_pattern} {past_pattern}\.?$",
         )
         for output in output_clauses:
             # The model can also drop the condition altogether and assert the
@@ -6734,7 +6738,7 @@ def _reject_greek_conditional_postponement(source: str, summary: str) -> None:
                     and not re.search(r"\b(?:αν|εάν|μήπωσ|ίσωσ|ότι|πωσ)\b|[?;;]", prefix)
                     and "δεν ισχύει" not in prefix)))
             if asserted or any(re.search(p, output) for p in alternatives):
-                raise EnhancementError("Ollama changed a conditional postponement into a completed action.")
+                raise EnhancementError("Ollama changed a conditional postponement into a past action.")
 
 
 def _restore_greek_conditional_scope(source_turns: list[str], sentences: list[str]) -> list[str]:
