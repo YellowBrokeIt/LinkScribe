@@ -632,6 +632,27 @@
      if(editing?.id===saved.id&&editing.segments[index]?.start===start)jumpEditorSource(index);
    });
  }
+ // Match the server's verbatim, contiguous excerpt projection. A source
+ // button must not silently navigate to a newer, unrelated transcript cue.
+ function highlightSourceMatches(excerpt,segments){
+   const indices=excerpt?.segment_indices;
+   if(!Array.isArray(segments)||!Array.isArray(indices)||!indices.length||
+      !Number.isSafeInteger(indices[0])||indices[0]<0||
+      indices[0]+indices.length>segments.length||
+      !indices.every((index,offset)=>index===indices[0]+offset))return false;
+   const source=indices.map(index=>segments[index]);
+   if(!source.every(s=>s&&typeof s.text==="string"&&Number.isFinite(s.start)&&Number.isFinite(s.end)))return false;
+   return excerpt.start===source[0].start&&
+     excerpt.end===source.reduce((end,s)=>Math.max(end,s.end),-Infinity)&&
+     excerpt.text===source.map(s=>s.text).join("\n");
+ }
+ function highlightStillAvailable(record,excerpt){
+   return highlightSourceMatches(excerpt,record.segments)&&
+     Array.isArray(record.highlights?.excerpts)&&record.highlights.excerpts.some(item=>
+       item.start===excerpt.start&&item.end===excerpt.end&&item.text===excerpt.text&&
+       item.segment_indices.length===excerpt.segment_indices.length&&
+       item.segment_indices.every((index,i)=>index===excerpt.segment_indices[i]));
+ }
  function renderHighlights(target,highlights,segments,onSource){
    target.replaceChildren();target.hidden=!highlights;
    if(!highlights)return;
@@ -646,7 +667,8 @@
      const block=document.createElement("article");block.className="highlight-excerpt";
      const first=excerpt.segment_indices[0],last=excerpt.segment_indices[excerpt.segment_indices.length-1];
      const label=sourceTime(excerpt.start)+"–"+sourceTime(excerpt.end)+` · View source segments ${first+1}–${last+1}`;
-     addButton(block,label,()=>onSource(first));
+     if(highlightSourceMatches(excerpt,segments))addButton(block,label,()=>onSource(first,excerpt));
+     else {const unavailable=document.createElement("p");unavailable.textContent=label+" (source segment unavailable)";block.appendChild(unavailable);}
      // Use the same saved source snapshot as the validated excerpt, never
      // the editor's unsaved values or an inferred label. If the source data
      // is absent or mismatched, retain the raw excerpt without attribution.
@@ -718,9 +740,18 @@
       highlights.selected_segment_count>segments.length||!Array.isArray(highlights.excerpts)||
       !highlights.excerpts.every(excerpt=>object(excerpt)&&time(excerpt.start)&&time(excerpt.end)&&
         excerpt.end>=excerpt.start&&typeof excerpt.text==="string"&&Array.isArray(excerpt.segment_indices)&&
-        excerpt.segment_indices.length>0&&excerpt.segment_indices.every(index=>Number.isSafeInteger(index)&&index>=0&&index<segments.length))||
+        excerpt.segment_indices.length>0&&excerpt.segment_indices.every(index=>Number.isSafeInteger(index)&&index>=0&&index<segments.length)&&
+        highlightSourceMatches(excerpt,segments))||
       (highlights.warnings!==undefined&&(!Array.isArray(highlights.warnings)||
         !highlights.warnings.every(value=>typeof value==="string")))))fail();
+   if(highlights!==null){
+     let last=-1,count=0;
+     for(const excerpt of highlights.excerpts){
+       if(excerpt.segment_indices[0]<=last)fail();
+       last=excerpt.segment_indices[excerpt.segment_indices.length-1];count+=excerpt.segment_indices.length;
+     }
+     if(count!==highlights.selected_segment_count)fail();
+   }
  }
  async function showResults(job, scroll=true, savedRecord=null) {
    if(job.library_id&&job.library_id!==job.id)throw Error("Saved transcript identity could not be confirmed.");
@@ -750,7 +781,7 @@
        if(resultJob!==job)return;
        verifySavedRecord(record,job.library_id);
        renderDownloads($("downloads"),downloadRoot,{summary:!!record.summary,translation:Object.keys(record.translations||{}),highlights:!!record.highlights});
-       renderHighlights($("highlights-result"),record.highlights,record.segments,index=>openEditor(job.library_id,index));
+       renderHighlights($("highlights-result"),record.highlights,record.segments,(index,excerpt)=>openEditor(job.library_id,index,null,null,excerpt));
        renderSummary($("summary-result"),record.summary,record.segments,(index,start)=>openEditor(job.library_id,index,start));
      }catch(_){
        if(resultJob!==job)return;
@@ -1239,7 +1270,7 @@
    $("editor-prev").disabled=editorPage===0;
    $("editor-next").disabled=last>=editing.segments.length;
  }
- async function openEditor(id,sourceIndex=0,chapterStart=null,reviewRegion=null){
+ async function openEditor(id,sourceIndex=0,chapterStart=null,reviewRegion=null,highlightRef=null){
    if(editorDirty&&!confirm("Discard your unsaved edits and open the saved transcript?"))return;
    const session=++editorSession,revision=editorRevision;
    try{
@@ -1265,11 +1296,13 @@
      editing=saved;rememberEditorSource(saved);editorRevision=0;
      const reviewBound=!reviewRegion||hasAudioReviewRegion(saved.processing_metadata?.warnings,reviewRegion);
      const chapterBound=chapterStart===null||saved.segments[sourceIndex]?.start===chapterStart;
-     if(!chapterBound)sourceIndex=0;
+     const highlightBound=!highlightRef||highlightStillAvailable(saved,highlightRef);
+     if(!chapterBound||!highlightBound)sourceIndex=0;
      editorPage=Math.floor(Math.max(0,Math.min(sourceIndex,editing.segments.length-1))/perPage);editorDirty=false;
      $("editor-highlights").disabled=editorSaving||editorGenerating||editorHighlighting||editorNeedsSavedRefresh();$("editor-save").disabled=editorSaving||editorGenerating||editorHighlighting;updateEditorGenerationControls();
      $("edit-title").value=editing.title;
      $("editor-message").textContent=!reviewBound?"The saved warning changed; the requested review interval is no longer available.":
+       !highlightBound?"The saved source or highlights changed; the requested highlight is no longer available.":
        chapterBound?"":"The saved source changed; the requested chapter could not be located.";
      $("editor").hidden=false;
      renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{summary:!!editing.summary,translation:Object.keys(editing.translations||{}),highlights:!!editing.highlights});
@@ -1300,6 +1333,7 @@
         return returned&&returned.start===s.start&&returned.end===s.end&&returned.text===s.text&&
           (returned.speaker||"")===s.speaker;
       }))throw Error("The returned output does not match the requested source. Reload the saved transcript before retrying.");
+   if(kind==="highlights")verifySavedRecord(saved,id);
    const output=kind==="highlights"?saved.highlights:kind==="summary"?saved.summary:saved.translations?.[kind];
    // Check the returned target exists and can be associated with the source.
    // Legacy text may be empty; the server remains the full schema validator.
