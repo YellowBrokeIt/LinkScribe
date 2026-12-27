@@ -1,0 +1,2124 @@
+{
+  "parent": "d2ed3d4b6eaad987e204a183fba190f6933f795b",
+  "feature": "c7d4f84478a0a70a7ed22924048cf0a30544b9f7",
+  "execution": "exact extracted production functions in JS isolate; controlled API and DOM",
+  "parent_results": [
+    {
+      "kind": "open",
+      "name": "valid",
+      "pass": true
+    },
+    {
+      "kind": "open",
+      "name": "wrong",
+      "pass": true
+    },
+    {
+      "kind": "open",
+      "name": "missing",
+      "pass": true
+    },
+    {
+      "kind": "open",
+      "name": "null",
+      "pass": true
+    },
+    {
+      "kind": "result",
+      "name": "valid",
+      "pass": true
+    },
+    {
+      "kind": "result",
+      "name": "wrong",
+      "pass": true
+    },
+    {
+      "kind": "result",
+      "name": "missing",
+      "pass": true
+    },
+    {
+      "kind": "result",
+      "name": "null",
+      "pass": true
+    },
+    {
+      "kind": "highlights",
+      "name": "valid",
+      "pass": true
+    },
+    {
+      "kind": "highlights",
+      "name": "wrong",
+      "pass": true
+    },
+    {
+      "kind": "highlights",
+      "name": "missing",
+      "pass": true
+    },
+    {
+      "kind": "highlights",
+      "name": "null",
+      "pass": true
+    },
+    {
+      "kind": "generate",
+      "name": "valid",
+      "pass": true
+    },
+    {
+      "kind": "generate",
+      "name": "wrong",
+      "pass": true
+    },
+    {
+      "kind": "generate",
+      "name": "missing",
+      "pass": true
+    },
+    {
+      "kind": "generate",
+      "name": "null",
+      "pass": true
+    },
+    {
+      "kind": "save",
+      "name": "valid",
+      "pass": true
+    },
+    {
+      "kind": "save",
+      "name": "wrong",
+      "pass": true
+    },
+    {
+      "kind": "save",
+      "name": "missing",
+      "pass": true
+    },
+    {
+      "kind": "save",
+      "name": "null",
+      "pass": true
+    },
+    {
+      "kind": "foreign-job",
+      "name": "wrong",
+      "pass": true
+    },
+    {
+      "kind": "save acknowledgement",
+      "name": "valid unchanged",
+      "pass": true
+    },
+    {
+      "kind": "save acknowledgement",
+      "name": "valid changed",
+      "pass": true
+    },
+    {
+      "kind": "save acknowledgement",
+      "name": "wrong identity",
+      "pass": true
+    },
+    {
+      "kind": "save acknowledgement",
+      "name": "missing identity",
+      "pass": true
+    },
+    {
+      "kind": "save acknowledgement",
+      "name": "null",
+      "pass": true
+    },
+    {
+      "kind": "save acknowledgement",
+      "name": "false success",
+      "pass": true
+    },
+    {
+      "kind": "save acknowledgement",
+      "name": "missing success",
+      "pass": true
+    },
+    {
+      "kind": "save acknowledgement",
+      "name": "string success",
+      "pass": true
+    },
+    {
+      "kind": "save acknowledgement",
+      "name": "same revision",
+      "pass": true
+    },
+    {
+      "kind": "save acknowledgement",
+      "name": "older revision",
+      "pass": true
+    },
+    {
+      "kind": "save acknowledgement",
+      "name": "string revision",
+      "pass": true
+    },
+    {
+      "kind": "save acknowledgement",
+      "name": "boolean revision",
+      "pass": true
+    },
+    {
+      "kind": "save acknowledgement",
+      "name": "nonfinite revision",
+      "pass": true
+    },
+    {
+      "kind": "save acknowledgement",
+      "name": "missing revision",
+      "pass": true
+    },
+    {
+      "kind": "save acknowledgement",
+      "name": "missing invalidation flag",
+      "pass": true
+    },
+    {
+      "kind": "save acknowledgement",
+      "name": "string invalidation flag",
+      "pass": true
+    },
+    {
+      "kind": "enhancement highlights",
+      "name": "valid",
+      "pass": true
+    },
+    {
+      "kind": "enhancement highlights",
+      "name": "same revision",
+      "pass": true
+    },
+    {
+      "kind": "enhancement highlights",
+      "name": "old revision",
+      "pass": true
+    },
+    {
+      "kind": "enhancement highlights",
+      "name": "missing revision",
+      "pass": true
+    },
+    {
+      "kind": "enhancement highlights",
+      "name": "string revision",
+      "pass": true
+    },
+    {
+      "kind": "enhancement highlights",
+      "name": "nonfinite revision",
+      "pass": true
+    },
+    {
+      "kind": "enhancement highlights",
+      "name": "changed title",
+      "pass": true
+    },
+    {
+      "kind": "enhancement highlights",
+      "name": "changed language",
+      "pass": true
+    },
+    {
+      "kind": "enhancement highlights",
+      "name": "changed method",
+      "pass": true
+    },
+    {
+      "kind": "enhancement highlights",
+      "name": "changed source text",
+      "pass": true
+    },
+    {
+      "kind": "enhancement highlights",
+      "name": "changed speaker",
+      "pass": true
+    },
+    {
+      "kind": "enhancement highlights",
+      "name": "changed timing",
+      "pass": true
+    },
+    {
+      "kind": "enhancement highlights",
+      "name": "missing segments",
+      "pass": true
+    },
+    {
+      "kind": "enhancement highlights",
+      "name": "missing output",
+      "pass": true
+    },
+    {
+      "kind": "enhancement highlights",
+      "name": "wrong shape",
+      "pass": true
+    },
+    {
+      "kind": "enhancement en",
+      "name": "valid",
+      "pass": true
+    },
+    {
+      "kind": "enhancement en",
+      "name": "same revision",
+      "pass": true
+    },
+    {
+      "kind": "enhancement en",
+      "name": "old revision",
+      "pass": true
+    },
+    {
+      "kind": "enhancement en",
+      "name": "missing revision",
+      "pass": true
+    },
+    {
+      "kind": "enhancement en",
+      "name": "string revision",
+      "pass": true
+    },
+    {
+      "kind": "enhancement en",
+      "name": "nonfinite revision",
+      "pass": true
+    },
+    {
+      "kind": "enhancement en",
+      "name": "changed title",
+      "pass": true
+    },
+    {
+      "kind": "enhancement en",
+      "name": "changed language",
+      "pass": true
+    },
+    {
+      "kind": "enhancement en",
+      "name": "changed method",
+      "pass": true
+    },
+    {
+      "kind": "enhancement en",
+      "name": "changed source text",
+      "pass": true
+    },
+    {
+      "kind": "enhancement en",
+      "name": "changed speaker",
+      "pass": true
+    },
+    {
+      "kind": "enhancement en",
+      "name": "changed timing",
+      "pass": true
+    },
+    {
+      "kind": "enhancement en",
+      "name": "missing segments",
+      "pass": true
+    },
+    {
+      "kind": "enhancement en",
+      "name": "missing output",
+      "pass": true
+    },
+    {
+      "kind": "enhancement en",
+      "name": "wrong shape",
+      "pass": true
+    },
+    {
+      "kind": "enhancement el",
+      "name": "valid",
+      "pass": true
+    },
+    {
+      "kind": "enhancement el",
+      "name": "same revision",
+      "pass": true
+    },
+    {
+      "kind": "enhancement el",
+      "name": "old revision",
+      "pass": true
+    },
+    {
+      "kind": "enhancement el",
+      "name": "missing revision",
+      "pass": true
+    },
+    {
+      "kind": "enhancement el",
+      "name": "string revision",
+      "pass": true
+    },
+    {
+      "kind": "enhancement el",
+      "name": "nonfinite revision",
+      "pass": true
+    },
+    {
+      "kind": "enhancement el",
+      "name": "changed title",
+      "pass": true
+    },
+    {
+      "kind": "enhancement el",
+      "name": "changed language",
+      "pass": true
+    },
+    {
+      "kind": "enhancement el",
+      "name": "changed method",
+      "pass": true
+    },
+    {
+      "kind": "enhancement el",
+      "name": "changed source text",
+      "pass": true
+    },
+    {
+      "kind": "enhancement el",
+      "name": "changed speaker",
+      "pass": true
+    },
+    {
+      "kind": "enhancement el",
+      "name": "changed timing",
+      "pass": true
+    },
+    {
+      "kind": "enhancement el",
+      "name": "missing segments",
+      "pass": true
+    },
+    {
+      "kind": "enhancement el",
+      "name": "missing output",
+      "pass": true
+    },
+    {
+      "kind": "enhancement el",
+      "name": "wrong shape",
+      "pass": true
+    },
+    {
+      "kind": "enhancement summary",
+      "name": "valid",
+      "pass": true
+    },
+    {
+      "kind": "enhancement summary",
+      "name": "same revision",
+      "pass": true
+    },
+    {
+      "kind": "enhancement summary",
+      "name": "old revision",
+      "pass": true
+    },
+    {
+      "kind": "enhancement summary",
+      "name": "missing revision",
+      "pass": true
+    },
+    {
+      "kind": "enhancement summary",
+      "name": "string revision",
+      "pass": true
+    },
+    {
+      "kind": "enhancement summary",
+      "name": "nonfinite revision",
+      "pass": true
+    },
+    {
+      "kind": "enhancement summary",
+      "name": "changed title",
+      "pass": true
+    },
+    {
+      "kind": "enhancement summary",
+      "name": "changed language",
+      "pass": true
+    },
+    {
+      "kind": "enhancement summary",
+      "name": "changed method",
+      "pass": true
+    },
+    {
+      "kind": "enhancement summary",
+      "name": "changed source text",
+      "pass": true
+    },
+    {
+      "kind": "enhancement summary",
+      "name": "changed speaker",
+      "pass": true
+    },
+    {
+      "kind": "enhancement summary",
+      "name": "changed timing",
+      "pass": true
+    },
+    {
+      "kind": "enhancement summary",
+      "name": "missing segments",
+      "pass": true
+    },
+    {
+      "kind": "enhancement summary",
+      "name": "missing output",
+      "pass": true
+    },
+    {
+      "kind": "enhancement summary",
+      "name": "wrong shape",
+      "pass": true
+    },
+    {
+      "kind": "enhancement en",
+      "name": "legacy empty target",
+      "pass": true
+    },
+    {
+      "kind": "enhancement el",
+      "name": "legacy empty target",
+      "pass": true
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "missing segments",
+      "pass": false
+    },
+    {
+      "kind": "saved read result",
+      "name": "missing segments",
+      "pass": false
+    },
+    {
+      "kind": "saved read recover",
+      "name": "missing segments",
+      "pass": true
+    },
+    {
+      "kind": "saved read save",
+      "name": "missing segments",
+      "pass": false
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "empty segments",
+      "pass": false
+    },
+    {
+      "kind": "saved read result",
+      "name": "empty segments",
+      "pass": false
+    },
+    {
+      "kind": "saved read recover",
+      "name": "empty segments",
+      "pass": false
+    },
+    {
+      "kind": "saved read save",
+      "name": "empty segments",
+      "pass": false
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "null segment",
+      "pass": false
+    },
+    {
+      "kind": "saved read result",
+      "name": "null segment",
+      "pass": false
+    },
+    {
+      "kind": "saved read recover",
+      "name": "null segment",
+      "pass": true
+    },
+    {
+      "kind": "saved read save",
+      "name": "null segment",
+      "pass": false
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "string time",
+      "pass": false
+    },
+    {
+      "kind": "saved read result",
+      "name": "string time",
+      "pass": false
+    },
+    {
+      "kind": "saved read recover",
+      "name": "string time",
+      "pass": false
+    },
+    {
+      "kind": "saved read save",
+      "name": "string time",
+      "pass": false
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "backwards interval",
+      "pass": false
+    },
+    {
+      "kind": "saved read result",
+      "name": "backwards interval",
+      "pass": false
+    },
+    {
+      "kind": "saved read recover",
+      "name": "backwards interval",
+      "pass": false
+    },
+    {
+      "kind": "saved read save",
+      "name": "backwards interval",
+      "pass": false
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "negative time",
+      "pass": false
+    },
+    {
+      "kind": "saved read result",
+      "name": "negative time",
+      "pass": false
+    },
+    {
+      "kind": "saved read recover",
+      "name": "negative time",
+      "pass": false
+    },
+    {
+      "kind": "saved read save",
+      "name": "negative time",
+      "pass": false
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "oversize time",
+      "pass": false
+    },
+    {
+      "kind": "saved read result",
+      "name": "oversize time",
+      "pass": false
+    },
+    {
+      "kind": "saved read recover",
+      "name": "oversize time",
+      "pass": false
+    },
+    {
+      "kind": "saved read save",
+      "name": "oversize time",
+      "pass": false
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "nonfinite time",
+      "pass": false
+    },
+    {
+      "kind": "saved read result",
+      "name": "nonfinite time",
+      "pass": false
+    },
+    {
+      "kind": "saved read recover",
+      "name": "nonfinite time",
+      "pass": false
+    },
+    {
+      "kind": "saved read save",
+      "name": "nonfinite time",
+      "pass": false
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "invalid text",
+      "pass": false
+    },
+    {
+      "kind": "saved read result",
+      "name": "invalid text",
+      "pass": false
+    },
+    {
+      "kind": "saved read recover",
+      "name": "invalid text",
+      "pass": false
+    },
+    {
+      "kind": "saved read save",
+      "name": "invalid text",
+      "pass": false
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "invalid speaker",
+      "pass": false
+    },
+    {
+      "kind": "saved read result",
+      "name": "invalid speaker",
+      "pass": false
+    },
+    {
+      "kind": "saved read recover",
+      "name": "invalid speaker",
+      "pass": true
+    },
+    {
+      "kind": "saved read save",
+      "name": "invalid speaker",
+      "pass": false
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "invalid title",
+      "pass": false
+    },
+    {
+      "kind": "saved read result",
+      "name": "invalid title",
+      "pass": false
+    },
+    {
+      "kind": "saved read recover",
+      "name": "invalid title",
+      "pass": true
+    },
+    {
+      "kind": "saved read save",
+      "name": "invalid title",
+      "pass": false
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "invalid language",
+      "pass": false
+    },
+    {
+      "kind": "saved read result",
+      "name": "invalid language",
+      "pass": false
+    },
+    {
+      "kind": "saved read recover",
+      "name": "invalid language",
+      "pass": true
+    },
+    {
+      "kind": "saved read save",
+      "name": "invalid language",
+      "pass": false
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "invalid method",
+      "pass": false
+    },
+    {
+      "kind": "saved read result",
+      "name": "invalid method",
+      "pass": false
+    },
+    {
+      "kind": "saved read recover",
+      "name": "invalid method",
+      "pass": true
+    },
+    {
+      "kind": "saved read save",
+      "name": "invalid method",
+      "pass": false
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "missing revision",
+      "pass": false
+    },
+    {
+      "kind": "saved read result",
+      "name": "missing revision",
+      "pass": false
+    },
+    {
+      "kind": "saved read recover",
+      "name": "missing revision",
+      "pass": false
+    },
+    {
+      "kind": "saved read save",
+      "name": "missing revision",
+      "pass": false
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "string revision",
+      "pass": false
+    },
+    {
+      "kind": "saved read result",
+      "name": "string revision",
+      "pass": false
+    },
+    {
+      "kind": "saved read recover",
+      "name": "string revision",
+      "pass": false
+    },
+    {
+      "kind": "saved read save",
+      "name": "string revision",
+      "pass": false
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "negative revision",
+      "pass": false
+    },
+    {
+      "kind": "saved read result",
+      "name": "negative revision",
+      "pass": false
+    },
+    {
+      "kind": "saved read recover",
+      "name": "negative revision",
+      "pass": false
+    },
+    {
+      "kind": "saved read save",
+      "name": "negative revision",
+      "pass": false
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "nonfinite revision",
+      "pass": false
+    },
+    {
+      "kind": "saved read result",
+      "name": "nonfinite revision",
+      "pass": false
+    },
+    {
+      "kind": "saved read recover",
+      "name": "nonfinite revision",
+      "pass": false
+    },
+    {
+      "kind": "saved read save",
+      "name": "nonfinite revision",
+      "pass": false
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "missing translations",
+      "pass": false
+    },
+    {
+      "kind": "saved read result",
+      "name": "missing translations",
+      "pass": false
+    },
+    {
+      "kind": "saved read recover",
+      "name": "missing translations",
+      "pass": false
+    },
+    {
+      "kind": "saved read save",
+      "name": "missing translations",
+      "pass": false
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "invalid translation shape",
+      "pass": false
+    },
+    {
+      "kind": "saved read result",
+      "name": "invalid translation shape",
+      "pass": false
+    },
+    {
+      "kind": "saved read recover",
+      "name": "invalid translation shape",
+      "pass": false
+    },
+    {
+      "kind": "saved read save",
+      "name": "invalid translation shape",
+      "pass": false
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "invalid translation times",
+      "pass": false
+    },
+    {
+      "kind": "saved read result",
+      "name": "invalid translation times",
+      "pass": false
+    },
+    {
+      "kind": "saved read recover",
+      "name": "invalid translation times",
+      "pass": false
+    },
+    {
+      "kind": "saved read save",
+      "name": "invalid translation times",
+      "pass": false
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "missing summary",
+      "pass": false
+    },
+    {
+      "kind": "saved read result",
+      "name": "missing summary",
+      "pass": false
+    },
+    {
+      "kind": "saved read recover",
+      "name": "missing summary",
+      "pass": false
+    },
+    {
+      "kind": "saved read save",
+      "name": "missing summary",
+      "pass": false
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "invalid chapter",
+      "pass": false
+    },
+    {
+      "kind": "saved read result",
+      "name": "invalid chapter",
+      "pass": false
+    },
+    {
+      "kind": "saved read recover",
+      "name": "invalid chapter",
+      "pass": false
+    },
+    {
+      "kind": "saved read save",
+      "name": "invalid chapter",
+      "pass": false
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "invalid highlight shape",
+      "pass": false
+    },
+    {
+      "kind": "saved read result",
+      "name": "invalid highlight shape",
+      "pass": false
+    },
+    {
+      "kind": "saved read recover",
+      "name": "invalid highlight shape",
+      "pass": false
+    },
+    {
+      "kind": "saved read save",
+      "name": "invalid highlight shape",
+      "pass": false
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "invalid highlight index",
+      "pass": false
+    },
+    {
+      "kind": "saved read result",
+      "name": "invalid highlight index",
+      "pass": false
+    },
+    {
+      "kind": "saved read recover",
+      "name": "invalid highlight index",
+      "pass": false
+    },
+    {
+      "kind": "saved read save",
+      "name": "invalid highlight index",
+      "pass": false
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "invalid highlight warnings",
+      "pass": false
+    },
+    {
+      "kind": "saved read result",
+      "name": "invalid highlight warnings",
+      "pass": false
+    },
+    {
+      "kind": "saved read recover",
+      "name": "invalid highlight warnings",
+      "pass": false
+    },
+    {
+      "kind": "saved read save",
+      "name": "invalid highlight warnings",
+      "pass": false
+    },
+    {
+      "kind": "open",
+      "name": "readable legacy order, empty text and null revision",
+      "pass": true
+    },
+    {
+      "kind": "recover",
+      "name": "readable legacy order, empty text and null revision",
+      "pass": true
+    },
+    {
+      "kind": "save stale read",
+      "name": "null revision",
+      "pass": false
+    },
+    {
+      "kind": "save stale read",
+      "name": "older revision",
+      "pass": false
+    },
+    {
+      "kind": "save stale read",
+      "name": "between revisions",
+      "pass": false
+    },
+    {
+      "kind": "save retry",
+      "name": "malformed read",
+      "pass": false
+    },
+    {
+      "kind": "save retry",
+      "name": "older read",
+      "pass": false
+    },
+    {
+      "kind": "open stale",
+      "name": "two stale reads",
+      "pass": false
+    },
+    {
+      "kind": "open stale",
+      "name": "intermediate stale reads",
+      "pass": false
+    },
+    {
+      "kind": "open stale",
+      "name": "fresh second read",
+      "pass": true
+    }
+  ],
+  "candidate_results": [
+    {
+      "kind": "open",
+      "name": "valid",
+      "pass": true
+    },
+    {
+      "kind": "open",
+      "name": "wrong",
+      "pass": true
+    },
+    {
+      "kind": "open",
+      "name": "missing",
+      "pass": true
+    },
+    {
+      "kind": "open",
+      "name": "null",
+      "pass": true
+    },
+    {
+      "kind": "result",
+      "name": "valid",
+      "pass": true
+    },
+    {
+      "kind": "result",
+      "name": "wrong",
+      "pass": true
+    },
+    {
+      "kind": "result",
+      "name": "missing",
+      "pass": true
+    },
+    {
+      "kind": "result",
+      "name": "null",
+      "pass": true
+    },
+    {
+      "kind": "highlights",
+      "name": "valid",
+      "pass": true
+    },
+    {
+      "kind": "highlights",
+      "name": "wrong",
+      "pass": true
+    },
+    {
+      "kind": "highlights",
+      "name": "missing",
+      "pass": true
+    },
+    {
+      "kind": "highlights",
+      "name": "null",
+      "pass": true
+    },
+    {
+      "kind": "generate",
+      "name": "valid",
+      "pass": true
+    },
+    {
+      "kind": "generate",
+      "name": "wrong",
+      "pass": true
+    },
+    {
+      "kind": "generate",
+      "name": "missing",
+      "pass": true
+    },
+    {
+      "kind": "generate",
+      "name": "null",
+      "pass": true
+    },
+    {
+      "kind": "save",
+      "name": "valid",
+      "pass": true
+    },
+    {
+      "kind": "save",
+      "name": "wrong",
+      "pass": true
+    },
+    {
+      "kind": "save",
+      "name": "missing",
+      "pass": true
+    },
+    {
+      "kind": "save",
+      "name": "null",
+      "pass": true
+    },
+    {
+      "kind": "foreign-job",
+      "name": "wrong",
+      "pass": true
+    },
+    {
+      "kind": "save acknowledgement",
+      "name": "valid unchanged",
+      "pass": true
+    },
+    {
+      "kind": "save acknowledgement",
+      "name": "valid changed",
+      "pass": true
+    },
+    {
+      "kind": "save acknowledgement",
+      "name": "wrong identity",
+      "pass": true
+    },
+    {
+      "kind": "save acknowledgement",
+      "name": "missing identity",
+      "pass": true
+    },
+    {
+      "kind": "save acknowledgement",
+      "name": "null",
+      "pass": true
+    },
+    {
+      "kind": "save acknowledgement",
+      "name": "false success",
+      "pass": true
+    },
+    {
+      "kind": "save acknowledgement",
+      "name": "missing success",
+      "pass": true
+    },
+    {
+      "kind": "save acknowledgement",
+      "name": "string success",
+      "pass": true
+    },
+    {
+      "kind": "save acknowledgement",
+      "name": "same revision",
+      "pass": true
+    },
+    {
+      "kind": "save acknowledgement",
+      "name": "older revision",
+      "pass": true
+    },
+    {
+      "kind": "save acknowledgement",
+      "name": "string revision",
+      "pass": true
+    },
+    {
+      "kind": "save acknowledgement",
+      "name": "boolean revision",
+      "pass": true
+    },
+    {
+      "kind": "save acknowledgement",
+      "name": "nonfinite revision",
+      "pass": true
+    },
+    {
+      "kind": "save acknowledgement",
+      "name": "missing revision",
+      "pass": true
+    },
+    {
+      "kind": "save acknowledgement",
+      "name": "missing invalidation flag",
+      "pass": true
+    },
+    {
+      "kind": "save acknowledgement",
+      "name": "string invalidation flag",
+      "pass": true
+    },
+    {
+      "kind": "enhancement highlights",
+      "name": "valid",
+      "pass": true
+    },
+    {
+      "kind": "enhancement highlights",
+      "name": "same revision",
+      "pass": true
+    },
+    {
+      "kind": "enhancement highlights",
+      "name": "old revision",
+      "pass": true
+    },
+    {
+      "kind": "enhancement highlights",
+      "name": "missing revision",
+      "pass": true
+    },
+    {
+      "kind": "enhancement highlights",
+      "name": "string revision",
+      "pass": true
+    },
+    {
+      "kind": "enhancement highlights",
+      "name": "nonfinite revision",
+      "pass": true
+    },
+    {
+      "kind": "enhancement highlights",
+      "name": "changed title",
+      "pass": true
+    },
+    {
+      "kind": "enhancement highlights",
+      "name": "changed language",
+      "pass": true
+    },
+    {
+      "kind": "enhancement highlights",
+      "name": "changed method",
+      "pass": true
+    },
+    {
+      "kind": "enhancement highlights",
+      "name": "changed source text",
+      "pass": true
+    },
+    {
+      "kind": "enhancement highlights",
+      "name": "changed speaker",
+      "pass": true
+    },
+    {
+      "kind": "enhancement highlights",
+      "name": "changed timing",
+      "pass": true
+    },
+    {
+      "kind": "enhancement highlights",
+      "name": "missing segments",
+      "pass": true
+    },
+    {
+      "kind": "enhancement highlights",
+      "name": "missing output",
+      "pass": true
+    },
+    {
+      "kind": "enhancement highlights",
+      "name": "wrong shape",
+      "pass": true
+    },
+    {
+      "kind": "enhancement en",
+      "name": "valid",
+      "pass": true
+    },
+    {
+      "kind": "enhancement en",
+      "name": "same revision",
+      "pass": true
+    },
+    {
+      "kind": "enhancement en",
+      "name": "old revision",
+      "pass": true
+    },
+    {
+      "kind": "enhancement en",
+      "name": "missing revision",
+      "pass": true
+    },
+    {
+      "kind": "enhancement en",
+      "name": "string revision",
+      "pass": true
+    },
+    {
+      "kind": "enhancement en",
+      "name": "nonfinite revision",
+      "pass": true
+    },
+    {
+      "kind": "enhancement en",
+      "name": "changed title",
+      "pass": true
+    },
+    {
+      "kind": "enhancement en",
+      "name": "changed language",
+      "pass": true
+    },
+    {
+      "kind": "enhancement en",
+      "name": "changed method",
+      "pass": true
+    },
+    {
+      "kind": "enhancement en",
+      "name": "changed source text",
+      "pass": true
+    },
+    {
+      "kind": "enhancement en",
+      "name": "changed speaker",
+      "pass": true
+    },
+    {
+      "kind": "enhancement en",
+      "name": "changed timing",
+      "pass": true
+    },
+    {
+      "kind": "enhancement en",
+      "name": "missing segments",
+      "pass": true
+    },
+    {
+      "kind": "enhancement en",
+      "name": "missing output",
+      "pass": true
+    },
+    {
+      "kind": "enhancement en",
+      "name": "wrong shape",
+      "pass": true
+    },
+    {
+      "kind": "enhancement el",
+      "name": "valid",
+      "pass": true
+    },
+    {
+      "kind": "enhancement el",
+      "name": "same revision",
+      "pass": true
+    },
+    {
+      "kind": "enhancement el",
+      "name": "old revision",
+      "pass": true
+    },
+    {
+      "kind": "enhancement el",
+      "name": "missing revision",
+      "pass": true
+    },
+    {
+      "kind": "enhancement el",
+      "name": "string revision",
+      "pass": true
+    },
+    {
+      "kind": "enhancement el",
+      "name": "nonfinite revision",
+      "pass": true
+    },
+    {
+      "kind": "enhancement el",
+      "name": "changed title",
+      "pass": true
+    },
+    {
+      "kind": "enhancement el",
+      "name": "changed language",
+      "pass": true
+    },
+    {
+      "kind": "enhancement el",
+      "name": "changed method",
+      "pass": true
+    },
+    {
+      "kind": "enhancement el",
+      "name": "changed source text",
+      "pass": true
+    },
+    {
+      "kind": "enhancement el",
+      "name": "changed speaker",
+      "pass": true
+    },
+    {
+      "kind": "enhancement el",
+      "name": "changed timing",
+      "pass": true
+    },
+    {
+      "kind": "enhancement el",
+      "name": "missing segments",
+      "pass": true
+    },
+    {
+      "kind": "enhancement el",
+      "name": "missing output",
+      "pass": true
+    },
+    {
+      "kind": "enhancement el",
+      "name": "wrong shape",
+      "pass": true
+    },
+    {
+      "kind": "enhancement summary",
+      "name": "valid",
+      "pass": true
+    },
+    {
+      "kind": "enhancement summary",
+      "name": "same revision",
+      "pass": true
+    },
+    {
+      "kind": "enhancement summary",
+      "name": "old revision",
+      "pass": true
+    },
+    {
+      "kind": "enhancement summary",
+      "name": "missing revision",
+      "pass": true
+    },
+    {
+      "kind": "enhancement summary",
+      "name": "string revision",
+      "pass": true
+    },
+    {
+      "kind": "enhancement summary",
+      "name": "nonfinite revision",
+      "pass": true
+    },
+    {
+      "kind": "enhancement summary",
+      "name": "changed title",
+      "pass": true
+    },
+    {
+      "kind": "enhancement summary",
+      "name": "changed language",
+      "pass": true
+    },
+    {
+      "kind": "enhancement summary",
+      "name": "changed method",
+      "pass": true
+    },
+    {
+      "kind": "enhancement summary",
+      "name": "changed source text",
+      "pass": true
+    },
+    {
+      "kind": "enhancement summary",
+      "name": "changed speaker",
+      "pass": true
+    },
+    {
+      "kind": "enhancement summary",
+      "name": "changed timing",
+      "pass": true
+    },
+    {
+      "kind": "enhancement summary",
+      "name": "missing segments",
+      "pass": true
+    },
+    {
+      "kind": "enhancement summary",
+      "name": "missing output",
+      "pass": true
+    },
+    {
+      "kind": "enhancement summary",
+      "name": "wrong shape",
+      "pass": true
+    },
+    {
+      "kind": "enhancement en",
+      "name": "legacy empty target",
+      "pass": true
+    },
+    {
+      "kind": "enhancement el",
+      "name": "legacy empty target",
+      "pass": true
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "missing segments",
+      "pass": true
+    },
+    {
+      "kind": "saved read result",
+      "name": "missing segments",
+      "pass": true
+    },
+    {
+      "kind": "saved read recover",
+      "name": "missing segments",
+      "pass": true
+    },
+    {
+      "kind": "saved read save",
+      "name": "missing segments",
+      "pass": true
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "empty segments",
+      "pass": true
+    },
+    {
+      "kind": "saved read result",
+      "name": "empty segments",
+      "pass": true
+    },
+    {
+      "kind": "saved read recover",
+      "name": "empty segments",
+      "pass": true
+    },
+    {
+      "kind": "saved read save",
+      "name": "empty segments",
+      "pass": true
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "null segment",
+      "pass": true
+    },
+    {
+      "kind": "saved read result",
+      "name": "null segment",
+      "pass": true
+    },
+    {
+      "kind": "saved read recover",
+      "name": "null segment",
+      "pass": true
+    },
+    {
+      "kind": "saved read save",
+      "name": "null segment",
+      "pass": true
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "string time",
+      "pass": true
+    },
+    {
+      "kind": "saved read result",
+      "name": "string time",
+      "pass": true
+    },
+    {
+      "kind": "saved read recover",
+      "name": "string time",
+      "pass": true
+    },
+    {
+      "kind": "saved read save",
+      "name": "string time",
+      "pass": true
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "backwards interval",
+      "pass": true
+    },
+    {
+      "kind": "saved read result",
+      "name": "backwards interval",
+      "pass": true
+    },
+    {
+      "kind": "saved read recover",
+      "name": "backwards interval",
+      "pass": true
+    },
+    {
+      "kind": "saved read save",
+      "name": "backwards interval",
+      "pass": true
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "negative time",
+      "pass": true
+    },
+    {
+      "kind": "saved read result",
+      "name": "negative time",
+      "pass": true
+    },
+    {
+      "kind": "saved read recover",
+      "name": "negative time",
+      "pass": true
+    },
+    {
+      "kind": "saved read save",
+      "name": "negative time",
+      "pass": true
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "oversize time",
+      "pass": true
+    },
+    {
+      "kind": "saved read result",
+      "name": "oversize time",
+      "pass": true
+    },
+    {
+      "kind": "saved read recover",
+      "name": "oversize time",
+      "pass": true
+    },
+    {
+      "kind": "saved read save",
+      "name": "oversize time",
+      "pass": true
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "nonfinite time",
+      "pass": true
+    },
+    {
+      "kind": "saved read result",
+      "name": "nonfinite time",
+      "pass": true
+    },
+    {
+      "kind": "saved read recover",
+      "name": "nonfinite time",
+      "pass": true
+    },
+    {
+      "kind": "saved read save",
+      "name": "nonfinite time",
+      "pass": true
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "invalid text",
+      "pass": true
+    },
+    {
+      "kind": "saved read result",
+      "name": "invalid text",
+      "pass": true
+    },
+    {
+      "kind": "saved read recover",
+      "name": "invalid text",
+      "pass": true
+    },
+    {
+      "kind": "saved read save",
+      "name": "invalid text",
+      "pass": true
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "invalid speaker",
+      "pass": true
+    },
+    {
+      "kind": "saved read result",
+      "name": "invalid speaker",
+      "pass": true
+    },
+    {
+      "kind": "saved read recover",
+      "name": "invalid speaker",
+      "pass": true
+    },
+    {
+      "kind": "saved read save",
+      "name": "invalid speaker",
+      "pass": true
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "invalid title",
+      "pass": true
+    },
+    {
+      "kind": "saved read result",
+      "name": "invalid title",
+      "pass": true
+    },
+    {
+      "kind": "saved read recover",
+      "name": "invalid title",
+      "pass": true
+    },
+    {
+      "kind": "saved read save",
+      "name": "invalid title",
+      "pass": true
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "invalid language",
+      "pass": true
+    },
+    {
+      "kind": "saved read result",
+      "name": "invalid language",
+      "pass": true
+    },
+    {
+      "kind": "saved read recover",
+      "name": "invalid language",
+      "pass": true
+    },
+    {
+      "kind": "saved read save",
+      "name": "invalid language",
+      "pass": true
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "invalid method",
+      "pass": true
+    },
+    {
+      "kind": "saved read result",
+      "name": "invalid method",
+      "pass": true
+    },
+    {
+      "kind": "saved read recover",
+      "name": "invalid method",
+      "pass": true
+    },
+    {
+      "kind": "saved read save",
+      "name": "invalid method",
+      "pass": true
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "missing revision",
+      "pass": true
+    },
+    {
+      "kind": "saved read result",
+      "name": "missing revision",
+      "pass": true
+    },
+    {
+      "kind": "saved read recover",
+      "name": "missing revision",
+      "pass": true
+    },
+    {
+      "kind": "saved read save",
+      "name": "missing revision",
+      "pass": true
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "string revision",
+      "pass": true
+    },
+    {
+      "kind": "saved read result",
+      "name": "string revision",
+      "pass": true
+    },
+    {
+      "kind": "saved read recover",
+      "name": "string revision",
+      "pass": true
+    },
+    {
+      "kind": "saved read save",
+      "name": "string revision",
+      "pass": true
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "negative revision",
+      "pass": true
+    },
+    {
+      "kind": "saved read result",
+      "name": "negative revision",
+      "pass": true
+    },
+    {
+      "kind": "saved read recover",
+      "name": "negative revision",
+      "pass": true
+    },
+    {
+      "kind": "saved read save",
+      "name": "negative revision",
+      "pass": true
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "nonfinite revision",
+      "pass": true
+    },
+    {
+      "kind": "saved read result",
+      "name": "nonfinite revision",
+      "pass": true
+    },
+    {
+      "kind": "saved read recover",
+      "name": "nonfinite revision",
+      "pass": true
+    },
+    {
+      "kind": "saved read save",
+      "name": "nonfinite revision",
+      "pass": true
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "missing translations",
+      "pass": true
+    },
+    {
+      "kind": "saved read result",
+      "name": "missing translations",
+      "pass": true
+    },
+    {
+      "kind": "saved read recover",
+      "name": "missing translations",
+      "pass": true
+    },
+    {
+      "kind": "saved read save",
+      "name": "missing translations",
+      "pass": true
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "invalid translation shape",
+      "pass": true
+    },
+    {
+      "kind": "saved read result",
+      "name": "invalid translation shape",
+      "pass": true
+    },
+    {
+      "kind": "saved read recover",
+      "name": "invalid translation shape",
+      "pass": true
+    },
+    {
+      "kind": "saved read save",
+      "name": "invalid translation shape",
+      "pass": true
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "invalid translation times",
+      "pass": true
+    },
+    {
+      "kind": "saved read result",
+      "name": "invalid translation times",
+      "pass": true
+    },
+    {
+      "kind": "saved read recover",
+      "name": "invalid translation times",
+      "pass": true
+    },
+    {
+      "kind": "saved read save",
+      "name": "invalid translation times",
+      "pass": true
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "missing summary",
+      "pass": true
+    },
+    {
+      "kind": "saved read result",
+      "name": "missing summary",
+      "pass": true
+    },
+    {
+      "kind": "saved read recover",
+      "name": "missing summary",
+      "pass": true
+    },
+    {
+      "kind": "saved read save",
+      "name": "missing summary",
+      "pass": true
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "invalid chapter",
+      "pass": true
+    },
+    {
+      "kind": "saved read result",
+      "name": "invalid chapter",
+      "pass": true
+    },
+    {
+      "kind": "saved read recover",
+      "name": "invalid chapter",
+      "pass": true
+    },
+    {
+      "kind": "saved read save",
+      "name": "invalid chapter",
+      "pass": true
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "invalid highlight shape",
+      "pass": true
+    },
+    {
+      "kind": "saved read result",
+      "name": "invalid highlight shape",
+      "pass": true
+    },
+    {
+      "kind": "saved read recover",
+      "name": "invalid highlight shape",
+      "pass": true
+    },
+    {
+      "kind": "saved read save",
+      "name": "invalid highlight shape",
+      "pass": true
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "invalid highlight index",
+      "pass": true
+    },
+    {
+      "kind": "saved read result",
+      "name": "invalid highlight index",
+      "pass": true
+    },
+    {
+      "kind": "saved read recover",
+      "name": "invalid highlight index",
+      "pass": true
+    },
+    {
+      "kind": "saved read save",
+      "name": "invalid highlight index",
+      "pass": true
+    },
+    {
+      "kind": "saved read open-dirty",
+      "name": "invalid highlight warnings",
+      "pass": true
+    },
+    {
+      "kind": "saved read result",
+      "name": "invalid highlight warnings",
+      "pass": true
+    },
+    {
+      "kind": "saved read recover",
+      "name": "invalid highlight warnings",
+      "pass": true
+    },
+    {
+      "kind": "saved read save",
+      "name": "invalid highlight warnings",
+      "pass": true
+    },
+    {
+      "kind": "open",
+      "name": "readable legacy order, empty text and null revision",
+      "pass": true
+    },
+    {
+      "kind": "recover",
+      "name": "readable legacy order, empty text and null revision",
+      "pass": true
+    },
+    {
+      "kind": "save stale read",
+      "name": "null revision",
+      "pass": true
+    },
+    {
+      "kind": "save stale read",
+      "name": "older revision",
+      "pass": true
+    },
+    {
+      "kind": "save stale read",
+      "name": "between revisions",
+      "pass": true
+    },
+    {
+      "kind": "save retry",
+      "name": "malformed read",
+      "pass": true
+    },
+    {
+      "kind": "save retry",
+      "name": "older read",
+      "pass": true
+    },
+    {
+      "kind": "open stale",
+      "name": "two stale reads",
+      "pass": true
+    },
+    {
+      "kind": "open stale",
+      "name": "intermediate stale reads",
+      "pass": true
+    },
+    {
+      "kind": "open stale",
+      "name": "fresh second read",
+      "pass": true
+    }
+  ],
+  "browser": {
+    "version": "144.0.7559.96",
+    "parent": {
+      "passed": 3,
+      "total": 12
+    },
+    "candidate": {
+      "passed": 12,
+      "total": 12
+    },
+    "parent_fragment_sha256": "e14d65a33df0953da4e36c0b5ea094c472013654ed738b8a392fd0b92354a1a4",
+    "candidate_fragment_sha256": "1c450e8fa2c6ed763e06df09639c4355df869161d716da3dbdbb6c9086e5b599",
+    "parent_failed": [
+      "missing segments",
+      "empty segments",
+      "string timestamp",
+      "invalid speaker",
+      "wrong translation timing",
+      "invalid highlight",
+      "invalid chapter",
+      "two stale reads",
+      "two intermediate stale reads"
+    ],
+    "scope": "real DOM isolated production editor/source/page/translation renderers; controlled responses and unrelated renderers"
+  }
+}

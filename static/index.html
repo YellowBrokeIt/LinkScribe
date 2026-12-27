@@ -689,6 +689,39 @@
  }
  function markEditorDirty(){editorDirty=true;editorRevision++;$("editor-highlights").disabled=true;updateEditorGenerationControls();}
  $("edit-title").addEventListener("input",()=>{if(editing){editing.title=$("edit-title").value;markEditorDirty();}});
+ function verifySavedRecord(record,id){
+   if(record?.id!==id)throw Error("Saved transcript identity could not be confirmed.");
+   const fail=()=>{throw Error("Saved transcript details could not be confirmed.");};
+   const object=value=>value!==null&&typeof value==="object"&&!Array.isArray(value);
+   const time=value=>Number.isFinite(value)&&value>=0&&value<=7*24*3600;
+   const segment=value=>object(value)&&time(value.start)&&time(value.end)&&value.end>=value.start&&
+     typeof value.text==="string"&&(!Object.hasOwn(value,"speaker")||typeof value.speaker==="string");
+   const segments=record.segments;
+   // Match the library's readable source contract, including legacy segment
+   // order, empty text and an explicitly unavailable revision.
+   if(![record.title,record.language,record.method].every(value=>typeof value==="string")||
+      !(record.updated_at===null||Number.isFinite(record.updated_at)&&record.updated_at>=0)||
+      !Array.isArray(segments)||segments.length<1||segments.length>30000||!segments.every(segment))fail();
+   if(!object(record.translations))fail();
+   for(const [language,items] of Object.entries(record.translations)){
+     if(!["en","el"].includes(language)||!Array.isArray(items)||items.length!==segments.length||
+        !items.every((item,i)=>segment(item)&&item.start===segments[i].start&&item.end===segments[i].end))fail();
+   }
+   const summary=record.summary;
+   if(summary!==null&&(!object(summary)||Object.keys(summary).length>0&&
+      (typeof summary.summary!=="string"||!Array.isArray(summary.key_points)||
+       !summary.key_points.every(value=>typeof value==="string")||!Array.isArray(summary.chapters)||
+       !summary.chapters.every(chapter=>object(chapter)&&time(chapter.start)&&typeof chapter.title==="string"))))fail();
+   const highlights=record.highlights;
+   if(highlights!==null&&(!object(highlights)||highlights.source_segment_count!==segments.length||
+      !Number.isSafeInteger(highlights.selected_segment_count)||highlights.selected_segment_count<0||
+      highlights.selected_segment_count>segments.length||!Array.isArray(highlights.excerpts)||
+      !highlights.excerpts.every(excerpt=>object(excerpt)&&time(excerpt.start)&&time(excerpt.end)&&
+        excerpt.end>=excerpt.start&&typeof excerpt.text==="string"&&Array.isArray(excerpt.segment_indices)&&
+        excerpt.segment_indices.length>0&&excerpt.segment_indices.every(index=>Number.isSafeInteger(index)&&index>=0&&index<segments.length))||
+      (highlights.warnings!==undefined&&(!Array.isArray(highlights.warnings)||
+        !highlights.warnings.every(value=>typeof value==="string")))))fail();
+ }
  async function showResults(job, scroll=true, savedRecord=null) {
    if(job.library_id&&job.library_id!==job.id)throw Error("Saved transcript identity could not be confirmed.");
    resultJob=job;
@@ -715,7 +748,7 @@
        // snapshot. Do not fetch it again and risk losing committed details.
        const record=savedRecord||await readStatus(`/api/library/${encodeURIComponent(job.library_id)}`);
        if(resultJob!==job)return;
-       if(record?.id!==job.library_id)throw Error("Saved transcript identity could not be confirmed.");
+       verifySavedRecord(record,job.library_id);
        renderDownloads($("downloads"),downloadRoot,{summary:!!record.summary,translation:Object.keys(record.translations||{}),highlights:!!record.highlights});
        renderHighlights($("highlights-result"),record.highlights,record.segments,index=>openEditor(job.library_id,index));
        renderSummary($("summary-result"),record.summary,record.segments,(index,start)=>openEditor(job.library_id,index,start));
@@ -731,9 +764,7 @@
  // Live job details expire (and are not restored on restart); saved text does not.
  // Only recover from the exact saved ID after a definite live-job 404.
  function jobFromSavedRecord(id,record){
-   if(record?.id!==id||!Array.isArray(record.segments)||
-      typeof record.title!=="string"||typeof record.language!=="string"||typeof record.method!=="string")
-     throw Error("Saved transcript identity or details could not be confirmed");
+   verifySavedRecord(record,id);
    let preview="";
    for(const segment of record.segments){
      if(preview.length>=11000)break;
@@ -1214,17 +1245,23 @@
    try{
      let saved=await readStatus(`/api/library/${encodeURIComponent(id)}`);
      if(session!==editorSession)return;
+     verifySavedRecord(saved,id);
      // A GET begun before our save committed can arrive after its receipt.
-     // Re-read that known stale snapshot rather than opening obsolete text.
-     if(editorLastSave?.id===id&&saved.updated_at===editorLastSave.expected){
+     // Re-read a known stale snapshot once; never replace the editor with it.
+     const stale=record=>editorLastSave?.id===id&&(
+       record.updated_at===editorLastSave.expected||
+       Number.isFinite(record.updated_at)&&Number.isFinite(editorLastSave.receipt?.updated_at)&&
+       record.updated_at<editorLastSave.receipt.updated_at);
+     if(stale(saved)){
        saved=await readStatus(`/api/library/${encodeURIComponent(id)}`);
        if(session!==editorSession)return;
+       verifySavedRecord(saved,id);
+       if(stale(saved))throw Error("The saved version has not arrived yet. Open the transcript again.");
      }
      if(editing&&revision!==editorRevision){
        $("editor-message").textContent="Newer edits were kept. Save or discard them before opening another transcript.";
        return;
      }
-     if(saved?.id!==id)throw Error("Saved transcript identity could not be confirmed.");
      editing=saved;rememberEditorSource(saved);editorRevision=0;
      const reviewBound=!reviewRegion||hasAudioReviewRegion(saved.processing_metadata?.warnings,reviewRegion);
      const chapterBound=chapterStart===null||saved.segments[sourceIndex]?.start===chapterStart;
@@ -1387,8 +1424,9 @@
      }
      const receipt=operation.receipt;
      const saved=await readStatus(`/api/library/${encodeURIComponent(id)}`);
-     if(saved?.id!==id)throw Error("Saved transcript identity could not be confirmed.");
-     if(saved.updated_at===expected)throw Error("The saved version has not arrived yet.");
+     verifySavedRecord(saved,id);
+     if(!Number.isFinite(saved.updated_at)||saved.updated_at<receipt.updated_at)
+       throw Error("The saved version has not arrived yet.");
      operation.pending=false;
      if(saved.updated_at!==receipt.updated_at){
        if(editing?.id===id&&editing.updated_at===expected){

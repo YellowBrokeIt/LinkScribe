@@ -3,42 +3,45 @@ import {readFileSync} from "node:fs";
 function make(html, kind, replies){
   const cut=(a,b)=>{const s=html.indexOf(a),e=html.indexOf(b,s);if(s<0||e<0)throw Error("Missing production function");return html.slice(s,e);};
   return new Function("kind","replies",`
-    const nodes=new Map(),handlers={},errors=[],summaries=[],calls=[];
+    const nodes=new Map(),handlers={},errors=[],summaries=[],calls=[],downloads=[];
     function $(id){if(!nodes.has(id))nodes.set(id,{hidden:false,textContent:"",value:"",appendChild(n){this.textContent+=n.textContent||"";},replaceChildren(){this.textContent="";},scrollIntoView(){},addEventListener(e,fn){handlers[id]=fn;}});return nodes.get(id);}
     const document={createElement(){return {textContent:""};}};
     const original={id:"expected",title:"Original",language:"en",method:"whisper",updated_at:1,segments:[{start:0,end:1,text:"Original"}],translations:{},summary:null,highlights:null};
     let editing={...original},resultJob=null,editorLastSave=null,editorSavedSource=null,editorSession=1,editorRevision=0,editorPage=0,perPage=20,editorDirty=false,editorSaving=false,editorGenerating=false,editorHighlighting=false,tab="upload";
     function confirm(){return true;} function rememberEditorSource(){} function hasAudioReviewRegion(){return true;} function jumpEditorReview(){} function jumpEditorSource(){}
     function updateEditorGenerationControls(){} function editorNeedsSavedRefresh(){return !!editorLastSave?.pending;}
-    function showEditorPage(){} function renderDownloads(){} function renderWarnings(){} function renderEditorWarnings(){}
+    function showEditorPage(){} function renderDownloads(root,path,record){downloads.push({path,record});} function renderWarnings(){} function renderEditorWarnings(){}
     function renderSummary(root,value){if(value)summaries.push(value);} function renderHighlights(){} function renderEditorSummary(){} function renderEditorTranslations(){} function addButton(){}
     function showStatus(title,detail){errors.push(detail);} function editorValidationMessage(){return "";}
     function loadLibrary(){} function refreshBatchAfterLibraryChange(){}
     async function readStatus(path){calls.push(["GET",path]);if(!replies.length)throw Error("Unexpected read");return replies.shift();}
     async function api(path,opts){calls.push([opts.method,path]);if(!replies.length)throw Error("Unexpected request");return replies.shift();}
-    `+cut(" async function showResults("," // A single-job acknowledgement")+cut(" async function openEditor("," $(\"editor-prev\").addEventListener")+cut(html.includes(" function snapshotEnhancementSource(")?" function snapshotEnhancementSource(":" $(\"editor-highlights\").addEventListener"," $(\"editor-delete\").addEventListener")+`
+    `+cut(html.includes(" function verifySavedRecord(")?" function verifySavedRecord(":" async function showResults("," async function trackJob(")+cut(" async function openEditor("," $(\"editor-prev\").addEventListener")+cut(html.includes(" function snapshotEnhancementSource(")?" function snapshotEnhancementSource(":" $(\"editor-highlights\").addEventListener"," $(\"editor-delete\").addEventListener")+`
     return {async run(){
-      let threw=false;
+      let threw=false,recovered=null;
+      if(kind==="open-dirty"){editorDirty=true;editing.title="Unsaved edits";}
+      if(kind==="open-stale")editorLastSave={id:"expected",expected:1,receipt:{updated_at:2},pending:false};
       try{
-        if(kind==="open")await openEditor("expected");
+        if(["open","open-dirty","open-stale"].includes(kind))await openEditor("expected");
+        else if(kind==="recover")recovered=jobFromSavedRecord("expected",replies.shift());
         else if(kind==="result"||kind==="foreign-job")await showResults({id:"expected",library_id:kind==="foreign-job"?"foreign":"expected",title:"Original",language:"en",method:"whisper",segments:1,extras:{summary:true}});
-        else if(kind==="save")await handlers["editor-save"]();
+        else if(kind==="save"||kind==="save-retry"){await handlers["editor-save"]();if(kind==="save-retry")await handlers["editor-save"]();}
         else await handlers[kind==="highlights"?"editor-highlights":kind==="summary"?"editor-generate-summary":kind==="el"?"editor-generate-el":"editor-generate-en"]();
       }catch(e){threw=true;errors.push(e.message);}
-      return {id:editing?.id,title:editing?.title,revision:editing?.updated_at,pending:!!editorLastSave?.pending,errors,summaries,calls,threw,notes:$("result-actions").textContent,message:$("editor-message").textContent,result:resultJob?.library_id};
+      return {id:editing?.id,title:editing?.title,revision:editing?.updated_at,pending:!!editorLastSave?.pending,errors,summaries,calls,downloads,recovered,threw,notes:$("result-actions").textContent,message:$("editor-message").textContent,result:resultJob?.library_id};
     }};
     `)(kind,replies);
 }
 async function run(html){
  const results=[];
  const source={id:"expected",title:"Original",language:"en",method:"whisper",updated_at:2,segments:[{start:0,end:1,text:"Original"}],summary:{summary:"A summary.",key_points:["A point."],chapters:[{start:0,title:"Start"}]},highlights:{source_segment_count:1,selected_segment_count:1,excerpts:[{start:0,end:1,text:"Original",segment_indices:[0]}]},translations:{en:[{start:0,end:1,text:"Original"}],el:[{start:0,end:1,text:"Αρχικό"}]}};
- const good={id:"expected",title:"Updated",language:"en",method:"whisper",updated_at:2,segments:[{start:0,end:1,text:"Updated"}],summary:{marker:"expected"},highlights:null,translations:{}};
+ const good={id:"expected",title:"Updated",language:"en",method:"whisper",updated_at:2,segments:[{start:0,end:1,text:"Updated"}],summary:{summary:"A confirmed summary.",key_points:[],chapters:[]},highlights:null,translations:{}};
  for(const kind of ["open","result","highlights","generate","save"]){
    const expectedRecord=["highlights","generate"].includes(kind)?source:good;
    for(const [name,reply] of [["valid",expectedRecord],["wrong",{...expectedRecord,id:"foreign",summary:{marker:"foreign"}}],["missing",{...expectedRecord,id:undefined}],["null",null]]){
      const x=await make(html,kind,kind==="save"?[{ok:true,id:"expected",updated_at:2,source_changed:false},reply]:[reply]).run();
      let pass;
-     if(kind==="result")pass=name==="valid"?x.summaries.length===1&&x.summaries[0].marker==="expected":x.summaries.length===0&&x.notes.includes("Saved details unavailable");
+     if(kind==="result")pass=name==="valid"?x.summaries.length===1&&x.summaries[0].summary==="A confirmed summary.":x.summaries.length===0&&x.notes.includes("Saved details unavailable");
      else if(name==="valid")pass=x.id==="expected"&&x.title===expectedRecord.title&&x.revision===2&&!x.pending&&!x.threw;
      else pass=x.id==="expected"&&x.title==="Original"&&x.revision===1&&!x.threw&&(/identity could not be confirmed/.test(x.message)||x.errors.some(s=>/identity could not be confirmed/.test(s)))&&(kind!=="save"||x.pending);
      results.push({kind,name,pass,...x});
@@ -89,6 +92,66 @@ async function run(html){
    const reply={...source,translations:{...source.translations,[target]:[{start:0,end:1,text:""}]}};
    const x=await make(html,kind,[reply]).run();
    results.push({kind:"enhancement "+target,name:"legacy empty target",pass:x.revision===2&&!x.threw&&/saved/i.test(x.message),...x});
+ }
+
+ // A successful HTTP/JSON read with the right ID is not a valid saved record
+ // if its source cannot be rendered, its revision is invalid, or a derived
+ // payload is structurally unsafe. Keep the prior editor or job receipt.
+ const invalidRecords=[
+   ["missing segments",{...good,segments:undefined}],
+   ["empty segments",{...good,segments:[]}],
+   ["null segment",{...good,segments:[null]}],
+   ["string time",{...good,segments:[{start:"0",end:1,text:"Updated"}]}],
+   ["backwards interval",{...good,segments:[{start:2,end:1,text:"Updated"}]}],
+   ["negative time",{...good,segments:[{start:-1,end:1,text:"Updated"}]}],
+   ["oversize time",{...good,segments:[{start:0,end:604801,text:"Updated"}]}],
+   ["nonfinite time",{...good,segments:[{start:0,end:Infinity,text:"Updated"}]}],
+   ["invalid text",{...good,segments:[{start:0,end:1,text:null}]}],
+   ["invalid speaker",{...good,segments:[{start:0,end:1,text:"Updated",speaker:12}]}],
+   ["invalid title",{...good,title:12}],["invalid language",{...good,language:null}],
+   ["invalid method",{...good,method:null}],["missing revision",{...good,updated_at:undefined}],
+   ["string revision",{...good,updated_at:"2"}],["negative revision",{...good,updated_at:-1}],
+   ["nonfinite revision",{...good,updated_at:Infinity}],
+   ["missing translations",{...good,translations:undefined}],
+   ["invalid translation shape",{...good,translations:[]}],
+   ["invalid translation times",{...good,translations:{el:[{start:0,end:2,text:"Ενημέρωση"}]}}],
+   ["missing summary",{...good,summary:undefined}],
+   ["invalid chapter",{...good,summary:{summary:"Draft",key_points:[],chapters:[null]}}],
+   ["invalid highlight shape",{...good,highlights:{}}],
+   ["invalid highlight index",{...source,highlights:{...source.highlights,excerpts:[{...source.highlights.excerpts[0],segment_indices:[1]}]}}],
+   ["invalid highlight warnings",{...source,highlights:{...source.highlights,warnings:"bad"}}]
+ ];
+ for(const [name,reply] of invalidRecords){
+   for(const kind of ["open-dirty","result","recover","save"]){
+     const x=await make(html,kind,kind==="save"?[receipt,reply]:[reply]).run();
+     const pass=kind==="open-dirty"?x.title==="Unsaved edits"&&x.revision===1&&!x.threw&&x.errors.some(s=>s.includes("details could not be confirmed")):
+       kind==="result"?x.downloads.length===1&&x.summaries.length===0&&x.notes.includes("Saved details unavailable"):
+       kind==="recover"?x.threw&&!x.recovered:
+       x.title==="Original"&&x.revision===1&&x.pending&&!x.threw&&x.message.includes("could not be refreshed");
+     results.push({kind:"saved read "+kind,name,pass,...x});
+   }
+ }
+ const legacy={...good,updated_at:null,summary:{},segments:[
+   {start:2,end:3,text:"",speaker:""},{start:0,end:1,text:"Ελληνικά"}]};
+ for(const kind of ["open","recover"]){
+   const x=await make(html,kind,[legacy]).run();
+   results.push({kind,name:"readable legacy order, empty text and null revision",
+     pass:kind==="open"?x.title==="Updated"&&x.revision===null&&!x.threw:x.recovered?.segments===2&&!x.threw,...x});
+ }
+ for(const [name,reply] of [["null revision",{...good,updated_at:null}],["older revision",{...good,updated_at:0}],["between revisions",{...good,updated_at:1.5}]]){
+   const x=await make(html,"save",[receipt,reply]).run();
+   results.push({kind:"save stale read",name,pass:x.pending&&x.revision===1&&x.title==="Original"&&x.message.includes("could not be refreshed"),...x});
+ }
+ for(const [name,reply] of [["malformed read",{...good,segments:[]}],["older read",{...good,updated_at:1.5}]]){
+   const x=await make(html,"save-retry",[receipt,reply,good]).run();
+   results.push({kind:"save retry",name,pass:!x.pending&&x.revision===2&&x.title==="Updated"&&x.calls.map(c=>c[0]).join()==="PUT,GET,GET",...x});
+ }
+ for(const [name,replies,valid] of [["two stale reads",[{...good,updated_at:1},{...good,updated_at:1}],false],
+   ["intermediate stale reads",[{...good,updated_at:1.5},{...good,updated_at:1.5}],false],
+   ["fresh second read",[{...good,updated_at:1},good],true]]){
+   const x=await make(html,"open-stale",replies).run();
+   results.push({kind:"open stale",name,pass:valid?x.revision===2&&x.title==="Updated"&&x.calls.length===2:
+     x.revision===1&&x.title==="Original"&&x.calls.length===2&&x.errors.some(s=>s.includes("saved version has not arrived")),...x});
  }
  return results;
 }
