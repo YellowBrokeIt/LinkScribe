@@ -140,13 +140,37 @@ def _all_review_regions(audio, segments):
     return sorted(hints)
 
 
+def _four_independent_cues(intervals):
+    """Find four disjoint cue cores, allowing only small boundary jitter.
+
+    Trim at most half the existing timing tolerance from each edge, and
+    never more than a quarter of that cue's duration. Earliest-finish
+    interval scheduling finds the maximum number of disjoint cores.
+    """
+    if len(intervals) < 4:
+        return False
+    cores = []
+    for a, b in intervals:
+        trim = min(TOLERANCE // 2, (b-a)//4)
+        cores.append((b-trim, a+trim))
+    last_end = -1
+    count = 0
+    for end, start in sorted(cores):
+        if start >= last_end:
+            count += 1
+            if count == 4:
+                return True
+            last_end = end
+    return False
+
+
 def _repeat_review_regions(audio, segments, no_speech_scores):
     """Flag consecutive exact repeats with strong native non-speech scores.
 
     This is advisory, not a calibrated speech detector. Keep every cue, even
     punctuation-only cues. Gaps, low/unknown scores and different text break a
-    run; require four distinct cue intervals spanning at least six seconds of
-    admitted time. Duplicate intervals are not independent timing evidence.
+    run; require four independently timed cue cores in a run spanning at least
+    six seconds. Overlapping variants are not independent timing evidence.
     """
     if (not isinstance(audio, np.ndarray) or audio.ndim != 1 or
             audio.dtype != np.float32 or not 0 < len(audio) <= 7200*RATE or
@@ -154,12 +178,12 @@ def _repeat_review_regions(audio, segments, no_speech_scores):
             not isinstance(no_speech_scores, list) or len(no_speech_scores) != len(segments)):
         return []
     hints = []
-    key, start, end, count = '', 0, 0, 0
+    key, start, end = '', 0, 0
     seen = set()
     previous_start = -1
 
     def finish():
-        if count >= 4 and end-start >= 6*RATE:
+        if end-start >= 6*RATE and _four_independent_cues(seen):
             hints.append((start, end, 'high_no_speech_repeat'))
 
     for row, score in zip(segments, no_speech_scores):
@@ -177,15 +201,13 @@ def _repeat_review_regions(audio, segments, no_speech_scores):
                      type(score) in (int, float) and 0.8 <= score <= 1 else '')
         if not candidate or candidate != key or a > end + RATE//2:
             finish()
-            key, start, end, count = candidate, a, b, int(bool(candidate))
+            key, start, end = candidate, a, b
             seen = {(a, b)} if candidate else set()
-        elif (a, b) not in seen:
-            # Native ordering admits equal starts and overlapping cues. Keep
-            # those cues in the transcript, but never count a repeated exact
-            # sample interval as additional evidence for this advisory.
+        else:
+            # Keep all native cues unchanged. A set bounds redundant evidence;
+            # the core scheduler also rejects near-duplicate timing variants.
             seen.add((a, b))
             end = max(end, b)
-            count += 1
     finish()
     return hints
 
