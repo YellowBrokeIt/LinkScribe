@@ -39,7 +39,13 @@ def _bounded(bound, start, end, duration):
     # The application owns the physical-bound policy and its user-facing error
     # type. Translate only this optional evidence check into a local fallback.
     try:
-        return bound(start, end, duration)
+        bounded_start, bounded_end = bound(start, end, duration)
+        # Ordinary recognition may clip a native end to the recording. An
+        # optional alignment must not turn a clipped interval into evidence
+        # for revised segment timing or word-level speaker attribution.
+        _require((bounded_start, bounded_end) == (start, end),
+                 "Optional timing interval required clipping")
+        return bounded_start, bounded_end
     except Exception:
         raise TimingUnavailable("Invalid optional timing interval") from None
 
@@ -177,7 +183,8 @@ def project_segments(baseline, raw, adjusted, mapping, windows, duration, bound:
         item = dict(original)
         words = candidate.get("words") or []
         try:
-            _require(mapped and "".join(word["word"] for word in words).strip() == original["text"],
+            _require(mapped and isinstance(words, (list, tuple)) and
+                     "".join(word["word"] for word in words).strip() == original["text"],
                      "Incomplete word-to-segment mapping")
             start, end = _bounded(bound, candidate["start"], candidate["end"], duration)
             _require(start >= window[0] - 1e-9 and end <= window[1] + 1e-9,
