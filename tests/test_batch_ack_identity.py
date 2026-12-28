@@ -11,8 +11,8 @@ def journal(request, tmp_path, monkeypatch):
     path = tmp_path / 'journal.sqlite3'
     with sqlite3.connect(path) as conn:
         conn.execute(f"PRAGMA encoding='{request.param}'")
-        conn.executescript('''CREATE TABLE transcripts(id TEXT PRIMARY KEY, title TEXT NOT NULL);
-            INSERT INTO transcripts VALUES ('other','Unrelated transcript');''')
+        conn.executescript('''CREATE TABLE transcripts(id TEXT PRIMARY KEY, title TEXT NOT NULL, source TEXT NOT NULL);
+            INSERT INTO transcripts(id,title,source) VALUES ('other','Unrelated transcript','other source');''')
     def connect():
         conn = sqlite3.connect(path)
         conn.row_factory = sqlite3.Row
@@ -46,7 +46,7 @@ def test_valid_ack_preserves_edited_title(journal):
     conn = journal()
     try:
         with conn:
-            conn.execute("INSERT INTO transcripts VALUES ('job','Επεξεργασμένο 🙂')")
+            conn.execute("INSERT INTO transcripts(id,title,source) VALUES ('job','Επεξεργασμένο 🙂','source')")
     finally:
         conn.close()
     assert batch_store.mark_item('job', 'done', title='Stale', library_id='job') == 'done'

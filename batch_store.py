@@ -15,6 +15,7 @@ from typing import Any, Iterator
 import library
 
 REMOVED_ERROR = "Transcript was removed from the library after processing."
+SOURCE_MISMATCH_ERROR = "Saved transcript belongs to a different source; the library record was not changed."
 UNREADABLE_OPTIONS = "Saved batch settings could not be read; completed transcripts remain available."
 UNREADABLE_BATCH_STATUS = "Saved batch status could not be read; stored batch data was not changed."
 UNREADABLE_BATCH_TIMESTAMPS = "Saved batch timestamps could not be read; stored batch data was not changed."
@@ -264,10 +265,11 @@ def mark_item(job_id: str, status: str, title: str = "", error: str = "", librar
         # deliberate removal is terminal even if a same-ID transcript is
         # subsequently restored before a stale worker acknowledges its work.
         # Do not relink it, reopen processing, or rewrite the removal receipt.
-        if previous["status"] == "error" and previous["error"] == REMOVED_ERROR:
+        if previous["status"] == "error" and previous["error"] in {REMOVED_ERROR, SOURCE_MISMATCH_ERROR}:
             return "error"
         if status == "done":
-            saved = conn.execute("SELECT CAST(title AS BLOB) AS title, typeof(title) AS title_type "
+            saved = conn.execute("SELECT CAST(title AS BLOB) AS title, typeof(title) AS title_type, "
+                                 "CAST(source AS BLOB) AS source, typeof(source) AS source_type "
                                  "FROM transcripts WHERE id=?", (library_id,)).fetchone()
             if saved is not None:
                 # Preserve valid edits, but never copy damaged library text
@@ -278,8 +280,14 @@ def mark_item(job_id: str, status: str, title: str = "", error: str = "", librar
                     encoding = conn.execute("PRAGMA encoding").fetchone()[0]
                     title = saved["title"].decode(encoding, errors="strict")
                     title.encode("utf-8", errors="strict")
+                    if saved["source_type"] != "text":
+                        raise ValueError("Invalid stored source type")
+                    saved_source = saved["source"].decode(encoding, errors="strict")
+                    saved_source.encode("utf-8", errors="strict")
                 except (UnicodeError, ValueError):
                     raise ValueError(UNREADABLE_ITEM_METADATA) from None
+                if saved_source != previous["source"]:
+                    status, error, library_id, title = "error", SOURCE_MISMATCH_ERROR, "", ""
             else:
                 status, error, library_id = "error", REMOVED_ERROR, ""
                 title = ""  # Preserve the latest journal title.
@@ -331,11 +339,15 @@ def _read_batch(conn: sqlite3.Connection, batch: sqlite3.Row) -> dict[str, Any]:
     for row in conn.execute(f"""SELECT job_id id, {position_sql} AS position, {_STATUS_SQL}, {_LIBRARY_LINK_SQL},
                      CAST(source AS BLOB) source, typeof(source) source_type,
                      CAST(title AS BLOB) title, typeof(title) title_type,
-                     CAST(error AS BLOB) error, typeof(error) error_type
+                     CAST(error AS BLOB) error, typeof(error) error_type,
+                     EXISTS(SELECT 1 FROM transcripts t WHERE t.id=batch_queue_items.job_id
+                       AND typeof(t.source)='text' AND typeof(batch_queue_items.source)='text'
+                       AND CAST(t.source AS BLOB)<>CAST(batch_queue_items.source AS BLOB)) AS source_mismatch
                      FROM batch_queue_items WHERE batch_id=:batch_id
                      ORDER BY ({position_sql}) IS NULL, {position_sql}, job_id""",
                      {"batch_id": batch["id"], "count": count}):
         item = dict(row)
+        source_readable = True
         for field in ("source", "title", "error"):
             storage = item.pop(field + "_type")
             try:
@@ -344,6 +356,8 @@ def _read_batch(conn: sqlite3.Connection, batch: sqlite3.Row) -> dict[str, Any]:
                 item[field] = item[field].decode(encoding, errors="strict")
                 item[field].encode("utf-8", errors="strict")
             except (UnicodeError, ValueError):
+                if field == "source":
+                    source_readable = False
                 item[field] = {"source": "(Unreadable saved source)",
                                "title": "(Unreadable saved title)",
                                "error": UNREADABLE_ITEM_METADATA}[field]
@@ -359,6 +373,13 @@ def _read_batch(conn: sqlite3.Connection, batch: sqlite3.Row) -> dict[str, Any]:
         if item["library_id"] is None:
             item["library_id"] = ""
             item.setdefault("journal_warning", UNREADABLE_LIBRARY_LINK)
+        # A same-ID row is not proof of source identity. Project an explicit
+        # local failure without exposing the unrelated transcript or mutating
+        # a terminal journal merely because history was opened. Pending batch
+        # recovery will acknowledge this as an error and continue other items.
+        mismatch = item.pop("source_mismatch")
+        if mismatch and source_readable and item["status"] in {"queued", "working", "done"}:
+            item.update(status="error", error=SOURCE_MISMATCH_ERROR, library_id="")
         children.append(item)
     options = _decode_options(batch["options"], batch["options_type"], encoding)
     # Never substitute default settings for a damaged journal. Recovery must

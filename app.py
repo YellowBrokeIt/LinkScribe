@@ -1996,6 +1996,7 @@ def _recover_saved_batch_item(job_id: str) -> bool:
     """Publish an admitted saved transcript or its explicit read failure, never retry it."""
     saved = None
     unreadable = False
+    mismatch = False
     with lock:
         try:
             saved = library.get(job_id)
@@ -2022,8 +2023,15 @@ def _recover_saved_batch_item(job_id: str) -> bool:
                     or not isinstance(saved["translations"], dict)
                     or (saved["summary"] is not None and not isinstance(saved["summary"], dict))):
                 unreadable = True
+            elif saved["source"] != jobs[job_id].source:
+                mismatch = True
             else:
                 _complete_job(job_id, saved, "Restored completed transcript from library")
+    if mismatch:
+        _set(job_id, status="error", stage="Saved source mismatch",
+             error=batch_store.SOURCE_MISMATCH_ERROR, library_id="", warnings=[],
+             unsaved_cleanup_warnings=[], finished_at=time.time())
+        return True
     if unreadable:
         _set(job_id, status="error", stage="Saved transcript unreadable",
              error="Saved transcript data could not be read; the library record was not changed.",
@@ -2095,8 +2103,14 @@ def _process_batch(batch_id: str, items: list[Source], mode: str, language: str,
         acknowledged = batch_store.mark_item(job_id, job.status, title=job.title, error=job.error,
                                              library_id=job.library_id)
         if job.status == "done" and acknowledged == "error":
-            _set(job_id, status="error", stage="Transcript removed from library",
-                 error=batch_store.REMOVED_ERROR, library_id="", warnings=[], unsaved_cleanup_warnings=[], finished_at=time.time())
+            # Acknowledgement may reject a same-ID row whose source changed
+            # since the worker saved it. Use the actual durable error rather
+            # than misreporting that the independently saved row was deleted.
+            terminal = next(item for item in batch_store.get(batch_id)["jobs"] if item["id"] == job_id)
+            error = terminal["error"] or batch_store.REMOVED_ERROR
+            stage = "Saved source mismatch" if error == batch_store.SOURCE_MISMATCH_ERROR else "Transcript removed from library"
+            _set(job_id, status="error", stage=stage, error=error, library_id="", warnings=[],
+                 unsaved_cleanup_warnings=[], finished_at=time.time())
         batch.completed += 1
         if job.status == "error":
             batch.failed += 1

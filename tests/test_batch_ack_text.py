@@ -11,7 +11,7 @@ def journal(request, tmp_path, monkeypatch):
     path = tmp_path / 'journal.sqlite3'
     with sqlite3.connect(path) as conn:
         conn.execute(f"PRAGMA encoding='{request.param}'")
-        conn.execute('CREATE TABLE transcripts(id TEXT PRIMARY KEY, title TEXT NOT NULL)')
+        conn.execute('CREATE TABLE transcripts(id TEXT PRIMARY KEY, title TEXT NOT NULL, source TEXT NOT NULL)')
     def connect():
         conn = sqlite3.connect(path)
         conn.row_factory = sqlite3.Row
@@ -46,7 +46,7 @@ def test_invalid_worker_text_is_atomic(journal, field, value):
 def test_saved_blob_title_is_not_copied(journal):
     connect, encoding = journal
     with batch_store._db() as conn:
-        conn.execute('INSERT INTO transcripts VALUES (?,?)', ('job', 'Greek Ελληνικά'.encode(encoding)))
+        conn.execute('INSERT INTO transcripts(id,title,source) VALUES (?,?,?)', ('job', 'Greek Ελληνικά'.encode(encoding), 'source'))
     before = snapshot(connect)
     with pytest.raises(ValueError, match=batch_store.UNREADABLE_ITEM_METADATA):
         batch_store.mark_item('job', 'done', library_id='job')
@@ -58,7 +58,7 @@ def test_malformed_saved_text_is_not_copied(journal):
     if encoding != 'UTF-8':
         pytest.skip('malformed UTF-8 TEXT fixture')
     with batch_store._db() as conn:
-        conn.execute("INSERT INTO transcripts VALUES ('job', CAST(X'FF' AS TEXT))")
+        conn.execute("INSERT INTO transcripts(id,title,source) VALUES ('job', CAST(X'FF' AS TEXT), 'source')")
     before = snapshot(connect)
     with pytest.raises(ValueError, match=batch_store.UNREADABLE_ITEM_METADATA):
         batch_store.mark_item('job', 'done', library_id='job')
@@ -68,7 +68,7 @@ def test_malformed_saved_text_is_not_copied(journal):
 def test_valid_unicode_and_removal(journal):
     connect, _ = journal
     with batch_store._db() as conn:
-        conn.execute('INSERT INTO transcripts VALUES (?,?)', ('job', 'Ελληνικά 🙂'))
+        conn.execute('INSERT INTO transcripts(id,title,source) VALUES (?,?,?)', ('job', 'Ελληνικά 🙂', 'source'))
     assert batch_store.mark_item('job', 'done', title='Old', library_id='job') == 'done'
     with batch_store._db() as conn:
         row = conn.execute('SELECT title,library_id FROM batch_queue_items').fetchone()

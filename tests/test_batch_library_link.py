@@ -13,7 +13,8 @@ def journal(request):
     conn = sqlite3.connect(':memory:')
     conn.row_factory = sqlite3.Row
     conn.execute(f"PRAGMA encoding='{request.param}'")
-    conn.executescript('''CREATE TABLE batch_queue(id TEXT, options TEXT, status TEXT, created_at REAL, updated_at REAL);
+    conn.executescript('''CREATE TABLE transcripts(id TEXT PRIMARY KEY, source TEXT NOT NULL);
+        CREATE TABLE batch_queue(id TEXT, options TEXT, status TEXT, created_at REAL, updated_at REAL);
         CREATE TABLE batch_queue_items(batch_id TEXT, position INTEGER, job_id TEXT, source TEXT,
         title TEXT, status TEXT, error TEXT, library_id TEXT, updated_at REAL);
         INSERT INTO batch_queue VALUES ('batch','{}','done',1,2);
@@ -66,7 +67,8 @@ def test_invalid_utf8_text_link_is_not_decoded():
     conn = sqlite3.connect(':memory:')
     conn.row_factory = sqlite3.Row
     try:
-        conn.executescript('''CREATE TABLE batch_queue(id TEXT, options TEXT, status TEXT, created_at REAL, updated_at REAL);
+        conn.executescript('''CREATE TABLE transcripts(id TEXT PRIMARY KEY, source TEXT NOT NULL);
+        CREATE TABLE batch_queue(id TEXT, options TEXT, status TEXT, created_at REAL, updated_at REAL);
             CREATE TABLE batch_queue_items(batch_id TEXT, position INTEGER, job_id TEXT, source TEXT,
             title TEXT, status TEXT, error TEXT, library_id TEXT, updated_at REAL);
             INSERT INTO batch_queue VALUES ('batch','{}','done',1,2);
