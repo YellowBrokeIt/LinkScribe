@@ -110,6 +110,21 @@ def create(batch_id: str, items: list[dict[str, str]], options: dict[str, Any],
         ])
 
 
+def has_saved_standalone_receipt(identifier: str) -> bool:
+    """Require both a committed transcript and an admitted non-batch receipt."""
+    with _db() as conn:
+        library._submission_table(conn)
+        return bool(conn.execute("""SELECT EXISTS(
+            SELECT 1 FROM submission_receipts r JOIN transcripts t ON t.id=r.job_id
+            WHERE r.job_id=? AND r.kind IN ('upload','link')
+              AND typeof(r.request_key)='text' AND length(CAST(r.request_key AS BLOB))=32
+              AND r.request_key NOT GLOB '*[^a-f0-9]*'
+              AND NOT EXISTS (SELECT 1 FROM batch_queue_items b WHERE b.job_id=r.job_id)
+              AND NOT EXISTS (SELECT 1 FROM submission_receipts b
+                              WHERE b.job_id=r.job_id AND b.kind='batch'))""",
+                                 (identifier,)).fetchone()[0])
+
+
 def mark_batch(batch_id: str, status: str) -> None:
     assert status in {"queued", "working", "done", "error"}
     with _db() as conn:

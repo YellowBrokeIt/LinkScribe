@@ -86,6 +86,7 @@ JOB_ID_RE = re.compile(r"^[a-f0-9]{32}$")
 async def _linkscr_lifespan(_application: FastAPI):
     # FastAPI 0.160+ uses lifespan contexts in place of the removed
     # add_event_handler API. Recovery is performed once per ASGI server start.
+    _restore_saved_standalone_media()
     _restore_pending_batches()
     yield
 
@@ -506,6 +507,54 @@ def _cleanup_and_record(job: Job) -> None:
                     if notice not in job.warnings:
                         job.warnings.append(notice)
                     print(f"[LinkScribe] Cannot persist cleanup warning for {job.id}: {type(exc).__name__}")
+
+
+def _restore_saved_standalone_media() -> None:
+    """Finish interrupted post-save cleanup without retrying standalone work.
+
+    As with batch recovery, the data directory belongs to one local server.
+    Only an admitted standalone receipt plus readable saved source authorizes
+    removal; unsaved, unknown and batch work remain untouched.
+    """
+    try:
+        for path in DATA_DIR.iterdir():
+            identifier = path.name
+            if not JOB_ID_RE.fullmatch(identifier):
+                continue
+            with lock:
+                if identifier in jobs:
+                    continue
+                try:
+                    # Do not follow a replaced job directory. Let the usual
+                    # cleanup helper report it if there is a saved receipt.
+                    info = path.lstat()
+                    if (stat.S_ISDIR(info.st_mode) and not
+                            getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                        try:
+                            if not any(p.name.casefold().startswith(("input.", "audio."))
+                                       for p in path.iterdir()):
+                                continue
+                        except OSError:
+                            pass  # An unreadable directory may need a warning.
+                    elif not (stat.S_ISLNK(info.st_mode) or
+                              getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                        continue
+                    if not batch_store.has_saved_standalone_receipt(identifier):
+                        continue
+                    record = library.get(identifier)
+                    if record is None:
+                        continue
+                    library_backup._validate_timed_enhancements(record["segments"], {}, None)
+                except (OSError, sqlite3.Error, ValueError, TypeError, RecursionError,
+                        library.UnreadableTranscript) as exc:
+                    print(f"[LinkScribe] Cannot verify standalone cleanup for {identifier}: {type(exc).__name__}")
+                    continue
+                _cleanup_and_record(Job(id=identifier, workdir=path, source=record["source"],
+                                        status="done", library_id=identifier))
+    except FileNotFoundError:
+        pass  # A fresh installation need not have job directories yet.
+    except OSError as exc:
+        print(f"[LinkScribe] Cannot inspect standalone cleanup directory: {type(exc).__name__}")
 
 
 def _guarded_worker(job_id: str, worker, *args: Any) -> None:
