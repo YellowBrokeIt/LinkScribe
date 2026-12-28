@@ -3,14 +3,14 @@ import {readFileSync} from "node:fs";
 function make(html, kind, replies, initial={}){
   const cut=(a,b)=>{const s=html.indexOf(a),e=html.indexOf(b,s);if(s<0||e<0)throw Error("Missing production function");return html.slice(s,e);};
   return new Function("kind","replies","initial",`
-    const nodes=new Map(),handlers={},errors=[],summaries=[],calls=[],downloads=[],highlightViews=[];
+    const nodes=new Map(),handlers={},errors=[],summaries=[],calls=[],downloads=[],highlightViews=[],warningViews=[];
     function $(id){if(!nodes.has(id))nodes.set(id,{hidden:false,textContent:"",value:"",appendChild(n){this.textContent+=n.textContent||"";},replaceChildren(){this.textContent="";},scrollIntoView(){},addEventListener(e,fn){handlers[id]=fn;}});return nodes.get(id);}
     const document={createElement(){return {textContent:""};}};
     const original={id:"expected",title:"Original",language:"en",method:"whisper",updated_at:1,segments:[{start:0,end:1,text:"Original"}],translations:{},summary:null,highlights:null};
     let editing={...original,...initial},resultJob=null,editorLastSave=null,editorSavedSource=null,editorSession=1,editorRevision=0,editorPage=0,perPage=20,editorDirty=false,editorSaving=false,editorGenerating=false,editorHighlighting=false,tab="upload";
     function confirm(){return true;} function rememberEditorSource(){} function hasAudioReviewRegion(){return true;} function jumpEditorReview(){} function jumpEditorSource(){}
     `+cut(" function updateEditorGenerationControls("," function markEditorDirty(")+` function editorNeedsSavedRefresh(){return !!editorLastSave?.pending;}
-    function showEditorPage(){} function renderDownloads(root,path,record){downloads.push({path,record});} function renderWarnings(){} function renderEditorWarnings(){}
+    function showEditorPage(){} function renderDownloads(root,path,record){downloads.push({path,record});} function renderWarnings(root,value){warningViews.push(value);} function renderEditorWarnings(){}
     function renderSummary(root,value){if(value)summaries.push(value);} function renderHighlights(root,value){if(root===$("editor-highlights-result"))highlightViews.push(value);} function renderEditorSummary(){} function renderEditorTranslations(){} function addButton(){}
     function showStatus(title,detail){errors.push(detail);} function editorValidationMessage(){return "";}
     function loadLibrary(){} function refreshBatchAfterLibraryChange(){}
@@ -25,11 +25,18 @@ function make(html, kind, replies, initial={}){
         if(kind==="open-summary"){await openEditor("expected");openSummaryEnabled=!$("editor-generate-summary").disabled;if(openSummaryEnabled)await handlers["editor-generate-summary"]();}
         else if(["open","open-dirty","open-stale"].includes(kind))await openEditor("expected");
         else if(kind==="recover")recovered=jobFromSavedRecord("expected",replies.shift());
-        else if(kind==="result"||kind==="foreign-job")await showResults({id:"expected",library_id:kind==="foreign-job"?"foreign":"expected",title:"Original",language:"en",method:"whisper",segments:1,extras:{summary:true}});
+        else if(["result","foreign-job","result-supplied"].includes(kind))await showResults({id:"expected",library_id:kind==="foreign-job"?"foreign":"expected",title:"Original",language:"en",method:"whisper",segments:1,preview:"Old speech",warnings:["Old warning"],extras:{summary:kind!=="result-supplied"}},true,kind==="result-supplied"?replies.shift():null);
+        else if(kind==="result-race"){
+          const newer=replies.shift(),older=replies.shift();let release;
+          replies.push(new Promise(resolve=>{release=resolve;}));
+          const pending=showResults({id:"expected",library_id:"expected",title:"Old receipt",language:"en",method:"whisper",segments:1,preview:"Old speech",extras:{summary:true}});
+          await showResults({id:"expected",library_id:"expected",title:newer.title,language:newer.language,method:newer.method,segments:newer.segments.length,preview:"New receipt",extras:{summary:true}},false,newer);
+          release(older);await pending;
+        }
         else if(kind==="save"||kind==="save-retry"){await handlers["editor-save"]();if(kind==="save-retry")await handlers["editor-save"]();}
         else await handlers[kind==="highlights"?"editor-highlights":kind==="summary"?"editor-generate-summary":kind==="el"?"editor-generate-el":"editor-generate-en"]();
       }catch(e){threw=true;errors.push(e.message);}
-      return {openSummaryEnabled,summaryDisabled:!!$("editor-generate-summary").disabled,summaryLabel:$("editor-generate-summary").textContent,id:editing?.id,title:editing?.title,revision:editing?.updated_at,pending:!!editorLastSave?.pending,errors,summaries,calls,downloads,highlightViews,recovered,threw,notes:$("result-actions").textContent,message:$("editor-message").textContent,result:resultJob?.library_id};
+      return {meta:$("result-meta").textContent,preview:$("preview").textContent,warningViews,resultSnapshot:resultJob,openSummaryEnabled,summaryDisabled:!!$("editor-generate-summary").disabled,summaryLabel:$("editor-generate-summary").textContent,id:editing?.id,title:editing?.title,revision:editing?.updated_at,pending:!!editorLastSave?.pending,errors,summaries,calls,downloads,highlightViews,recovered,threw,notes:$("result-actions").textContent,message:$("editor-message").textContent,result:resultJob?.library_id};
     }};
     `)(kind,replies,initial);
 }
@@ -214,6 +221,35 @@ async function run(html){
    const x=await make(html,"open-summary",[record,reply]).run();
    results.push({kind:"legacy summary",name:"generate from "+JSON.stringify(value),pass:x.openSummaryEnabled&&x.revision===2&&!x.threw&&x.summaryDisabled&&x.calls.map(c=>c[0]).join()==="GET,POST"&&x.downloads.at(-1)?.record.summary===true,...x});
  }
+ // A polling receipt can be older than a real saved library edit. The
+ // successful detail GET must supply every visible result field consistently.
+ const changed={...good,title:"Νέος τίτλος",language:"el",method:"edited_source",
+   segments:[{start:0,end:1,text:"Πρώτο",speaker:"Α"},{start:1,end:3,text:"Δεύτερο"}],
+   processing_metadata:{warnings:["New saved warning"]},summary:null};
+ for(const [kind,name,record] of [
+   ["result","changed source, no remaining outputs",changed],
+   ["result","changed source with a summary",{...changed,summary:good.summary}],
+   ["result-supplied","already confirmed record with no advertised outputs",changed],
+   ["result-supplied","already confirmed record with summary",{...changed,summary:good.summary}]
+ ]){
+   const x=await make(html,kind,[record]).run();
+   const pass=!x.threw&&x.meta==="Νέος τίτλος · el · edited source · 2 segments"&&
+     x.preview==="Α: Πρώτο\nΔεύτερο"&&x.warningViews.at(-1)?.[0]==="New saved warning"&&
+     x.resultSnapshot?.title===record.title&&x.resultSnapshot?.preview===x.preview&&
+     x.resultSnapshot?.extras.summary===!!record.summary&&x.resultSnapshot?.extras.speakers===true&&
+     x.downloads.at(-1)?.record.summary===!!record.summary&&x.calls.length===(kind==="result"?1:0);
+   results.push({kind:"consistent result snapshot",name,pass,...x});
+ }
+ // This is the exact normal server edit contract: title/text/speaker change,
+ // timestamps, language and method remain, derived outputs are invalidated.
+ const edited={...good,title:"Edited title",segments:[{start:0,end:1,text:"Edited speech / Ελληνικά",speaker:"Reader"}],summary:null,processing_metadata:{warnings:[]}};
+ const edit=await make(html,"result",[edited]).run();
+ results.push({kind:"consistent result snapshot",name:"ordinary committed source edit",pass:!edit.threw&&edit.meta==="Edited title · en · whisper · 1 segments"&&edit.preview==="Reader: Edited speech / Ελληνικά"&&edit.warningViews.at(-1)?.length===0&&edit.downloads.at(-1)?.record.summary===false&&edit.resultSnapshot?.extras.summary===false,...edit});
+ const rejected=await make(html,"result",[{...changed,id:"foreign"}]).run();
+ results.push({kind:"consistent result snapshot",name:"invalid detail retains original receipt",pass:!rejected.threw&&rejected.preview==="Old speech"&&rejected.resultSnapshot?.title==="Original"&&rejected.warningViews.at(-1)?.[0]==="Old warning"&&rejected.notes.includes("Saved details unavailable"),...rejected});
+ const newest={...good,title:"Newest saved title",segments:[{start:0,end:1,text:"Newest saved words"}]};
+ const race=await make(html,"result-race",[newest,good]).run();
+ results.push({kind:"consistent result snapshot",name:"older deferred request cannot replace newer result",pass:!race.threw&&race.meta.startsWith("Newest saved title")&&race.preview==="Newest saved words"&&race.resultSnapshot?.title==="Newest saved title"&&race.calls.length===1,...race});
  return results;
 }
 const html=readFileSync(new URL("../static/index.html",import.meta.url),"utf8");

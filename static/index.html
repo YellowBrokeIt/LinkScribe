@@ -803,16 +803,27 @@
    renderSummary($("summary-result"),null,[],()=>{});
    renderHighlights($("highlights-result"),null,[],()=>{});
    root.hidden=false;if(scroll)root.scrollIntoView({behavior:"smooth",block:"start"});
-   if((details.summary||details.highlights||targets.length) && job.library_id){
+   if((savedRecord||details.summary||details.highlights||targets.length) && job.library_id){
      try {
        // Recovery and editor mutations can supply the already confirmed saved
        // snapshot. Do not fetch it again and risk losing committed details.
        const record=savedRecord||await readStatus(`/api/library/${encodeURIComponent(job.library_id)}`);
        if(resultJob!==job)return;
        verifySavedRecord(record,job.library_id);
+       // A job receipt may predate a concurrent library edit. Hydrate the
+       // preview, metadata, warnings and exports from one saved revision,
+       // rather than showing old speech alongside newer derived outputs.
+       const projection=jobFromSavedRecord(job.library_id,record);
+       const refreshed={...job,title:projection.title,language:projection.language,
+         method:projection.method,segments:projection.segments,preview:projection.preview,
+         warnings:projection.warnings,extras:{...details,...projection.extras,speakers:record.segments.some(s=>s.speaker)}};
+       $("result-meta").textContent=`${refreshed.title} · ${refreshed.language} · ${refreshed.method.replaceAll("_"," ")} · ${refreshed.segments} segments`;
+       $("preview").textContent=refreshed.preview||"(Empty preview)";
+       renderWarnings($("result-warnings"),refreshed.warnings,region=>openEditor(job.library_id,0,null,region));
        renderDownloads($("downloads"),downloadRoot,{summary:Object.keys(record.summary||{}).length>0,translation:Object.keys(record.translations||{}),highlights:!!record.highlights});
        renderHighlights($("highlights-result"),record.highlights,record.segments,(index,excerpt)=>openEditor(job.library_id,index,null,null,excerpt));
        renderSummary($("summary-result"),record.summary,record.segments,(index,start,ref)=>openEditor(job.library_id,index,start,null,null,ref));
+       resultJob=refreshed;
      }catch(_){
        if(resultJob!==job)return;
        const note=document.createElement("p");note.className="input-note";
