@@ -38,13 +38,41 @@ WARNINGS = {NOTICE, SHORT_NOTICE, NEAR_FULL_NOTICE, EMPTY_NOTICE, LIMIT_NOTICE, 
 
 _WORDS = re.compile(r"[^\W\d_]+(?:['’][^\W\d_]+)?|\d+(?:[.,]\d+)*", re.UNICODE)
 _END = re.compile(r"[.!?;;··][\"'”’»\)\]]*\s*\Z")
-_MARKER = re.compile(r"\s*[\[\(](?:music|silence|applause|laughter|noise|inaudible|"
+_LEGACY_MARKER = re.compile(r"\s*[\[\(](?:music|silence|applause|laughter|noise|inaudible|"
                      r"μουσικη|σιωπη|χειροκροτημα|γελια|θορυβος|ακαταληπτο)[\]\)]\s*\Z")
 
 
 def _normalize(text: str) -> str:
     return "".join(char for char in unicodedata.normalize("NFKD", text.casefold())
                    if not unicodedata.combining(char)).replace("’", "'")
+
+
+# Case folding converts the Greek final sigma to sigma. Recognize the
+# normalized spelling and adjacent known markers, without treating any
+# intervening spoken or unknown text as a non-speech cue.
+_MARKER_TOKEN = re.compile(r"[\[\(](?:music|silence|applause|laughter|noise|inaudible|"
+                           r"μουσικη|σιωπη|χειροκροτημα|γελια|θορυβοσ|ακαταληπτο)[\]\)]\s*")
+
+
+def _marker_only(text: str) -> bool:
+    normalized = _normalize(text).strip()
+    position = 0
+    # Iterate rather than building a repeated regex match or a token list:
+    # even a long marker sequence needs only constant matcher state.
+    while position < len(normalized):
+        match = _MARKER_TOKEN.match(normalized, position)
+        if match is None:
+            return False
+        position = match.end()
+    return position > 0
+
+
+def _legacy_marker_speech(text: str) -> bool:
+    # Existing version-1 excerpts may have been produced by the old marker
+    # classifier. Keep their source-bound text readable/restorable, rather
+    # than invalidating previously accepted library records and backups.
+    return (any(char.isalnum() for char in text)
+            and not bool(_LEGACY_MARKER.fullmatch(_normalize(text))))
 
 
 _STOP = set(("a an the and or of to in on at for from with as by is are was were be been being "
@@ -147,7 +175,7 @@ def _source_details(segments: Any) -> tuple[str, list[int], list[bool]]:
         digest.update(canonical)
         digest.update(b"\n")
         meaningful.append(any(char.isalnum() for char in text)
-                          and not bool(_MARKER.fullmatch(_normalize(text))))
+                          and not _marker_only(text))
         previous = start
     return digest.hexdigest(), sizes, meaningful
 
@@ -497,7 +525,7 @@ def validate_highlights(value: Any, segments: list[dict[str, Any]]) -> None:
             or any(not isinstance(warning, str) or warning not in WARNINGS for warning in warnings)
             or NOTICE not in warnings or len(set(warnings)) != len(warnings)):
         raise SourceHighlightsError("Saved highlights contain invalid excerpts or notices.")
-    if (EMPTY_NOTICE in warnings and any(meaningful)
+    if (EMPTY_NOTICE in warnings and (any(meaningful) or excerpts)
             or not excerpts and any(meaningful) and LIMIT_NOTICE not in warnings):
         raise SourceHighlightsError("Saved highlights contradict the available source speech.")
     previous = -1
@@ -517,7 +545,9 @@ def validate_highlights(value: Any, segments: list[dict[str, Any]]) -> None:
             raise SourceHighlightsError("Saved highlights exceed their bounded source selection.")
         expected = _excerpt(segments, indices[0], indices[-1])
         if (not _finite_time(excerpt["start"]) or not _finite_time(excerpt["end"])
-                or excerpt != expected or not any(meaningful[indices[0]:indices[-1] + 1])):
+                or excerpt != expected
+                or not (any(meaningful[indices[0]:indices[-1] + 1])
+                        or any(_legacy_marker_speech(segments[index]["text"]) for index in indices))):
             raise SourceHighlightsError("Saved highlight text or timestamps differ from the source.")
         previous = indices[-1]
         count += len(indices)
