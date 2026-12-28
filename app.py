@@ -188,6 +188,7 @@ class Job:
     library_id: str = ""
     cleanup_pending: bool = False
     recovery_saved_cleanup_blocked: bool = False
+    unsaved_cleanup_warnings: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -506,6 +507,10 @@ def _cleanup_and_record(job: Job) -> None:
                     )
                     if notice not in job.warnings:
                         job.warnings.append(notice)
+                    # Keep only genuinely unsaved cleanup diagnostics across
+                    # saved revision refreshes, not obsolete export warnings.
+                    job.unsaved_cleanup_warnings = list(dict.fromkeys(
+                        job.unsaved_cleanup_warnings + [warning, notice]))
                     print(f"[LinkScribe] Cannot persist cleanup warning for {job.id}: {type(exc).__name__}")
 
 
@@ -1580,7 +1585,8 @@ def _complete_job(job_id: str, record: dict[str, Any], stage: str = "Ready to do
                  "translation_languages": list(translations), "summary": bool(record.get("summary")),
                  "highlights": _valid_highlights(record) is not None,
                  "speakers": any(s.get("speaker") for s in segments)},
-         warnings=record.get("processing_metadata", {}).get("warnings", []),
+         warnings=list(dict.fromkeys(record.get("processing_metadata", {}).get("warnings", [])
+                                     + jobs[job_id].unsaved_cleanup_warnings)),
          library_id=job_id, finished_at=time.time())
 
 
@@ -2021,7 +2027,7 @@ def _recover_saved_batch_item(job_id: str) -> bool:
     if unreadable:
         _set(job_id, status="error", stage="Saved transcript unreadable",
              error="Saved transcript data could not be read; the library record was not changed.",
-             library_id="", warnings=[], finished_at=time.time())
+             library_id="", warnings=[], unsaved_cleanup_warnings=[], finished_at=time.time())
         return True
     return saved is not None
 
@@ -2090,7 +2096,7 @@ def _process_batch(batch_id: str, items: list[Source], mode: str, language: str,
                                              library_id=job.library_id)
         if job.status == "done" and acknowledged == "error":
             _set(job_id, status="error", stage="Transcript removed from library",
-                 error=batch_store.REMOVED_ERROR, library_id="", warnings=[], finished_at=time.time())
+                 error=batch_store.REMOVED_ERROR, library_id="", warnings=[], unsaved_cleanup_warnings=[], finished_at=time.time())
         batch.completed += 1
         if job.status == "error":
             batch.failed += 1
@@ -2892,7 +2898,7 @@ def delete_library_item(item_id: str, request: Request):
         if item_id in jobs:
             _set(item_id, status="error", stage="Transcript removed from library",
                  error=batch_store.REMOVED_ERROR, preview="", segment_count=0,
-                 language="", method="", library_id="", extras={}, warnings=[],
+                 language="", method="", library_id="", extras={}, warnings=[], unsaved_cleanup_warnings=[],
                  finished_at=time.time())
         # The UUID directory contains temporary app exports, even if the
         # process restarted and no longer has the corresponding Job object.
