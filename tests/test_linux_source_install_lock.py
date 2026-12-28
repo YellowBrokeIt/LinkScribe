@@ -42,6 +42,7 @@ def source(tmp_path):
     python.parent.mkdir(parents=True)
     python.write_text('''#!/bin/sh
 case "$1" in
+-c) exit 3 ;;
 -m)
   touch "$FIXTURE/$RUN.pip"
   while [ ! -e "$FIXTURE/$RUN.release" ]; do sleep .02; done
@@ -178,12 +179,15 @@ def test_concurrent_fresh_source_install_with_actual_local_pip(tmp_path):
         archive.writestr('linkscribe_fixture-1.0.dist-info/RECORD', '')
     (root / 'requirements.txt').write_text('./' + wheel.name + '\n')
     (root / 'desktop_launcher.py').write_text(
-        'from linkscribe_fixture import VALUE\nassert VALUE == 42\nprint("installed fixture ok")\n')
+        'class LauncherError(Exception): pass\ndef probe(root): return False\n'
+        'if __name__ == "__main__":\n'
+        '    from linkscribe_fixture import VALUE\n    assert VALUE == 42\n    print("installed fixture ok")\n')
     shim = tmp_path / 'bin'
     shim.mkdir()
     system_python = shim / 'python3'
     system_python.write_text('#!/usr/bin/env python\nimport os, sys\n'
-                             'with open(os.environ["VENV_LOG"], "a") as log: log.write("venv\\n")\n'
+                             'if sys.argv[1:3] == ["-m", "venv"]:\n'
+                             '    with open(os.environ["VENV_LOG"], "a") as log: log.write("venv\\n")\n'
                              'os.execv(sys.executable, [sys.executable, *sys.argv[1:]])\n')
     # Use the same interpreter as the tests, including its venv support.
     system_python.write_text(system_python.read_text().replace('#!/usr/bin/env python', '#!' + sys.executable))

@@ -179,7 +179,7 @@ retaining the machine's proxy configuration and normal certificate checks.
 
 ## Quick start — Linux (Ubuntu)
 
-Source installation uses `flock` from util-linux to serialize virtual-environment creation and dependency installation with other cooperating launchers. If the lock cannot be acquired within 120 seconds, the source launcher exits without running pip; retry after the other operation finishes. Offline bundles do not use this dependency-installation step.
+Source installation uses `flock` from util-linux to serialize virtual-environment creation and dependency installation with other cooperating launchers. If the lock cannot be acquired within 120 seconds, the source launcher exits without running pip; retry after the other operation finishes. A ready server for this installation is reused without running pip; an occupied port with a different or unverifiable service stops preparation without modifying dependencies. Stop the running server before intentionally applying source dependency changes. Offline bundles do not use this dependency-installation step.
 
 ```bash
 sudo apt update

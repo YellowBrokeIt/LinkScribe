@@ -30,7 +30,7 @@ def installation(tmp_path):
 def installed(root):
     python = root / '.venv/bin/python'
     python.parent.mkdir(parents=True)
-    python.write_text('#!/bin/sh\nprintf "venv:%s\\n" "$*" >> "$COMMAND_LOG"\n')
+    python.write_text('#!/bin/sh\nif [ "$1" = -c ]; then exit 3; fi\nprintf "venv:%s\\n" "$*" >> "$COMMAND_LOG"\n')
     python.chmod(0o755)
 
 
