@@ -31,6 +31,11 @@ RUNTIME = (
     'distribution/linux_bundle.py', 'distribution/prepare_speech.py',
 )
 MANIFEST = 'bundle-manifest.json'
+MAX_ENTRIES = 2048
+MAX_MANIFEST_BYTES = 1024 * 1024
+# Generated bundles have short member names and no large central comments.
+# Bound metadata allocation separately from the potentially large wheel payloads.
+MAX_DIRECTORY_BYTES = 16 * 1024 * 1024
 WHEEL_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.+!-]*\.whl\Z')
 
 
@@ -55,11 +60,16 @@ def build(root, wheelhouse, output):
     wheels = sorted(wheelhouse.iterdir())
     if not wheels or any(not p.is_file() or p.is_symlink() or not WHEEL_NAME.fullmatch(p.name) for p in wheels):
         raise ValueError('Wheelhouse must contain only regular .whl files.')
+    if len(wheels) + len(RUNTIME) + 1 > MAX_ENTRIES:
+        raise ValueError('Wheelhouse contains too many files for a bundle.')
     # Read committed source, not possibly modified working-tree contents.
     source = {name: git(root, 'show', f'{commit}:{name}') for name in RUNTIME}
     files = {name: hashlib.sha256(data).hexdigest() for name, data in source.items()}
     files.update({f'wheels/{p.name}': digest(p) for p in wheels})
     manifest = {'format': 1, 'commit': commit, 'target': target(), 'files': files}
+    manifest_bytes = (json.dumps(manifest, indent=2) + '\n').encode('utf-8')
+    if len(manifest_bytes) > MAX_MANIFEST_BYTES:
+        raise ValueError('Bundle manifest exceeds the size limit.')
     # Exclusive creation: never overwrite an existing artifact.
     with output.open('xb') as stream:
         try:
@@ -78,7 +88,7 @@ def build(root, wheelhouse, output):
                             copied.update(block)
                     if copied.hexdigest() != files[name]:
                         raise ValueError(f'Wheel changed during bundle creation: {wheel.name}')
-                archive.writestr('LinkScribe/' + MANIFEST, json.dumps(manifest, indent=2) + '\n')
+                archive.writestr('LinkScribe/' + MANIFEST, manifest_bytes)
         except BaseException:
             stream.close()
             output.unlink()
@@ -87,7 +97,11 @@ def build(root, wheelhouse, output):
 
 
 def verify(root):
-    manifest = json.loads((root / MANIFEST).read_text(encoding='utf-8'))
+    with (root / MANIFEST).open('rb') as stream:
+        raw_manifest = stream.read(MAX_MANIFEST_BYTES + 1)
+    if len(raw_manifest) > MAX_MANIFEST_BYTES:
+        raise ValueError('Bundle manifest exceeds the size limit.')
+    manifest = json.loads(raw_manifest.decode('utf-8'))
     if manifest.get('format') != 1 or manifest.get('target') != target() or sys.platform != 'linux':
         raise ValueError('Bundle requires its original Linux architecture and Python minor version.')
     if not re.fullmatch(r'[0-9a-f]{40}', manifest.get('commit', '')):
@@ -97,6 +111,8 @@ def verify(root):
     wheels = sorted(wheelhouse.iterdir())
     if wheelhouse.is_symlink() or not wheels or any(not WHEEL_NAME.fullmatch(p.name) for p in wheels):
         raise ValueError('Invalid wheelhouse.')
+    if len(wheels) + len(RUNTIME) + 1 > MAX_ENTRIES:
+        raise ValueError('Wheelhouse contains too many files for a bundle.')
     expected = set(RUNTIME) | {f'wheels/{p.name}' for p in wheels}
     if set(files) != expected:
         raise ValueError('Unexpected or missing bundle files.')
@@ -292,20 +308,53 @@ def _copy_lzma_member(archive, raw, info, output, data_offset):
         raise ValueError(f'Bundle member length or checksum does not match: {info.filename}')
 
 
+def _checked_bundle_zip(raw):
+    """Admit central-directory metadata before ZipFile builds its entry list."""
+    # Use CPython's trailer reader, including ZIP64 and archive comments, and
+    # the same directory location calculation as ZipFile._RealGetContents.
+    end = zipfile._EndRecData(raw)
+    if end is None:
+        raise zipfile.BadZipFile('Missing ZIP central directory')
+    count, size = end[zipfile._ECD_ENTRIES_TOTAL], end[zipfile._ECD_SIZE]
+    start = end[zipfile._ECD_LOCATION] - size
+    if end[zipfile._ECD_SIGNATURE] == zipfile.stringEndArchive64:
+        start -= zipfile.sizeEndCentDir64 + zipfile.sizeEndCentDir64Locator
+    if not 0 < count <= MAX_ENTRIES or not 0 < size <= MAX_DIRECTORY_BYTES or start < 0:
+        raise ValueError('Bundle archive inventory exceeds limits or is invalid.')
+    raw.seek(start)
+    remaining, actual = size, 0
+    while remaining:
+        if actual >= count or remaining < 46:
+            raise ValueError('Bundle archive inventory count or size disagrees.')
+        header = raw.read(46)
+        if len(header) != 46 or header[:4] != b'PK\x01\x02':
+            raise ValueError('Invalid bundle archive inventory header.')
+        variable = sum(struct.unpack_from('<HHH', header, 28))
+        if 46 + variable > remaining:
+            raise ValueError('Invalid bundle archive inventory length.')
+        raw.seek(variable, io.SEEK_CUR)
+        remaining -= 46 + variable
+        actual += 1
+    if actual != count:
+        raise ValueError('Bundle archive inventory count disagrees.')
+    raw.seek(0)
+    return zipfile.ZipFile(raw)
+
+
 def extract(archive_path, destination):
     """Extract a verified dependency bundle into a new directory, never overlaying data."""
     prefix = 'LinkScribe/'
     manifest_name = prefix + MANIFEST
     source = nullcontext(archive_path) if hasattr(archive_path, 'read') else open(archive_path, 'rb')
-    with source as raw, zipfile.ZipFile(raw) as archive:
+    with source as raw, _checked_bundle_zip(raw) as archive:
         entries = archive.infolist()
         names = {entry.filename for entry in entries}
-        if len(entries) != len(names) or manifest_name not in names or len(entries) > 2048:
+        if len(entries) != len(names) or manifest_name not in names or len(entries) > MAX_ENTRIES:
             raise ValueError('Invalid or duplicate bundle archive members.')
         if any(entry.is_dir() or (entry.external_attr >> 16) & 0o170000 not in (0, 0o100000)
                for entry in entries):
             raise ValueError('Non-regular bundle archive member.')
-        if archive.getinfo(manifest_name).file_size > 1024 * 1024:
+        if archive.getinfo(manifest_name).file_size > MAX_MANIFEST_BYTES:
             raise ValueError('Bundle manifest exceeds the size limit.')
         ordered = sorted(entries, key=lambda entry: entry.header_offset)
         boundaries = [entry.header_offset for entry in ordered[1:]] + [archive.start_dir]
