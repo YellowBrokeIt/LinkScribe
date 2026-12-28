@@ -1,7 +1,8 @@
 """Start/reuse this installation's loopback server without opening another app."""
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
+import argparse
 import errno
 import hashlib
 import http.client
@@ -9,11 +10,13 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import socket
 import subprocess
 import sys
 import threading
 import time
+from typing import Callable
 
 HOST = "127.0.0.1"
 PORT = 8765
@@ -22,6 +25,15 @@ MAX_HEALTH_BYTES = 16 * 1024
 
 class LauncherError(RuntimeError):
     pass
+
+
+class LauncherCancelled(LauncherError):
+    pass
+
+
+def _check_cancelled(cancelled: Callable[[], bool] | None) -> None:
+    if cancelled is not None and cancelled():
+        raise LauncherCancelled("LinkScribe startup interrupted.")
 
 
 def installation_id(root: Path) -> str:
@@ -132,7 +144,7 @@ def _stop_owned_child(process: subprocess.Popen) -> None:
 
 
 @contextmanager
-def _startup_lock(root: Path, *, timeout: float):
+def _startup_lock(root: Path, *, timeout: float, cancelled: Callable[[], bool] | None = None):
     """Serialize cooperating launchers; the OS releases the lock on process exit."""
     try:
         handle = (root / ".startup.lock").open("a+b")
@@ -141,6 +153,7 @@ def _startup_lock(root: Path, *, timeout: float):
     with handle:
         deadline = time.monotonic() + timeout
         while True:
+            _check_cancelled(cancelled)
             try:
                 if os.name == "nt":
                     import msvcrt
@@ -162,38 +175,53 @@ def _startup_lock(root: Path, *, timeout: float):
         yield
 
 
-def ensure_server(root: Path, *, port: int = PORT, startup_timeout: float = 30) -> subprocess.Popen | None:
-    """Reuse our instance or start a detached child; never stop another service."""
+def ensure_server(root: Path, *, port: int = PORT, startup_timeout: float = 30,
+                  foreground: bool = False, cancelled: Callable[[], bool] | None = None) -> subprocess.Popen | None:
+    """Reuse our instance or start an owned child; never stop another service."""
     root = root.resolve()
-    with _startup_lock(root, timeout=startup_timeout + 10):
-        return _ensure_server_locked(root, port=port, startup_timeout=startup_timeout)
+    with _startup_lock(root, timeout=startup_timeout + 10, cancelled=cancelled):
+        return _ensure_server_locked(root, port=port, startup_timeout=startup_timeout,
+                                     foreground=foreground, cancelled=cancelled)
 
 
-def _ensure_server_locked(root: Path, *, port: int, startup_timeout: float) -> subprocess.Popen | None:
-    if probe(root, port=port):
+def _ensure_server_locked(root: Path, *, port: int, startup_timeout: float,
+                          foreground: bool = False, cancelled: Callable[[], bool] | None = None) -> subprocess.Popen | None:
+    _check_cancelled(cancelled)
+    existing = probe(root, port=port)
+    _check_cancelled(cancelled)
+    if existing:
         return None
-    try:
-        with (root / "server.log").open("ab") as log:
-            process = subprocess.Popen(
-                [sys.executable, "-m", "uvicorn", "app:app", "--host", HOST, "--port", str(port)],
-                cwd=root, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                start_new_session=os.name != "nt",
-            )
-    except OSError as exc:
-        raise LauncherError("Could not start LinkScribe; check the installation and server.log.") from exc
+    # Keep Linux foreground logs in the caller's terminal/redirected stream,
+    # and keep that child in the caller's process group. Desktop launches
+    # retain their detached child and server.log.
+    log_hint = "server output" if foreground else "server.log"
+    process = None
     ready = False
     try:
+        try:
+            with (nullcontext(None) if foreground else (root / "server.log").open("ab")) as log:
+                _check_cancelled(cancelled)
+                process = subprocess.Popen(
+                    [sys.executable, "-m", "uvicorn", "app:app", "--host", HOST, "--port", str(port)],
+                    cwd=root, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                    start_new_session=os.name != "nt" and not foreground,
+                )
+        except OSError as exc:
+            raise LauncherError(f"Could not start LinkScribe; check the installation and {log_hint}.") from exc
         deadline = time.monotonic() + startup_timeout
         while time.monotonic() < deadline:
+            _check_cancelled(cancelled)
             if process.poll() is not None:
-                raise LauncherError(f"LinkScribe exited with code {process.returncode}; see server.log.")
-            if probe(root, port=port, timeout=min(10, max(0.1, deadline - time.monotonic()))):
+                raise LauncherError(f"LinkScribe exited with code {process.returncode}; see {log_hint}.")
+            healthy = probe(root, port=port, timeout=min(10, max(0.1, deadline - time.monotonic())))
+            _check_cancelled(cancelled)
+            if healthy:
                 ready = True
                 return process
             time.sleep(0.25)
-        raise LauncherError("LinkScribe did not become healthy; see server.log.")
+        raise LauncherError(f"LinkScribe did not become healthy; see {log_hint}.")
     finally:
-        if not ready:
+        if process is not None and not ready:
             # Only the child created above is ours to terminate, even if a
             # concurrent launcher or unrelated service acquired the port.
             _stop_owned_child(process)
@@ -257,5 +285,60 @@ def main(*, foreground: bool = False) -> int:
     return 0
 
 
+def linux_foreground(root: Path, *, port: int = PORT) -> int:
+    """Run the Linux shell entry point without opening a browser.
+
+    Record termination requests rather than throwing from a signal handler
+    during Popen. The owning scope can then reap a child even when startup is
+    interrupted. A reused server is never ours to terminate.
+    """
+    requested = None
+
+    def request_stop(signum, _frame):
+        nonlocal requested
+        if requested is None:
+            requested = signum
+
+    def cancelled():
+        return requested is not None
+
+    previous = {sig: signal.signal(sig, request_stop) for sig in (signal.SIGINT, signal.SIGTERM)}
+    child = None
+    try:
+        try:
+            child = ensure_server(root, port=port, foreground=True, cancelled=cancelled)
+            _check_cancelled(cancelled)
+        except LauncherError as exc:
+            if requested is not None:
+                return 128 + requested
+            print(str(exc), file=sys.stderr, flush=True)
+            return 1
+        print(f"LinkScribe is ready at http://{HOST}:{port}", flush=True)
+        if child is None:
+            print("Reusing the existing server; this launcher will not stop it.", flush=True)
+            return 0
+        print("Press Ctrl+C to stop this LinkScribe server.", flush=True)
+        while requested is None:
+            try:
+                status = child.wait(timeout=0.25)
+            except subprocess.TimeoutExpired:
+                continue
+            return (status if status >= 0 else 128 - status) if requested is None else 128 + requested
+        return 128 + requested
+    finally:
+        try:
+            if child is not None:
+                _stop_owned_child(child)
+        finally:
+            for sig, handler in previous.items():
+                signal.signal(sig, handler)
+
+
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--foreground-no-browser", action="store_true",
+                        help="Run the owned Linux foreground server without opening a browser")
+    args = parser.parse_args()
+    if args.foreground_no_browser:
+        raise SystemExit(linux_foreground(Path(__file__).resolve().parent))
     raise SystemExit(main(foreground=sys.platform == "win32"))

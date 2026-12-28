@@ -1,0 +1,37 @@
+{
+  "checks": [
+    {
+      "run": 1,
+      "health": true,
+      "homepage": true,
+      "greek_search": true,
+      "export": true,
+      "backup_zip": true,
+      "foreground_reuse": true
+    },
+    {
+      "run": 2,
+      "health": true,
+      "homepage": true,
+      "greek_search": true,
+      "export": true,
+      "backup_zip": true,
+      "foreground_reuse": true
+    }
+  ],
+  "metrics": [
+    {
+      "startup_seconds": 3.188,
+      "observed_combined_rss_bytes": 234139648,
+      "process_count": 2
+    },
+    {
+      "startup_seconds": 2.881,
+      "observed_combined_rss_bytes": 219381760,
+      "process_count": 2
+    }
+  ],
+  "same_record_and_export_across_restart": true,
+  "text_sha256": "a3f656cb374a20ca85a96e5e8cdca1e28d0f02b224ab0ec114222feaebabcd9a",
+  "scope": "Historical 4fd493d application, current exact runtime_check, candidate launcher/scripts; installed-interpreter fixture; seeded Greek record, no native/model inference or real dependency bundle"
+}

@@ -39,7 +39,7 @@ def run_script(installation, name):
     return subprocess.run(['bash', str(root / name)], cwd=root.parent, env=env, capture_output=True, text=True, timeout=10)
 
 
-@pytest.mark.parametrize('name,expected', [('start_linux.sh', 'venv:-m uvicorn app:app --host 127.0.0.1 --port 8765'), ('launch.sh', 'venv:desktop_launcher.py')])
+@pytest.mark.parametrize('name,expected', [('start_linux.sh', 'venv:desktop_launcher.py --foreground-no-browser'), ('launch.sh', 'venv:desktop_launcher.py')])
 def test_installed_bundle_never_invokes_pip(installation, name, expected):
     root, log, _ = installation
     (root / 'bundle-manifest.json').write_text('{}')
@@ -68,7 +68,7 @@ def test_source_checkout_start_preserves_existing_install_behavior(installation)
     root, log, _ = installation
     installed(root)
     assert run_script(installation, 'start_linux.sh').returncode == 0
-    assert log.read_text().splitlines() == ['venv:-m pip install -r requirements.txt', 'venv:-m uvicorn app:app --host 127.0.0.1 --port 8765']
+    assert log.read_text().splitlines() == ['venv:-m pip install -r requirements.txt', 'venv:desktop_launcher.py --foreground-no-browser']
 
 
 def test_source_checkout_missing_environment_keeps_original_guidance(installation):

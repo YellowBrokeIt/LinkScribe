@@ -13,5 +13,4 @@ else
   fi
   .venv/bin/python -m pip install -r requirements.txt
 fi
-printf '\nOpen http://127.0.0.1:8765 in your browser.\n'
-exec .venv/bin/python -m uvicorn app:app --host 127.0.0.1 --port 8765
+exec .venv/bin/python desktop_launcher.py --foreground-no-browser

@@ -146,7 +146,11 @@ bash launch.sh
 
 The installer refuses to overwrite a prior environment. An installed bundle can
 also run in the foreground with `bash start_linux.sh`; neither launcher
-reinstalls dependencies for a bundle. Use a new directory for a new bundle and
+reinstalls dependencies for a bundle. Both Linux entry points coordinate startup
+and check the installation identity before starting the application. The foreground
+entry point keeps server output in the terminal and opens no browser. If the same
+installation is already healthy, it reports reuse and exits successfully without
+stopping the existing server. Use a new directory for a new bundle and
 the application backup/export tools for your library; do not overwrite existing
 data. The checksum detects corruption, not authenticity: obtain both files and
 the extractor from a trusted source.
