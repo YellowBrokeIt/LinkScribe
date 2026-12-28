@@ -2477,9 +2477,21 @@ def batch_status(batch_id: str):
     ] + [item["id"] for item in failed_candidates])
     # The warning reader includes an entry (even []) for every saved ID.
     failed_sources = [item["source"] for item in failed_candidates if item["id"] not in warnings]
+    # Subtitle availability is revision-specific. A completed worker can still
+    # hold pre-edit export notes; the library may have repaired those subtitles
+    # or invalidated their translations. Keep unrelated live-only diagnostics
+    # (including a cleanup warning that failed to persist) and the journal notice.
+    availability_notes = {
+        f"{prefix}.srt / {prefix}.vtt unavailable: {library.SUBTITLE_NUL_MESSAGE}"
+        for prefix in ("transcript", "translation_en", "translation_el")
+    }
     for child in children:
+        saved_warnings = warnings.get(child["library_id"])
+        if child["status"] == "done" and saved_warnings is not None:
+            child["warnings"] = [note for note in child["warnings"]
+                                 if note not in availability_notes or note in saved_warnings]
         child["warnings"] = list(dict.fromkeys(
-            child["warnings"] + warnings.get(child["library_id"], [])))
+            child["warnings"] + (saved_warnings or [])))
     return {"id": batch_id, "status": status, "stage": stage,
             "total": len(children),
             "completed": sum(child["status"] in {"done", "error"} for child in children),
