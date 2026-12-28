@@ -1350,8 +1350,18 @@
  $("editor-next").addEventListener("click",()=>{if(editing&&(editorPage+1)*perPage<editing.segments.length){editorPage++;showEditorPage();}});
  $("editor-close").addEventListener("click",()=>{if(editorDirty&&!confirm("Discard your unsaved edits?"))return;editorSession++;$("editor").hidden=true;editing=null;editorDirty=false;});
  function snapshotEnhancementSource(record){
-   return {title:record.title,language:record.language,method:record.method,
+   const retainedOutputs={};
+   for(const [kind,value] of Object.entries(record.translations||{}))retainedOutputs[kind]=enhancementValueKey(value);
+   if(record.summary&&Object.keys(record.summary).length)retainedOutputs.summary=enhancementValueKey(record.summary);
+   if(record.highlights)retainedOutputs.highlights=enhancementValueKey(record.highlights);
+   return {title:record.title,language:record.language,method:record.method,retainedOutputs,
      segments:record.segments.map(s=>({start:s.start,end:s.end,text:s.text,speaker:s.speaker||""}))};
+ }
+ function enhancementValueKey(value){
+   // JSON object member order is not meaningful. Array order and all values
+   // (including original Unicode text and source metadata) are meaningful.
+   return JSON.stringify(value,(_key,item)=>item&&typeof item==="object"&&!Array.isArray(item)?
+     Object.fromEntries(Object.keys(item).sort().map(key=>[key,item[key]])):item);
  }
  function verifyEnhancementResponse(saved,id,expected,kind,source){
    if(saved?.id!==id)throw Error("Saved transcript identity could not be confirmed. Reload before retrying.");
@@ -1368,6 +1378,14 @@
    // output before adopting its revision, not just the requested target.
    try{verifySavedRecord(saved,id);}catch(e){
      throw Error(e.message+" Reload the saved transcript before retrying.");
+   }
+   // Each server operation changes only its own output. A structurally
+   // valid receipt must not silently erase or replace other saved work.
+   for(const [other,key] of Object.entries(source.retainedOutputs)){
+     if(other===kind)continue;
+     const value=other==="summary"?saved.summary:other==="highlights"?saved.highlights:saved.translations?.[other];
+     if(enhancementValueKey(value)!==key)
+       throw Error("Previously saved output could not be confirmed. Reload the saved transcript before retrying.");
    }
    const output=kind==="highlights"?saved.highlights:kind==="summary"?saved.summary:saved.translations?.[kind];
    // Check the returned target exists and can be associated with the source.

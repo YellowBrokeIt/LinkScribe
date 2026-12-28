@@ -1,13 +1,13 @@
 // Run with node tests/test_library_response_identity.mjs
 import {readFileSync} from "node:fs";
-function make(html, kind, replies){
+function make(html, kind, replies, initial={}){
   const cut=(a,b)=>{const s=html.indexOf(a),e=html.indexOf(b,s);if(s<0||e<0)throw Error("Missing production function");return html.slice(s,e);};
-  return new Function("kind","replies",`
+  return new Function("kind","replies","initial",`
     const nodes=new Map(),handlers={},errors=[],summaries=[],calls=[],downloads=[],highlightViews=[];
     function $(id){if(!nodes.has(id))nodes.set(id,{hidden:false,textContent:"",value:"",appendChild(n){this.textContent+=n.textContent||"";},replaceChildren(){this.textContent="";},scrollIntoView(){},addEventListener(e,fn){handlers[id]=fn;}});return nodes.get(id);}
     const document={createElement(){return {textContent:""};}};
     const original={id:"expected",title:"Original",language:"en",method:"whisper",updated_at:1,segments:[{start:0,end:1,text:"Original"}],translations:{},summary:null,highlights:null};
-    let editing={...original},resultJob=null,editorLastSave=null,editorSavedSource=null,editorSession=1,editorRevision=0,editorPage=0,perPage=20,editorDirty=false,editorSaving=false,editorGenerating=false,editorHighlighting=false,tab="upload";
+    let editing={...original,...initial},resultJob=null,editorLastSave=null,editorSavedSource=null,editorSession=1,editorRevision=0,editorPage=0,perPage=20,editorDirty=false,editorSaving=false,editorGenerating=false,editorHighlighting=false,tab="upload";
     function confirm(){return true;} function rememberEditorSource(){} function hasAudioReviewRegion(){return true;} function jumpEditorReview(){} function jumpEditorSource(){}
     function updateEditorGenerationControls(){} function editorNeedsSavedRefresh(){return !!editorLastSave?.pending;}
     function showEditorPage(){} function renderDownloads(root,path,record){downloads.push({path,record});} function renderWarnings(){} function renderEditorWarnings(){}
@@ -30,7 +30,7 @@ function make(html, kind, replies){
       }catch(e){threw=true;errors.push(e.message);}
       return {id:editing?.id,title:editing?.title,revision:editing?.updated_at,pending:!!editorLastSave?.pending,errors,summaries,calls,downloads,highlightViews,recovered,threw,notes:$("result-actions").textContent,message:$("editor-message").textContent,result:resultJob?.library_id};
     }};
-    `)(kind,replies);
+    `)(kind,replies,initial);
 }
 async function run(html){
  const results=[];
@@ -102,6 +102,29 @@ async function run(html){
    }
    const x=await make(html,kind,[source]).run();
    results.push({kind:"whole enhancement receipt "+kind,name:"valid saved highlight view refreshed",pass:x.revision===2&&!x.threw&&x.errors.length===0&&x.highlightViews.length===1&&x.highlightViews[0]?.excerpts[0].text==="Original",...x});
+ }
+ // A successful single-output mutation cannot silently erase or change any
+ // previously saved non-target output, even when the new record is valid.
+ for(const kind of ["highlights","generate","el","summary"]){
+   const target=kind==="generate"?"en":kind;
+   const initial={summary:source.summary,highlights:source.highlights,translations:{...source.translations}};
+   if(target==="summary")initial.summary=null;
+   else if(target==="highlights")initial.highlights=null;
+   else delete initial.translations[target];
+   for(const other of ["en","el","summary","highlights"].filter(value=>value!==target)){
+     for(const mode of ["missing","changed"]){
+       const reply=JSON.parse(JSON.stringify(source));
+       if(other==="summary")reply.summary=mode==="missing"?null:{...reply.summary,summary:"Different draft."};
+       else if(other==="highlights")reply.highlights=mode==="missing"?null:{...reply.highlights,warnings:["Different warning."]};
+       else if(mode==="missing")delete reply.translations[other];
+       else reply.translations[other][0].text="Different / Άλλο";
+       const x=await make(html,kind,[reply],initial).run();
+       results.push({kind:"retained output "+target,name:mode+" "+other,pass:x.revision===1&&!x.threw&&x.downloads.length===0&&x.highlightViews.length===0&&x.message.includes("Reload the saved transcript before retrying"),...x});
+     }
+   }
+   const reordered=JSON.parse(JSON.stringify(source,(_key,value)=>value&&typeof value==="object"&&!Array.isArray(value)?Object.fromEntries(Object.entries(value).reverse()):value));
+   const x=await make(html,kind,[reordered],initial).run();
+   results.push({kind:"retained output "+target,name:"preserved with reordered object members",pass:x.revision===2&&!x.threw&&/saved/i.test(x.message),...x});
  }
  // The API contract retains legacy text values, including empty strings.
  for(const kind of ["generate","el"]){
