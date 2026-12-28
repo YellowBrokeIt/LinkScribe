@@ -1,0 +1,159 @@
+{
+  "source_artifact": {
+    "id": 17728649153,
+    "commit": "4fd493d84dce8eeb241f908f851e5e0c1633604e",
+    "inner_zip_sha256": "ee019cb9723c613602d874abf0cc22070a06dda9f48338a08907cfda88cdf1cc",
+    "entries": 4107,
+    "manifest_hash_matched": true
+  },
+  "frontend_parent": "a45eed9c8b1a4faa1215061a078c209fc2f1164f",
+  "frontend_candidate": "12b8ea036779ad89bf109e698ea72de1398fa610",
+  "source_slices": [
+    {
+      "boundary": "addDownload to jumpEditorReview",
+      "utf16_length": 4656,
+      "fnv1a32": "b0656e55",
+      "both": true
+    },
+    {
+      "boundary": "sourceTime to rememberEditorSource",
+      "utf16_length": 8695,
+      "fnv1a32": "45a9ad9a",
+      "both": true
+    },
+    {
+      "boundary": "verifySavedRecord to trackJob",
+      "parent": {
+        "utf16_length": 6926,
+        "fnv1a32": "f6fc406c"
+      },
+      "candidate": {
+        "utf16_length": 7898,
+        "fnv1a32": "fe024df4"
+      }
+    }
+  ],
+  "historical_backend_function_matches": [
+    {
+      "name": "_apply_library_edit",
+      "length": 3337,
+      "fnv1a32": "544c2c07"
+    },
+    {
+      "name": "job_status",
+      "length": 745,
+      "fnv1a32": "c420c490"
+    },
+    {
+      "name": "get_library_item",
+      "length": 243,
+      "fnv1a32": "38babfeb"
+    },
+    {
+      "name": "_complete_job",
+      "length": 969,
+      "fnv1a32": "86ca19d3"
+    },
+    {
+      "name": "library_download",
+      "length": 437,
+      "fnv1a32": "84a714fe"
+    }
+  ],
+  "historical_selected_tests": {
+    "command": "PYTHONPATH=. python -m pytest -q tests/test_library_edit_conflicts.py tests/test_library_title_only_edit.py tests/test_library_batch_edit_identity.py tests/test_library_unicode_search.py tests/test_library_greek_tonos_search.py tests/test_library_translation_search.py tests/test_restored_library_edits.py tests/test_backup_validation.py tests/test_streamed_backup.py tests/test_batch_archive_snapshot.py tests/test_batch_saved_record_recovery.py",
+    "stdout": "254 passed, 2 skipped in 7.67s",
+    "skip_reason": "Exact retained native artifact not supplied"
+  },
+  "historical_full_browser_attempt": {
+    "command": "PYTHONPATH=. python tests/smoke_browser.py --asr stub --browser-executable /usr/bin/chromium --output /mnt/data/ls-historical/browser-qa",
+    "result": "fail",
+    "counts": {
+      "fail": 36,
+      "pass": 2
+    },
+    "first_error": "Page.goto: net::ERR_BLOCKED_BY_ADMINISTRATOR at http://127.0.0.1:8765/",
+    "passed": [
+      "actual_origin_guard",
+      "no_uncaught_javascript_errors"
+    ],
+    "asr_executed_successfully": false,
+    "report_sha256": "49517a4508c45e887d5eb8365c920ed3cf53f4ab9d10c8d47450fdfc12bac0ad"
+  },
+  "dom_scope": "real SQLite/API snapshots + isolated production Chromium DOM; no browser HTTP or inference",
+  "browser": "144.0.7559.96",
+  "fixture_api_verified": true,
+  "parent": {
+    "renderer_sha256": "1b2fe9ddec3d4e016c525f4968f7ebc9c67210abf27fca5941d1cbf90fa4fefa",
+    "checks": [
+      {
+        "name": "unchanged_saved_outputs",
+        "pass": true
+      },
+      {
+        "name": "real_committed_source_edit",
+        "pass": false,
+        "error": ""
+      },
+      {
+        "name": "supplied_record_no_extra_get",
+        "pass": false,
+        "error": ""
+      },
+      {
+        "name": "new_warning_projection",
+        "pass": false,
+        "error": ""
+      },
+      {
+        "name": "invalid_detail_keeps_receipt",
+        "pass": true
+      },
+      {
+        "name": "older_read_cannot_replace_newer",
+        "pass": false,
+        "error": ""
+      }
+    ],
+    "page_errors": [],
+    "pass": false
+  },
+  "candidate": {
+    "renderer_sha256": "6a7fd3b3d7147ff1c964672ebf05cfd2d32078e24b34d9b112191c32acd62b12",
+    "checks": [
+      {
+        "name": "unchanged_saved_outputs",
+        "pass": true
+      },
+      {
+        "name": "real_committed_source_edit",
+        "pass": true
+      },
+      {
+        "name": "supplied_record_no_extra_get",
+        "pass": true
+      },
+      {
+        "name": "new_warning_projection",
+        "pass": true
+      },
+      {
+        "name": "invalid_detail_keeps_receipt",
+        "pass": true
+      },
+      {
+        "name": "older_read_cannot_replace_newer",
+        "pass": true
+      }
+    ],
+    "page_errors": [],
+    "pass": true
+  },
+  "limitations": [
+    "Historical archive backend, not exact full cumulative backend; backend function slice length/checksum checks do not certify all dependencies.",
+    "Three manually transferred renderer slices matched connector-retrieved production source lengths and FNV checksums; not a reconstructed exact full HTML page.",
+    "Real ASGI TestClient requests and SQLite edit/exports, isolated Chromium DOM with fixture transport, not networked browser QA.",
+    "Synthetic warning change and out-of-order transport are controls, not naturally observed production incidents.",
+    "Native transcription/provider/language/whole-machine gates remain open."
+  ]
+}
