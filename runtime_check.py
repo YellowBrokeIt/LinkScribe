@@ -54,8 +54,9 @@ def _runtime_selection() -> tuple[dict[str, Any], str | None]:
         executable = shutil.which(name)
         if executable is None:
             continue
-        # Pin relative PATH entries before the version check and downstream use.
-        executable = os.path.abspath(executable)
+        # Resolve relative PATH entries and symlink aliases before probing,
+        # so a later alias switch cannot select an unchecked runtime.
+        executable = os.path.realpath(executable)
         version = _version_output(name, executable)
         detected[name] = ".".join(map(str, version)) if version is not None else "unreadable version"
         supported = (version is not None and
