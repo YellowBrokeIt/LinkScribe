@@ -184,6 +184,30 @@ def ensure_server(root: Path, *, port: int = PORT, startup_timeout: float = 30,
                                      foreground=foreground, cancelled=cancelled)
 
 
+# Linux delivers SIGTERM when the creating launcher dies, including SIGKILL.
+# Set this in the child before importing the server, not in a preexec_fn in
+# the possibly threaded parent. The parent PID check closes the race where
+# the launcher has already died before the child can arm the kernel signal.
+_LINUX_FOREGROUND_BOOTSTRAP = """
+import ctypes, os, signal, sys
+parent = int(sys.argv[1])
+libc = ctypes.CDLL(None, use_errno=True)
+if libc.prctl(1, ctypes.c_ulong(signal.SIGTERM), ctypes.c_ulong(0),
+              ctypes.c_ulong(0), ctypes.c_ulong(0)) != 0:
+    raise OSError(ctypes.get_errno(), "Could not arm Linux parent-death signal")
+if os.getppid() != parent:
+    sys.exit(128 + signal.SIGTERM)
+os.execv(sys.executable, [sys.executable, *sys.argv[2:]])
+"""
+
+
+def _server_command(port: int, *, foreground: bool) -> list[str]:
+    command = [sys.executable, "-m", "uvicorn", "app:app", "--host", HOST, "--port", str(port)]
+    if foreground and sys.platform == "linux":
+        return [sys.executable, "-c", _LINUX_FOREGROUND_BOOTSTRAP, str(os.getpid()), *command[1:]]
+    return command
+
+
 def _ensure_server_locked(root: Path, *, port: int, startup_timeout: float,
                           foreground: bool = False, cancelled: Callable[[], bool] | None = None) -> subprocess.Popen | None:
     _check_cancelled(cancelled)
@@ -202,7 +226,7 @@ def _ensure_server_locked(root: Path, *, port: int, startup_timeout: float,
             with (nullcontext(None) if foreground else (root / "server.log").open("ab")) as log:
                 _check_cancelled(cancelled)
                 process = subprocess.Popen(
-                    [sys.executable, "-m", "uvicorn", "app:app", "--host", HOST, "--port", str(port)],
+                    _server_command(port, foreground=foreground),
                     cwd=root, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                     start_new_session=os.name != "nt" and not foreground,
                 )
