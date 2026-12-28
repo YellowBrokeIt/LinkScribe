@@ -179,9 +179,11 @@ retaining the machine's proxy configuration and normal certificate checks.
 
 ## Quick start — Linux (Ubuntu)
 
+Source installation uses `flock` from util-linux to serialize virtual-environment creation and dependency installation with other cooperating launchers. If the lock cannot be acquired within 120 seconds, the source launcher exits without running pip; retry after the other operation finishes. Offline bundles do not use this dependency-installation step.
+
 ```bash
 sudo apt update
-sudo apt install -y git python3 python3-venv python3-pip ffmpeg
+sudo apt install -y git python3 python3-venv python3-pip ffmpeg util-linux
 git clone https://github.com/YellowBrokeIt/LinkScribe.git
 cd LinkScribe
 bash start_linux.sh
