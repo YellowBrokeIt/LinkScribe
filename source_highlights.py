@@ -91,6 +91,12 @@ _REMAINING_OPENINGS = {tuple(_normalize(word) for word in phrase.split()) for ph
     "the other", "the remaining", "ο άλλος", "η άλλη", "το άλλο", "οι άλλοι", "οι άλλες", "τα άλλα",
     "ο υπόλοιπος", "η υπόλοιπη", "το υπόλοιπο", "οι υπόλοιποι", "οι υπόλοιπες", "τα υπόλοιπα",
 )}
+# Greek also commonly omits the article in additive count contrasts
+# ("Άλλοι τρεις..."); English uses "another three". These openings
+# depend on a preceding count, but an ordinary new topic does not.
+_BARE_REMAINING_OPENINGS = {_normalize(word) for word in (
+    "another άλλοι άλλες άλλα υπόλοιποι υπόλοιπες υπόλοιπα"
+).split()}
 _FINAL_CUES = {_normalize(word) for word in _FINAL_CUES}
 
 
@@ -173,6 +179,9 @@ def _depends_on_previous(segments, first: int, last: int) -> bool:
     remaining_count = (len(beginning) >= 3
                        and tuple(beginning[:2]) in _REMAINING_OPENINGS
                        and (beginning[2] in _COUNT_WORDS or beginning[2].isdecimal()))
+    remaining_count |= (len(beginning) >= 2
+                        and beginning[0] in _BARE_REMAINING_OPENINGS
+                        and (beginning[1] in _COUNT_WORDS or beginning[1].isdecimal()))
     # Explicit self-corrections are dependencies too, even when the verb is
     # inflected or the opening is split across adjacent source cues. Keep
     # this narrow: ordinary document editing is not a discourse correction.
