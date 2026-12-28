@@ -3,7 +3,7 @@ import {readFileSync} from "node:fs";
 function make(html, kind, replies){
   const cut=(a,b)=>{const s=html.indexOf(a),e=html.indexOf(b,s);if(s<0||e<0)throw Error("Missing production function");return html.slice(s,e);};
   return new Function("kind","replies",`
-    const nodes=new Map(),handlers={},errors=[],summaries=[],calls=[],downloads=[];
+    const nodes=new Map(),handlers={},errors=[],summaries=[],calls=[],downloads=[],highlightViews=[];
     function $(id){if(!nodes.has(id))nodes.set(id,{hidden:false,textContent:"",value:"",appendChild(n){this.textContent+=n.textContent||"";},replaceChildren(){this.textContent="";},scrollIntoView(){},addEventListener(e,fn){handlers[id]=fn;}});return nodes.get(id);}
     const document={createElement(){return {textContent:""};}};
     const original={id:"expected",title:"Original",language:"en",method:"whisper",updated_at:1,segments:[{start:0,end:1,text:"Original"}],translations:{},summary:null,highlights:null};
@@ -11,12 +11,12 @@ function make(html, kind, replies){
     function confirm(){return true;} function rememberEditorSource(){} function hasAudioReviewRegion(){return true;} function jumpEditorReview(){} function jumpEditorSource(){}
     function updateEditorGenerationControls(){} function editorNeedsSavedRefresh(){return !!editorLastSave?.pending;}
     function showEditorPage(){} function renderDownloads(root,path,record){downloads.push({path,record});} function renderWarnings(){} function renderEditorWarnings(){}
-    function renderSummary(root,value){if(value)summaries.push(value);} function renderHighlights(){} function renderEditorSummary(){} function renderEditorTranslations(){} function addButton(){}
+    function renderSummary(root,value){if(value)summaries.push(value);} function renderHighlights(root,value){if(root===$("editor-highlights-result"))highlightViews.push(value);} function renderEditorSummary(){} function renderEditorTranslations(){} function addButton(){}
     function showStatus(title,detail){errors.push(detail);} function editorValidationMessage(){return "";}
     function loadLibrary(){} function refreshBatchAfterLibraryChange(){}
     async function readStatus(path){calls.push(["GET",path]);if(!replies.length)throw Error("Unexpected read");return replies.shift();}
     async function api(path,opts){calls.push([opts.method,path]);if(!replies.length)throw Error("Unexpected request");return replies.shift();}
-    `+cut(html.includes(" function verifySavedRecord(")?" function verifySavedRecord(":" async function showResults("," async function trackJob(")+cut(" async function openEditor("," $(\"editor-prev\").addEventListener")+cut(html.includes(" function snapshotEnhancementSource(")?" function snapshotEnhancementSource(":" $(\"editor-highlights\").addEventListener"," $(\"editor-delete\").addEventListener")+`
+    `+cut(" function highlightSourceMatches("," function renderHighlights(")+cut(" function renderEditorHighlights("," function rememberEditorSource(")+cut(html.includes(" function verifySavedRecord(")?" function verifySavedRecord(":" async function showResults("," async function trackJob(")+cut(" async function openEditor("," $(\"editor-prev\").addEventListener")+cut(html.includes(" function snapshotEnhancementSource(")?" function snapshotEnhancementSource(":" $(\"editor-highlights\").addEventListener"," $(\"editor-delete\").addEventListener")+`
     return {async run(){
       let threw=false,recovered=null;
       if(kind==="open-dirty"){editorDirty=true;editing.title="Unsaved edits";}
@@ -28,7 +28,7 @@ function make(html, kind, replies){
         else if(kind==="save"||kind==="save-retry"){await handlers["editor-save"]();if(kind==="save-retry")await handlers["editor-save"]();}
         else await handlers[kind==="highlights"?"editor-highlights":kind==="summary"?"editor-generate-summary":kind==="el"?"editor-generate-el":"editor-generate-en"]();
       }catch(e){threw=true;errors.push(e.message);}
-      return {id:editing?.id,title:editing?.title,revision:editing?.updated_at,pending:!!editorLastSave?.pending,errors,summaries,calls,downloads,recovered,threw,notes:$("result-actions").textContent,message:$("editor-message").textContent,result:resultJob?.library_id};
+      return {id:editing?.id,title:editing?.title,revision:editing?.updated_at,pending:!!editorLastSave?.pending,errors,summaries,calls,downloads,highlightViews,recovered,threw,notes:$("result-actions").textContent,message:$("editor-message").textContent,result:resultJob?.library_id};
     }};
     `)(kind,replies);
 }
@@ -85,6 +85,23 @@ async function run(html){
        x.revision===1&&x.title==="Original"&&!x.threw&&/Reload the saved transcript before retrying/.test(x.message);
      results.push({kind:"enhancement "+target,name,pass,...x});
    }
+ }
+ // Every enhancement response adopts a complete record, including non-target
+ // outputs. A bad optional field must not replace the current saved revision.
+ for(const kind of ["highlights","generate","el","summary"]){
+   for(const [name,reply] of [
+     ["malformed summary chapter",{...source,summary:{...source.summary,chapters:[null]}}],
+     ["malformed summary point",{...source,summary:{...source.summary,key_points:[42]}}],
+     ["malformed translation text",{...source,translations:{...source.translations,en:[{start:0,end:1,text:null}]}}],
+     ["unsupported translation target",{...source,translations:{...source.translations,fr:source.translations.en}}],
+     ["misbound highlight text",{...source,highlights:{...source.highlights,excerpts:[{...source.highlights.excerpts[0],text:"Άλλο κείμενο"}]}}],
+     ["malformed highlight warnings",{...source,highlights:{...source.highlights,warnings:42}}]
+   ]){
+     const x=await make(html,kind,[reply]).run();
+     results.push({kind:"whole enhancement receipt "+kind,name,pass:x.revision===1&&x.title==="Original"&&!x.threw&&x.downloads.length===0&&x.highlightViews.length===0&&x.message.includes("Reload the saved transcript before retrying"),...x});
+   }
+   const x=await make(html,kind,[source]).run();
+   results.push({kind:"whole enhancement receipt "+kind,name:"valid saved highlight view refreshed",pass:x.revision===2&&!x.threw&&x.errors.length===0&&x.highlightViews.length===1&&x.highlightViews[0]?.excerpts[0].text==="Original",...x});
  }
  // The API contract retains legacy text values, including empty strings.
  for(const kind of ["generate","el"]){

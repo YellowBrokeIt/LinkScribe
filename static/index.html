@@ -1364,7 +1364,11 @@
         return returned&&returned.start===s.start&&returned.end===s.end&&returned.text===s.text&&
           (returned.speaker||"")===s.speaker;
       }))throw Error("The returned output does not match the requested source. Reload the saved transcript before retrying.");
-   if(kind==="highlights")verifySavedRecord(saved,id);
+   // A successful enhancement returns the entire saved record. Validate every
+   // output before adopting its revision, not just the requested target.
+   try{verifySavedRecord(saved,id);}catch(e){
+     throw Error(e.message+" Reload the saved transcript before retrying.");
+   }
    const output=kind==="highlights"?saved.highlights:kind==="summary"?saved.summary:saved.translations?.[kind];
    // Check the returned target exists and can be associated with the source.
    // Legacy text may be empty; the server remains the full schema validator.
@@ -1435,6 +1439,7 @@
        renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{summary:!!saved.summary,translation:Object.keys(saved.translations||{}),highlights:!!saved.highlights});
        renderEditorWarnings(saved);
        renderEditorSummary(saved);
+       renderEditorHighlights(saved);
      }catch(e){if(editing?.id===id&&session===editorSession)$("editor-message").textContent="Local output not created: "+e.message;}
      finally{editorGenerating=false;$("editor-save").disabled=editorSaving;$("editor-highlights").disabled=editorDirty||editorSaving||editorHighlighting;updateEditorGenerationControls();}
    });
