@@ -111,18 +111,34 @@ def create(batch_id: str, items: list[dict[str, str]], options: dict[str, Any],
 
 
 def has_saved_standalone_receipt(identifier: str) -> bool:
-    """Require both a committed transcript and an admitted non-batch receipt."""
+    """Require one unambiguous admitted standalone receipt and saved transcript."""
     with _db() as conn:
         library._submission_table(conn)
-        return bool(conn.execute("""SELECT EXISTS(
-            SELECT 1 FROM submission_receipts r JOIN transcripts t ON t.id=r.job_id
-            WHERE r.job_id=? AND r.kind IN ('upload','link')
-              AND typeof(r.request_key)='text' AND length(CAST(r.request_key AS BLOB))=32
-              AND r.request_key NOT GLOB '*[^a-f0-9]*'
+        encoding = conn.execute("PRAGMA encoding").fetchone()[0]
+        # Count every matching receipt, including damaged or conflicting ones.
+        # Do not let an individually valid row authorize destructive cleanup
+        # when ownership of this job ID is ambiguous.
+        rows = conn.execute("""SELECT CAST(r.request_key AS BLOB) AS request_key,
+                   typeof(r.request_key) AS key_type, CAST(r.kind AS BLOB) AS kind,
+                   typeof(r.kind) AS kind_type
+            FROM submission_receipts r JOIN transcripts t ON t.id=r.job_id
+            WHERE r.job_id=?
               AND NOT EXISTS (SELECT 1 FROM batch_queue_items b WHERE b.job_id=r.job_id)
-              AND NOT EXISTS (SELECT 1 FROM submission_receipts b
-                              WHERE b.job_id=r.job_id AND b.kind='batch'))""",
-                                 (identifier,)).fetchone()[0])
+            LIMIT 2""", (identifier,)).fetchall()
+        if len(rows) != 1:
+            return False
+        row = rows[0]
+        if row["key_type"] != "text" or row["kind_type"] != "text":
+            return False
+        try:
+            # SQLite GLOB and length(TEXT) stop at embedded NUL. The raw
+            # byte length also depends on the database's declared encoding.
+            key = row["request_key"].decode(encoding, errors="strict")
+            kind = row["kind"].decode(encoding, errors="strict")
+        except UnicodeError:
+            return False
+        return (kind in {"upload", "link"} and len(key) == 32
+                and all(char in "0123456789abcdef" for char in key))
 
 
 def mark_batch(batch_id: str, status: str) -> None:
