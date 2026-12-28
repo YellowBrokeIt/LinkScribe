@@ -733,7 +733,7 @@
  }
  function updateEditorGenerationControls(){
    for(const kind of ["en","el","summary"]){
-     const exists=kind==="summary"?!!editing?.summary:!!editing?.translations?.[kind];
+     const exists=kind==="summary"?Object.keys(editing?.summary||{}).length>0:!!editing?.translations?.[kind];
      const button=$("editor-generate-"+kind);
      button.disabled=!editing||editorDirty||editorSaving||editorGenerating||editorHighlighting||editorNeedsSavedRefresh()||exists;
      button.textContent=exists?(kind==="summary"?"Summary saved":kind==="en"?"English saved":"Greek saved"):(kind==="summary"?"Create AI summary & chapters":kind==="en"?"Create English output":"Create Greek output");
@@ -810,7 +810,7 @@
        const record=savedRecord||await readStatus(`/api/library/${encodeURIComponent(job.library_id)}`);
        if(resultJob!==job)return;
        verifySavedRecord(record,job.library_id);
-       renderDownloads($("downloads"),downloadRoot,{summary:!!record.summary,translation:Object.keys(record.translations||{}),highlights:!!record.highlights});
+       renderDownloads($("downloads"),downloadRoot,{summary:Object.keys(record.summary||{}).length>0,translation:Object.keys(record.translations||{}),highlights:!!record.highlights});
        renderHighlights($("highlights-result"),record.highlights,record.segments,(index,excerpt)=>openEditor(job.library_id,index,null,null,excerpt));
        renderSummary($("summary-result"),record.summary,record.segments,(index,start,ref)=>openEditor(job.library_id,index,start,null,null,ref));
      }catch(_){
@@ -835,7 +835,7 @@
    }
    return {id,status:"done",library_id:id,fromLibrary:true,title:record.title,language:record.language,
      method:record.method,segments:record.segments.length,preview,warnings:record.processing_metadata?.warnings,
-     extras:{summary:!!record.summary,highlights:!!record.highlights,
+     extras:{summary:Object.keys(record.summary||{}).length>0,highlights:!!record.highlights,
        translation_language:Object.keys(record.translations||{})[0]||"",
        translation_languages:Object.keys(record.translations||{})}};
  }
@@ -1336,7 +1336,7 @@
        !highlightBound?"The saved source or highlights changed; the requested highlight is no longer available.":
        chapterBound?"":"The saved source or summary changed; the requested chapter could not be located.";
      $("editor").hidden=false;
-     renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{summary:!!editing.summary,translation:Object.keys(editing.translations||{}),highlights:!!editing.highlights});
+     renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{summary:Object.keys(editing.summary||{}).length>0,translation:Object.keys(editing.translations||{}),highlights:!!editing.highlights});
      renderEditorWarnings(saved);
      renderEditorSummary(saved);
      renderEditorHighlights(saved);
@@ -1413,7 +1413,7 @@
      }else{
        editing=saved;rememberEditorSource(saved);$("edit-title").value=editing.title;showEditorPage();
      }
-     renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{summary:!!saved.summary,translation:Object.keys(saved.translations||{}),highlights:!!saved.highlights});
+     renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{summary:Object.keys(saved.summary||{}).length>0,translation:Object.keys(saved.translations||{}),highlights:!!saved.highlights});
      renderEditorWarnings(saved);
      renderEditorSummary(saved);
      renderEditorHighlights(saved);
@@ -1436,7 +1436,7 @@
        if(tab==="library")loadLibrary();
        void refreshBatchAfterLibraryChange(id);
        if(resultJob?.library_id===id && !$("results").hidden){
-         await showResults({...resultJob,extras:{...resultJob.extras,summary:!!saved.summary,translation_language:Object.keys(saved.translations||{})[0]||"",translation_languages:Object.keys(saved.translations||{}),highlights:!!saved.highlights}},false,saved);
+         await showResults({...resultJob,extras:{...resultJob.extras,summary:Object.keys(saved.summary||{}).length>0,translation_language:Object.keys(saved.translations||{})[0]||"",translation_languages:Object.keys(saved.translations||{}),highlights:!!saved.highlights}},false,saved);
        }
        // Reopening this same record during generation may have read the old
        // revision. Reconcile only that exact revision, never another record or
@@ -1454,7 +1454,7 @@
          editing=saved;rememberEditorSource(saved);$("edit-title").value=editing.title;showEditorPage();
          $("editor-message").textContent="Local output saved. Check it against the original transcript.";
        }
-       renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{summary:!!saved.summary,translation:Object.keys(saved.translations||{}),highlights:!!saved.highlights});
+       renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{summary:Object.keys(saved.summary||{}).length>0,translation:Object.keys(saved.translations||{}),highlights:!!saved.highlights});
        renderEditorWarnings(saved);
        renderEditorSummary(saved);
        renderEditorHighlights(saved);
@@ -1528,7 +1528,7 @@
          warnings:saved.processing_metadata?.warnings||[],
          segments:saved.segments.length,
          preview:saved.segments.map(s=>(s.speaker?s.speaker+": ":"")+s.text).join("\n").slice(0,11000),
-         extras:{...resultJob.extras,summary:!!saved.summary,highlights:!!saved.highlights,
+         extras:{...resultJob.extras,summary:Object.keys(saved.summary||{}).length>0,highlights:!!saved.highlights,
            translation_language:Object.keys(saved.translations||{})[0]||"",
            translation_languages:Object.keys(saved.translations||{}),
            speakers:saved.segments.some(s=>s.speaker)}},false,saved);
@@ -1549,7 +1549,7 @@
          })};
        $("edit-title").value=editing.title;showEditorPage();
      }
-     renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{summary:!!saved.summary,translation:Object.keys(saved.translations||{}),highlights:!!saved.highlights});
+     renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{summary:Object.keys(saved.summary||{}).length>0,translation:Object.keys(saved.translations||{}),highlights:!!saved.highlights});
      renderEditorWarnings(saved);
      renderEditorSummary(saved);
      renderEditorHighlights(saved);

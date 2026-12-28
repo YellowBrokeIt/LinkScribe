@@ -9,7 +9,7 @@ function make(html, kind, replies, initial={}){
     const original={id:"expected",title:"Original",language:"en",method:"whisper",updated_at:1,segments:[{start:0,end:1,text:"Original"}],translations:{},summary:null,highlights:null};
     let editing={...original,...initial},resultJob=null,editorLastSave=null,editorSavedSource=null,editorSession=1,editorRevision=0,editorPage=0,perPage=20,editorDirty=false,editorSaving=false,editorGenerating=false,editorHighlighting=false,tab="upload";
     function confirm(){return true;} function rememberEditorSource(){} function hasAudioReviewRegion(){return true;} function jumpEditorReview(){} function jumpEditorSource(){}
-    function updateEditorGenerationControls(){} function editorNeedsSavedRefresh(){return !!editorLastSave?.pending;}
+    `+cut(" function updateEditorGenerationControls("," function markEditorDirty(")+` function editorNeedsSavedRefresh(){return !!editorLastSave?.pending;}
     function showEditorPage(){} function renderDownloads(root,path,record){downloads.push({path,record});} function renderWarnings(){} function renderEditorWarnings(){}
     function renderSummary(root,value){if(value)summaries.push(value);} function renderHighlights(root,value){if(root===$("editor-highlights-result"))highlightViews.push(value);} function renderEditorSummary(){} function renderEditorTranslations(){} function addButton(){}
     function showStatus(title,detail){errors.push(detail);} function editorValidationMessage(){return "";}
@@ -18,17 +18,18 @@ function make(html, kind, replies, initial={}){
     async function api(path,opts){calls.push([opts.method,path]);if(!replies.length)throw Error("Unexpected request");return replies.shift();}
     `+cut(" function highlightSourceMatches("," function renderHighlights(")+cut(" function renderEditorHighlights("," function rememberEditorSource(")+cut(html.includes(" function verifySavedRecord(")?" function verifySavedRecord(":" async function showResults("," async function trackJob(")+cut(" async function openEditor("," $(\"editor-prev\").addEventListener")+cut(html.includes(" function snapshotEnhancementSource(")?" function snapshotEnhancementSource(":" $(\"editor-highlights\").addEventListener"," $(\"editor-delete\").addEventListener")+`
     return {async run(){
-      let threw=false,recovered=null;
+      let threw=false,recovered=null,openSummaryEnabled=null;
       if(kind==="open-dirty"){editorDirty=true;editing.title="Unsaved edits";}
       if(kind==="open-stale")editorLastSave={id:"expected",expected:1,receipt:{updated_at:2},pending:false};
       try{
-        if(["open","open-dirty","open-stale"].includes(kind))await openEditor("expected");
+        if(kind==="open-summary"){await openEditor("expected");openSummaryEnabled=!$("editor-generate-summary").disabled;if(openSummaryEnabled)await handlers["editor-generate-summary"]();}
+        else if(["open","open-dirty","open-stale"].includes(kind))await openEditor("expected");
         else if(kind==="recover")recovered=jobFromSavedRecord("expected",replies.shift());
         else if(kind==="result"||kind==="foreign-job")await showResults({id:"expected",library_id:kind==="foreign-job"?"foreign":"expected",title:"Original",language:"en",method:"whisper",segments:1,extras:{summary:true}});
         else if(kind==="save"||kind==="save-retry"){await handlers["editor-save"]();if(kind==="save-retry")await handlers["editor-save"]();}
         else await handlers[kind==="highlights"?"editor-highlights":kind==="summary"?"editor-generate-summary":kind==="el"?"editor-generate-el":"editor-generate-en"]();
       }catch(e){threw=true;errors.push(e.message);}
-      return {id:editing?.id,title:editing?.title,revision:editing?.updated_at,pending:!!editorLastSave?.pending,errors,summaries,calls,downloads,highlightViews,recovered,threw,notes:$("result-actions").textContent,message:$("editor-message").textContent,result:resultJob?.library_id};
+      return {openSummaryEnabled,summaryDisabled:!!$("editor-generate-summary").disabled,summaryLabel:$("editor-generate-summary").textContent,id:editing?.id,title:editing?.title,revision:editing?.updated_at,pending:!!editorLastSave?.pending,errors,summaries,calls,downloads,highlightViews,recovered,threw,notes:$("result-actions").textContent,message:$("editor-message").textContent,result:resultJob?.library_id};
     }};
     `)(kind,replies,initial);
 }
@@ -192,6 +193,26 @@ async function run(html){
    const x=await make(html,"open-stale",replies).run();
    results.push({kind:"open stale",name,pass:valid?x.revision===2&&x.title==="Updated"&&x.calls.length===2:
      x.revision===1&&x.title==="Original"&&x.calls.length===2&&x.errors.some(s=>s.includes("saved version has not arrived")),...x});
+ }
+
+ // The read-only library supports legacy summary={} as missing, and the
+ // generation endpoint allows it. Browser actions and exports must agree.
+ for(const [name,value,present] of [["legacy empty object",{},false],["null",null,false],["real summary",good.summary,true]]){
+   const record={...good,summary:value};
+   const open=await make(html,"open",[record]).run();
+   results.push({kind:"legacy summary",name:name+" open",pass:open.revision===2&&!open.threw&&open.summaryDisabled===present&&open.summaryLabel===(present?"Summary saved":"Create AI summary & chapters")&&open.downloads.at(-1)?.record.summary===present,...open});
+   const recovered=await make(html,"recover",[record]).run();
+   results.push({kind:"legacy summary",name:name+" recovery",pass:!recovered.threw&&recovered.recovered?.extras.summary===present,...recovered});
+   const shown=await make(html,"result",[record]).run();
+   results.push({kind:"legacy summary",name:name+" result",pass:!shown.threw&&shown.downloads.at(-1)?.record.summary===present,...shown});
+   const saved=await make(html,"save",[receipt,record]).run();
+   results.push({kind:"legacy summary",name:name+" save",pass:!saved.threw&&!saved.pending&&saved.revision===2&&saved.summaryDisabled===present&&saved.downloads.at(-1)?.record.summary===present,...saved});
+ }
+ for(const value of [{},null]){
+   const record={...source,updated_at:1,summary:value,translations:{},highlights:null};
+   const reply={...record,updated_at:2,summary:source.summary};
+   const x=await make(html,"open-summary",[record,reply]).run();
+   results.push({kind:"legacy summary",name:"generate from "+JSON.stringify(value),pass:x.openSummaryEnabled&&x.revision===2&&!x.threw&&x.summaryDisabled&&x.calls.map(c=>c[0]).join()==="GET,POST"&&x.downloads.at(-1)?.record.summary===true,...x});
  }
  return results;
 }
