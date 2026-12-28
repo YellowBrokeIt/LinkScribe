@@ -153,8 +153,10 @@ def test_sqlite_failure_rolls_back_all_staged_rows(monkeypatch):
         return file
 
     monkeypatch.setattr(backup.tempfile, 'TemporaryFile', tracked)
-    with pytest.raises(sqlite3.IntegrityError, match='synthetic write failure'):
+    with pytest.raises(backup.BackupInconsistent, match='No records were changed') as failure:
         backup.restore_backup(archive(payload([record(), record('b' * 32)]).encode(), 2))
+    assert isinstance(failure.value.__cause__, sqlite3.IntegrityError)
+    assert 'synthetic write failure' in str(failure.value.__cause__)
     assert opened and all(f.closed for f in opened)
     assert library.get('a' * 32) is None and library.get('b' * 32) is None
 

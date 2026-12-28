@@ -652,13 +652,22 @@ def restore_backup_file(archive_file: BinaryIO) -> dict[str, int]:
         conn = library._connect()
         try:
             with conn:
-                # Ignore only an existing transcript ID, never an unrelated
-                # constraint failure. Count direct inserts, not trigger writes.
-                cursor = conn.executemany("""INSERT INTO transcripts
-                  (id,source,title,language,method,segments,plain_text,translations,summary,processing_metadata,highlights,created_at,updated_at)
-                  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING""",
-                  _staged_rows(staging, count, staged_digest))
-                inserted = cursor.rowcount
+                # Check identity under the same write lock as insertion. A
+                # skipped INSERT (e.g. RAISE(IGNORE)) is not evidence that the
+                # ID already existed. Existing records never fire insert triggers.
+                conn.execute("BEGIN IMMEDIATE")
+                inserted = 0
+                exists = "SELECT 1 FROM transcripts WHERE id=?"
+                for row in _staged_rows(staging, count, staged_digest):
+                    identity = (row[0],)
+                    if conn.execute(exists, identity).fetchone() is not None:
+                        continue
+                    cursor = conn.execute("""INSERT INTO transcripts
+                      (id,source,title,language,method,segments,plain_text,translations,summary,processing_metadata,highlights,created_at,updated_at)
+                      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""", row)
+                    if cursor.rowcount != 1 or conn.execute(exists, identity).fetchone() is None:
+                        raise BackupInconsistent("The destination library rejected a backup record. No records were changed.")
+                    inserted += 1
         except sqlite3.IntegrityError as exc:
             raise BackupInconsistent("The destination library rejected a backup record. No records were changed.") from exc
         finally:
