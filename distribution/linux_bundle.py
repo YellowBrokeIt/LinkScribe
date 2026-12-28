@@ -400,10 +400,21 @@ def _local_requirements_only(root, wheels):
     """Prevent direct references/options from bypassing pip's --no-index."""
     requirements = (root / 'requirements.txt').read_text(encoding='utf-8')
     for raw in requirements.splitlines():
-        line = raw.split('#', 1)[0].strip()
-        if line and (not re.match(r'[A-Za-z0-9]', line)
-                     or any(char in line for char in ('@', ':', '/', chr(92)))
-                     or re.search(r'\s-', line)):
+        # Match pip's comment boundary; an attached '#' is not a comment.
+        line = re.sub(r'(^|\s+)#.*$', '', raw).strip()
+        if not line:
+            continue
+        # pip expands ${NAME} after stripping comments. Also, a bare archive
+        # filename (possibly with extras/markers) is a path, not a package name.
+        named = line.split(';', 1)[0].strip()
+        filename = re.sub(r'\[[^]]+\]$', '', named).rstrip()
+        archive_path = filename.lower().endswith((
+            '.zip', '.whl', '.tar.bz2', '.tbz', '.tar.gz', '.tgz', '.tar',
+            '.tar.xz', '.txz', '.tlz', '.tar.lz', '.tar.lzma',
+        ))
+        if (not re.match(r'[A-Za-z0-9]', line) or '${' in line or archive_path
+                or '#' in named or any(char in line for char in ('@', ':', '/', chr(92)))
+                or re.search(r'\s-', line)):
             raise ValueError('Offline bundle requires local named package requirements only.')
     for wheel in wheels:
         with zipfile.ZipFile(wheel) as archive:
@@ -442,8 +453,9 @@ def install(root):
         # pip treats an active request for an undeclared extra as a warning,
         # even though its dependencies cannot be verified. Keep its diagnostics
         # visible and reject that incomplete dependency contract as well.
+        report = venv / '.linkscribe-resolve.json'
         resolved = subprocess.run(pip + ['--no-color', 'install', '--dry-run', '--no-index',
-                                         '-r', str(root / 'requirements.txt')],
+                                         '--report', str(report), '-r', str(root / 'requirements.txt')],
                                   env=env, stderr=subprocess.PIPE, text=True, errors='replace')
         if resolved.stderr:
             print(resolved.stderr, file=sys.stderr, end='')
@@ -452,6 +464,12 @@ def install(root):
                                   resolved.stderr, re.MULTILINE)
         if missing_extra:
             raise ValueError(f'Offline dependency resolution: {missing_extra.group(0)}')
+        # A successful dry run is not proof that all requirements are installed:
+        # pip may instead report packages it would install. Require an empty plan.
+        resolution = json.loads(report.read_text(encoding='utf-8'))
+        if not isinstance(resolution, dict) or resolution.get('install') != []:
+            raise ValueError('Offline dependency resolution would install missing packages.')
+        report.unlink()
         subprocess.run(pip + ['check'], check=True, env=env)
     except BaseException:
         shutil.rmtree(venv)
