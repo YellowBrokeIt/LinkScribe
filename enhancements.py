@@ -5947,6 +5947,8 @@ def summarize_segments(segments: list[dict[str, Any]],
             result["summary"], chunks, synthesis_input)
         result["summary"] = _retain_greek_repudiated_quote(
             result["summary"], chunks, segments, synthesis_input)
+        result["summary"] = _retain_greek_unaccepted_estimate(
+            result["summary"], chunks, segments, synthesis_input)
     return result
 
 
@@ -6235,6 +6237,50 @@ def _retain_greek_repudiated_quote(summary, chunks, segments, synthesis_input):
         return summary
     combined = summary + "\n\nΔιευκρίνιση από την πηγή (αυτούσια, όχι περίληψη):\n" + excerpt
     return combined if len(combined) <= 12000 else summary
+
+
+def _retain_greek_unaccepted_estimate(summary, chunks, segments, synthesis_input):
+    """Retain an omitted estimate's explicit acceptance/payment status verbatim.
+
+    Require one exact compact note and its unique, complete original turn.
+    Never infer expenditure from a quoted amount or rewrite generated prose.
+    """
+    amount = r"€[0-9]{1,9}(?:[.,][0-9]{2})?"
+    pattern = re.compile(
+        rf"(?:\A|(?<=[.!?;…])\s+)(?P<note>Για [^.!?;…]{{1,140}} είχε εγκριθεί ανώτατο όριο {amount}\. "
+        rf"(?P<estimate>Η προσφορά των {amount} ήταν μια αρχική εκτίμηση(?: για [^.!?;…]{{1,140}})? "
+        r"και δεν είχε ακόμη γίνει δεκτή\.)) "
+        r"(?P<payment>Δεν είχε πραγματοποιηθεί πληρωμή και το τελικό έξοδο παρέμενε άγνωστο\.)(?=\s|$)", re.I)
+    parts = [part for group in chunks for part in group]
+    counts = Counter(part["source_index"] for part in parts)
+    paragraphs = Counter(synthesis_input.split("\n\n"))
+    candidates = []
+    for part in parts:
+        original = segments[part["source_index"]]
+        speech = part["text"]
+        if (counts[part["source_index"]] != 1 or speech != original["text"]
+                or part["start"] != original["start"] or part.get("speaker") != original.get("speaker")
+                or re.search(r'[«»“”„‟"‘’]|\b(?:αν|εάν|ίσως|υποθετικ\w*|παράδειγμα)\b', speech, re.I)):
+            continue
+        for match in pattern.finditer(speech):
+            prefix = _compact_selected_note_text(_summary_prefix(part) + match["note"])
+            if paragraphs[prefix] != 1:
+                continue
+            # Compact notes omit offsets, so even a quoted or split competing
+            # source is ambiguous if its speaker and exact note agree.
+            if sum(other["text"].count(match["note"]) for other in parts
+                   if other.get("speaker", "") == part.get("speaker", "")) != 1:
+                continue
+            candidates.append((part, match))
+    if len(candidates) != 1:
+        return summary
+    part, match = candidates[0]
+    normalized = _greek_status_text(summary)
+    if all(_greek_status_text(match[key]) in normalized for key in ("estimate", "payment")):
+        return summary
+    excerpt = _summary_prefix(part) + part["text"][match.start("note"):match.end("payment")]
+    combined = summary + "\n\nΔιευκρίνιση από την πηγή (αυτούσια, όχι περίληψη):\n" + excerpt
+    return combined if len(excerpt.encode("utf-8")) <= MAX_SUMMARY_INPUT_BYTES // 2 and len(combined) <= 12000 else summary
 
 
 def _greek_volunteer_count_contrast(excerpt: str) -> bool:

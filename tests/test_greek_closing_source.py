@@ -57,6 +57,13 @@ def repudiated_quote_excerpt(case):
             '[450.5s] [speaker="Speaker 1"] ' + part['text'])
 
 
+def unaccepted_estimate_excerpt(case):
+    from test_greek_unaccepted_estimate import NOTE, PAYMENT, LABEL
+    part = next(p for p in case['segments'] if p['start'] == 270.5)
+    assert part['speaker'] == 'Speaker 2' and NOTE + ' ' + PAYMENT in part['text']
+    return LABEL + '[270.5s] [speaker="Speaker 2"] ' + NOTE + ' ' + PAYMENT
+
+
 def digest(value):
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True,
                                      separators=(',', ':')).encode()).hexdigest()
@@ -157,7 +164,7 @@ def test_actual_success_preserves_final_scope_and_assigned_actions(monkeypatch, 
     assert len(events) == len(captured) == 33 and events[-1]['phase'] == 'unload'
     assert '[Original closing transcript excerpt]' not in events[-2]['request']['messages'][-1]['content']
     assert source == CASE['segments']
-    assert saved == {**original, 'summary': original['summary'] + LABEL + closing + EARLIER_LABEL + VOLUNTEER + qualification_excerpt(case) + duplicate_count_excerpt(case) + pending_consent_excerpt(case) + repudiated_quote_excerpt(case)}
+    assert saved == {**original, 'summary': original['summary'] + LABEL + closing + EARLIER_LABEL + VOLUNTEER + qualification_excerpt(case) + duplicate_count_excerpt(case) + pending_consent_excerpt(case) + repudiated_quote_excerpt(case) + unaccepted_estimate_excerpt(case)}
     assert 'δεν επέτρεπε αυτόματα να διανεμηθεί' in closing
     assert 'Ο Ευθύμης θα έλεγχε' in closing and 'παρέμεναν επόμενες ενέργειες.' in closing
     assert qa.source_requests_preserve_source(case, chunks, events)
@@ -167,7 +174,10 @@ def test_actual_success_preserves_final_scope_and_assigned_actions(monkeypatch, 
     for wrong in (original['summary'], saved['summary'].replace(qualification_excerpt(case), '', 1),
                   saved['summary'].replace(duplicate_count_excerpt(case), '', 1),
                   saved['summary'].replace(pending_consent_excerpt(case), '', 1),
-                  saved['summary'].removesuffix(repudiated_quote_excerpt(case)),
+                  saved['summary'].replace(repudiated_quote_excerpt(case), '', 1),
+                  saved['summary'].removesuffix(unaccepted_estimate_excerpt(case)),
+                  saved['summary'].replace('δεν είχε ακόμη γίνει δεκτή', 'είχε ήδη γίνει δεκτή'),
+                  saved['summary'].replace('[270.5s]', '[271.5s]'),
                   saved['summary'].replace('[450.5s]', '[451.5s]'),
                   saved['summary'].replace('Δεν ήταν οδηγία', 'Ήταν οδηγία'),
                   saved['summary'].replace('[765.5s]', '[766.5s]'),

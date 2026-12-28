@@ -1774,6 +1774,51 @@ def expected_greek_pending_consent_excerpt(case, chunks, synthesis, prior_summar
     return addition if len(raw.encode("utf-8")) <= 1600 and len(prior_summary + addition) <= 12000 else ""
 
 
+def expected_greek_unaccepted_estimate_excerpt(case, chunks, synthesis, prior_summary):
+    """Independently verify exact status evidence from the original transcript."""
+    candidates = []
+    amount = r"€[0-9]{1,9}(?:[.,][0-9]{2})?"
+    paragraphs = synthesis.split("\n\n")
+    parts = [part for group in chunks for part in group]
+    normalize = lambda value: " ".join(unicodedata.normalize("NFC", value).casefold().split())
+    for index, original in enumerate(case["segments"]):
+        matching = [part for part in parts if part["source_index"] == index]
+        if len(matching) != 1:
+            continue
+        part = matching[0]
+        speech = original["text"]
+        if (part["text"] != speech or part["start"] != original["start"]
+                or part.get("speaker") != original.get("speaker")
+                or re.search(r'[«»“”„‟"‘’]|\b(?:αν|εάν|ίσως|υποθετικ\w*|παράδειγμα)\b', speech, re.I)):
+            continue
+        sentences = re.split(r"(?<=[.!?;…])\s+", speech)
+        for first, estimate, payment in zip(sentences, sentences[1:], sentences[2:]):
+            if not (re.fullmatch(rf"Για [^.!?;…]{{1,140}} είχε εγκριθεί ανώτατο όριο {amount}\.", first, re.I)
+                    and re.fullmatch(rf"Η προσφορά των {amount} ήταν μια αρχική εκτίμηση(?: για [^.!?;…]{{1,140}})? και δεν είχε ακόμη γίνει δεκτή\.", estimate, re.I)
+                    and payment.casefold() == "δεν είχε πραγματοποιηθεί πληρωμή και το τελικό έξοδο παρέμενε άγνωστο."):
+                continue
+            note = first + " " + estimate
+            excerpt = note + " " + payment
+            if excerpt not in speech:
+                continue
+            raw = expected_source_request([{**part, "text": note}])
+            note_prefix = raw[len(f"[{part['start']:.1f}s] "):]
+            if paragraphs.count(note_prefix) != 1:
+                continue
+            if sum(other["text"].count(note) for other in parts
+                   if other.get("speaker", "") == part.get("speaker", "")) != 1:
+                continue
+            candidates.append((part, excerpt, estimate, payment))
+    if len(candidates) != 1:
+        return ""
+    part, excerpt, estimate, payment = candidates[0]
+    if normalize(estimate) in normalize(prior_summary) and normalize(payment) in normalize(prior_summary):
+        return ""
+    raw = expected_source_request([{**part, "text": excerpt}])
+    addition = "\n\nΔιευκρίνιση από την πηγή (αυτούσια, όχι περίληψη):\n" + raw
+    return addition if len(raw.encode("utf-8")) <= 1600 and len(prior_summary + addition) <= 12000 else ""
+
+
 def expected_greek_schedule_projection(case, response):
     """Independently verify the source-bound compact schedule correction.
 
@@ -1904,6 +1949,7 @@ def greek_closing_source_projection_preserved(case, chunks, effective, summary):
         expected += expected_greek_duplicate_count_excerpt(case, chunks, expected)
         expected += expected_greek_pending_consent_excerpt(case, chunks, text, expected)
         expected += expected_greek_repudiated_quote_excerpt(case, chunks, text, expected)
+        expected += expected_greek_unaccepted_estimate_excerpt(case, chunks, text, expected)
         return len(expected) <= 12000 and summary.get("summary") == expected
     except (AttributeError, IndexError, KeyError, TypeError, ValueError):
         return False
