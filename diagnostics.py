@@ -4,7 +4,9 @@ from __future__ import annotations
 import importlib.util
 from importlib.machinery import PathFinder
 import os
+from pathlib import Path
 import shutil
+import stat
 import sys
 import urllib.error
 from typing import Any
@@ -36,6 +38,31 @@ def _module_available(name: str) -> bool:
         return False
 
 
+def _validate_cache_directory(path: Path) -> None:
+    """Reject blocked directory paths without creating or changing files.
+
+    A missing directory is normal before first use. Check its nearest
+    existing ancestor, distinguishing absent paths from dangling symlinks.
+    This is a structural check, not a guarantee of future write access.
+    """
+    candidate = path.absolute()
+    while True:
+        try:
+            info = candidate.stat()
+        except FileNotFoundError:
+            try:
+                candidate.lstat()
+            except FileNotFoundError:
+                if candidate.parent == candidate:
+                    raise ValueError("Missing cache filesystem root.") from None
+                candidate = candidate.parent
+                continue
+            raise ValueError("Cache path contains an unresolved filesystem entry.") from None
+        if not stat.S_ISDIR(info.st_mode):
+            raise ValueError("Cache path is not a directory.")
+        return
+
+
 def report() -> dict[str, Any]:
     libraries = {name: _module_available(name)
                  for name in ("fastapi", "uvicorn", "faster_whisper", "av", "yt_dlp",
@@ -63,7 +90,7 @@ def report() -> dict[str, Any]:
             try:
                 # Validate the configured root separately: cache_status treats
                 # an invalid root as an ordinary missing model manifest.
-                marian_translation.cache_root()
+                _validate_cache_directory(marian_translation.cache_root())
                 translation.update(marian_translation.cache_status())
             except (marian_translation.TranslationError, RuntimeError, OSError, ValueError):
                 translation["error"] = "Check LINKSCRIBE_TRANSLATION_CACHE: use a valid accessible local folder."
@@ -115,6 +142,7 @@ def report() -> dict[str, Any]:
                                     "model": MODEL_ID, "revision": MODEL_REVISION})
             try:
                 cache = speaker_cache_dir()
+                _validate_cache_directory(cache)
                 files = ("hyperparams.yaml", "embedding_model.ckpt", "classifier.ckpt",
                          "mean_var_norm_emb.ckpt", "label_encoder.ckpt")
                 speaker_details["model_cache_files_present"] = all((cache / name).is_file() for name in files)
