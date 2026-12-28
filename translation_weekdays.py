@@ -224,9 +224,18 @@ def restore_genitive_weekdays(translated, ledger):
         raise ValueError(error)
     restored = []
     for text, entries in zip(translated, ledger):
-        if (_DAY_MARKER.findall(text) != [marker for marker, _ in entries]
-                or re.search(r"\w\[\[LSDAY_|\[\[LSDAY_[A-Z]\]\]\w", text)):
+        matches = list(_DAY_MARKER.finditer(text))
+        if [match.group() for match in matches] != [marker for marker, _ in entries]:
             raise ValueError(error)
+        for match in matches:
+            # Adjacent markers or extra brackets are not standalone tokens.
+            # Unicode combining marks also attach to the restored weekday,
+            # although Python's regex word class does not include them.
+            neighbors = (text[max(0, match.start() - 1):match.start()]
+                         + text[match.end():match.end() + 1])
+            if any(c.isalnum() or c in "_[]" or unicodedata.category(c).startswith("M")
+                   for c in neighbors):
+                raise ValueError(error)
         prose = _DAY_MARKER.sub("", text)
         if ("lsday" in prose.casefold() or "[[" in prose or "]]" in prose
                 or _inventory(prose, "en")[1]
