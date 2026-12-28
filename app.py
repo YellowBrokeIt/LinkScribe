@@ -2446,6 +2446,14 @@ def list_saved_batches():
         item["library_id"] for batch in saved for item in batch["jobs"]
         if item["status"] == "done"
     ])
+    # A failed warning write must remain visible in this server's history,
+    # just as in the live batch detail. Only count diagnostics bound to the
+    # same completed journal item and existing saved record; never promote
+    # stale subtitle warnings or pretend a failed write was durable.
+    with lock:
+        live_cleanup = {(job.batch_id, job.id, job.library_id) for job in jobs.values()
+                        if job.status == "done" and not job.cleanup_pending
+                        and job.unsaved_cleanup_warnings and job.library_id in warnings}
     return {"items": [{"id": batch["id"],
                        "status": "error" if _incomplete_completed_batch(batch) else batch["status"],
                        "created_at": batch["created_at"],
@@ -2454,7 +2462,8 @@ def list_saved_batches():
                        "completed": sum(j["status"] in {"done", "error"} for j in batch["jobs"]),
                        "failed": sum(j["status"] == "error" for j in batch["jobs"]),
                        "with_warnings": sum(j["status"] == "done" and bool(
-                           j.get("journal_warning") or warnings.get(j["library_id"]))
+                           j.get("journal_warning") or warnings.get(j["library_id"])
+                           or (batch["id"], j["id"], j["library_id"]) in live_cleanup)
                                             for j in batch["jobs"]),
                        **({"timestamp_warning": batch["timestamp_warning"]} if batch.get("timestamp_warning") else {})}
                       for batch in saved]}
