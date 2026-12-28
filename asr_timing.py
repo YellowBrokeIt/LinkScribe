@@ -291,7 +291,7 @@ def align_fixed_segments(engine, audio, language: str, baseline, raw_segments,
     _require(isinstance(prepend, str) and isinstance(append, str), "Unsupported timing punctuation policy")
     adjusted = deepcopy(raw_segments)
     mapping, windows, state = [False] * len(baseline), [None] * len(baseline), 0.0
-    for window in groups:
+    for window_index, window in enumerate(groups):
         seek = window["seek"]
         num_frames = min(max_frames, content_frames - seek)
         _require(num_frames >= engine.input_stride, "Original window has no native alignment frames")
@@ -307,10 +307,14 @@ def align_fixed_segments(engine, audio, language: str, baseline, raw_segments,
                  len(adapter.alignment) == 1, "Missing fixed-text native alignment")
         # Follow generate_segments' get_end state update on the adjusted copies;
         # do not use add_word_timestamps' different return or modify recognition seek.
-        next_state = get_end(group)
-        if next_state is not None:
-            _require(_finite(next_state) and 0 <= next_state <= duration, "Invalid native timing state")
-            state = float(next_state)
+        # No subsequent window consumes the final state. Let projection
+        # reject a bad final interval locally instead of discarding earlier
+        # valid words merely because the unused state exceeds the recording.
+        if window_index + 1 < len(groups):
+            next_state = get_end(group)
+            if next_state is not None:
+                _require(_finite(next_state) and 0 <= next_state <= duration, "Invalid native timing state")
+                state = float(next_state)
         words = [word for word in adapter.alignment[0] if word["word"]]
         _require([token for word in words for token in word["tokens"]] == window["tokens"],
                  "Timing postprocessor lost or reordered a source token")

@@ -52,16 +52,20 @@ def test_in_window_word_can_use_existing_segment_tolerance():
     assert not result.warnings
 
 
-def test_recording_end_clamp_remains_supported():
+def test_ordinary_end_clamp_does_not_certify_optional_timing():
     baseline = [{"start": 30, "end": 30.95, "text": "Tail"}]
     raw = [{**baseline[0], "tokens": [1]}]
     adjusted = [{**raw[0], "end": 31.02,
                  "words": [{"word": " Tail", "start": 30, "end": 31.02}]}]
     result = asr_timing.project_segments(baseline, raw, adjusted, [True], [(30, 31)], 31,
                                          app._bounded_asr_interval)
-    assert result.segments == [{**baseline[0], "end": 31,
-                                "_words": [{"word": " Tail", "start": 30, "end": 31}]}]
-    assert not result.warnings
+    # Ordinary recognition still clips at the recording boundary; optional
+    # timing must not convert clipped estimates into speaker evidence.
+    assert app._bounded_asr_interval(30, 31.02, 31) == (30, 31)
+    assert result.segments == [{**baseline[0], "_words": []}]
+    assert result.provenance["status"] == "partial"
+    assert result.provenance["original_timing_segments"] == 1
+    assert result.provenance["word_timed_segments"] == 0 and len(result.warnings) == 2
 
 
 def test_retained_native_window_overrun_still_falls_back():
