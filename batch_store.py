@@ -342,7 +342,9 @@ def _read_batch(conn: sqlite3.Connection, batch: sqlite3.Row) -> dict[str, Any]:
                      CAST(error AS BLOB) error, typeof(error) error_type,
                      EXISTS(SELECT 1 FROM transcripts t WHERE t.id=batch_queue_items.job_id
                        AND typeof(t.source)='text' AND typeof(batch_queue_items.source)='text'
-                       AND CAST(t.source AS BLOB)<>CAST(batch_queue_items.source AS BLOB)) AS source_mismatch
+                       AND CAST(t.source AS BLOB)<>CAST(batch_queue_items.source AS BLOB)) AS source_mismatch,
+                     EXISTS(SELECT 1 FROM transcripts t WHERE t.id=batch_queue_items.job_id
+                       AND typeof(t.source)<>'text') AS saved_source_unreadable
                      FROM batch_queue_items WHERE batch_id=:batch_id
                      ORDER BY ({position_sql}) IS NULL, {position_sql}, job_id""",
                      {"batch_id": batch["id"], "count": count}):
@@ -378,8 +380,16 @@ def _read_batch(conn: sqlite3.Connection, batch: sqlite3.Row) -> dict[str, Any]:
         # a terminal journal merely because history was opened. Pending batch
         # recovery will acknowledge this as an error and continue other items.
         mismatch = item.pop("source_mismatch")
-        if mismatch and source_readable and item["status"] in {"queued", "working", "done"}:
-            item.update(status="error", error=SOURCE_MISMATCH_ERROR, library_id="")
+        unreadable = item.pop("saved_source_unreadable")
+        if source_readable and item["status"] in {"queued", "working", "done"}:
+            # SQLite BLOB values can contain the exact encoded URL but are not
+            # admitted source text. Do not expose a successful library binding
+            # for a record whose source the library itself cannot read.
+            if unreadable:
+                item.update(status="error", library_id="",
+                            error="Saved transcript data could not be read; the library record was not changed.")
+            elif mismatch:
+                item.update(status="error", error=SOURCE_MISMATCH_ERROR, library_id="")
         children.append(item)
     options = _decode_options(batch["options"], batch["options_type"], encoding)
     # Never substitute default settings for a damaged journal. Recovery must
