@@ -245,6 +245,10 @@ class SubtitleTextError(ReadableError):
     """Source text cannot be represented faithfully in a subtitle file."""
 
 
+class SrtTimingTextError(SubtitleTextError):
+    """A timing-shaped literal payload collides with SRT cue syntax only."""
+
+
 def youtube_video_id(raw_url: str) -> str:
     """Strictly allow YouTube video IDs, never pass an arbitrary URL to a downloader."""
     raw_url = raw_url.strip()
@@ -1394,10 +1398,12 @@ def _render_subtitles(segments: list[dict[str, Any]], fmt: str) -> str:
         end = _millisecond_timecode(end_ms, fmt)
         index = f"{i}\n" if fmt == "srt" else ""
         # Speaker labels from edits or backups can also contain line breaks.
-        payload = _shown_text(segment).replace("\r", " ").replace("\n", " ")
+        payload = library.subtitle_payload(segment)
         # WebVTT replaces NUL with U+FFFD; some SRT readers drop the cue/file.
         if "\x00" in payload:
             raise SubtitleTextError(library.SUBTITLE_NUL_MESSAGE)
+        if fmt == "srt" and library.srt_timing_collision(payload):
+            raise SrtTimingTextError(library.SRT_TIMING_TEXT_MESSAGE)
         if fmt == "vtt":
             # Cue text is parsed as WebVTT markup, not literal transcript text.
             # Escape ampersands first, including already literal entity strings.
@@ -1429,9 +1435,17 @@ def _exports(record: dict[str, Any], *, requested: str | None = None,
         formats = [fmt for fmt in ("srt", "vtt") if wants(f"{prefix}.{fmt}")]
         if not formats:
             return
+        rendered = {}
+        srt_note = None
         try:
-            rendered = {f"{prefix}.{fmt}": _render_subtitles(timed_segments, fmt).encode("utf-8")
-                        for fmt in formats}
+            for fmt in formats:
+                try:
+                    rendered[f"{prefix}.{fmt}"] = _render_subtitles(timed_segments, fmt).encode("utf-8")
+                except SrtTimingTextError as exc:
+                    if requested is not None:
+                        raise
+                    # VTT escapes the arrow, so only SRT is unavailable.
+                    srt_note = f"{prefix}.srt unavailable: {exc}"
         except SubtitleTextError as exc:
             if requested is not None:
                 raise
@@ -1440,6 +1454,8 @@ def _exports(record: dict[str, Any], *, requested: str | None = None,
             export_notes.append(f"{prefix}.srt / {prefix}.vtt unavailable: {exc}")
         else:
             contents.update(rendered)
+            if srt_note:
+                export_notes.append(srt_note)
 
     add_subtitles("transcript", segments)
     if wants("transcript.json"):

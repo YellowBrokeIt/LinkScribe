@@ -20,15 +20,41 @@ from sources import parse_source
 DB_FILE = Path(__file__).resolve().parent / "data" / "library.sqlite3"
 SUBTITLE_NUL_MESSAGE = "Subtitle text contains a NUL character. TXT and JSON retain the original text."
 _SOURCE_SUBTITLE_NUL_WARNING = f"transcript.srt / transcript.vtt unavailable: {SUBTITLE_NUL_MESSAGE}"
+SRT_TIMING_TEXT_MESSAGE = "SRT cue text resembles a subtitle timing line. Use VTT when available, or TXT/JSON for the original text."
+_SOURCE_SRT_TIMING_TEXT_WARNING = f"transcript.srt unavailable: {SRT_TIMING_TEXT_MESSAGE}"
+# SRT readers can interpret a timing-shaped payload as a new cue and drop
+# the actual speech. Match the leading timestamp pair, not arrows in prose.
+_SRT_TIME = r"[+-]?[0-9]+:[+-]?[0-9]+:[+-]?[0-9]+[,.][+-]?[0-9]+"
+_SRT_TIMING_PREFIX = re.compile(rf"^{_SRT_TIME}[ \t]*-->[ \t]*{_SRT_TIME}")
+
+
+def subtitle_payload(segment: dict[str, Any]) -> str:
+    """The literal single-line speech and optional label used by both formats."""
+    text = str(segment["text"]).strip().replace("\r", " ").replace("\n", " ")
+    speaker = str(segment.get("speaker") or "").strip()
+    return (f"{speaker}: {text}" if speaker else text).replace("\r", " ").replace("\n", " ")
+
+
+def srt_timing_collision(payload: str) -> bool:
+    return bool(_SRT_TIMING_PREFIX.match(payload))
 
 
 def _source_has_nul(segments: list[dict[str, Any]]) -> bool:
     return any("\x00" in s["text"] or "\x00" in (s.get("speaker") or "") for s in segments)
 
 
-def _translation_nul_warnings(translations: dict[str, Any]) -> list[str]:
-    return [f"translation_{lang}.srt / translation_{lang}.vtt unavailable: {SUBTITLE_NUL_MESSAGE}"
-            for lang, items in translations.items() if _source_has_nul(items)]
+def _subtitle_text_warnings(prefix: str, segments: list[dict[str, Any]]) -> list[str]:
+    if _source_has_nul(segments):
+        return [f"{prefix}.srt / {prefix}.vtt unavailable: {SUBTITLE_NUL_MESSAGE}"]
+    if any(("-->" in s["text"] or "-->" in (s.get("speaker") or ""))
+           and srt_timing_collision(subtitle_payload(s)) for s in segments):
+        return [f"{prefix}.srt unavailable: {SRT_TIMING_TEXT_MESSAGE}"]
+    return []
+
+
+def _translation_subtitle_warnings(translations: dict[str, Any]) -> list[str]:
+    return [note for lang, items in translations.items()
+            for note in _subtitle_text_warnings(f"translation_{lang}", items)]
 
 
 def _connect():
@@ -279,13 +305,12 @@ def _row(row: sqlite3.Row) -> dict[str, Any]:
         data[field] = _read_core_text(data[field], data.pop(f"_{field}_encoding"), field)
     data["segments"] = _decode_source_segments(data["segments"])
     data["processing_metadata"] = _read_processing_metadata(data.get("processing_metadata"))
-    # Older backups and recordings can contain a literal NUL without an
-    # export warning. Derive current availability from the admitted source,
-    # including unedited records, without changing historical provenance.
-    if _source_has_nul(data["segments"]):
+    # Older backups and recordings can lack current subtitle-text warnings.
+    # Derive availability from admitted source without changing provenance.
+    for note in _subtitle_text_warnings("transcript", data["segments"]):
         warnings = data["processing_metadata"].setdefault("warnings", [])
-        if _SOURCE_SUBTITLE_NUL_WARNING not in warnings:
-            warnings.append(_SOURCE_SUBTITLE_NUL_WARNING)
+        if note not in warnings:
+            warnings.append(note)
     for field in ("created_at", "updated_at"):
         if data[field] is None:
             label = "creation time" if field == "created_at" else "revision"
@@ -332,7 +357,7 @@ def _row(row: sqlite3.Row) -> dict[str, Any]:
     # A missing saved target can be generated after the initial export. Its
     # current subtitle availability is derived from admitted translation data,
     # not from the bounded history saved with the original recognition.
-    for note in _translation_nul_warnings(data["translations"]):
+    for note in _translation_subtitle_warnings(data["translations"]):
         warnings = data["processing_metadata"].setdefault("warnings", [])
         if note not in warnings:
             warnings.append(note)
@@ -663,8 +688,9 @@ def get_processing_warnings(identifiers: list[str]) -> dict[str, list[str]]:
             selected = identifiers[offset:offset + 500]
             rows = connection.execute(
                 "SELECT id,processing_metadata, (typeof(segments)='blob' OR "
-                "instr(segments, ?) > 0) AS source_candidate, (typeof(translations)='blob' OR "
-                "instr(translations, ?) > 0) AS translation_candidate FROM transcripts WHERE id IN (" +
+                "instr(segments, ?) > 0 OR instr(segments, '-->') > 0) AS source_candidate, "
+                "(typeof(translations)='blob' OR instr(translations, ?) > 0 OR "
+                "instr(translations, '-->') > 0) AS translation_candidate FROM transcripts WHERE id IN (" +
                 ",".join("?" for _ in selected) + ")", [r"\u0000", r"\u0000", *selected]).fetchall()
             for row in rows:
                 try:
@@ -728,8 +754,8 @@ def get_processing_warnings(identifiers: list[str]) -> dict[str, list[str]]:
                             # Do not infer export availability from damaged source.
                             pass
                         else:
-                            if source_check and _source_has_nul(segments):
-                                valid.append(_SOURCE_SUBTITLE_NUL_WARNING)
+                            if source_check:
+                                valid.extend(_subtitle_text_warnings("transcript", segments))
                             if translation_check:
                                 raw = candidate["translations"]
                                 try:
@@ -737,7 +763,7 @@ def get_processing_warnings(identifiers: list[str]) -> dict[str, list[str]]:
                                     _validate_timed_enhancements(segments, translations, None)
                                 except (ValueError, TypeError, RecursionError, OverflowError):
                                     translations = _recover_saved_translation(raw, segments)
-                                valid.extend(_translation_nul_warnings(translations))
+                                valid.extend(_translation_subtitle_warnings(translations))
                 result[row["id"]] = list(dict.fromkeys(valid))
     finally:
         connection.close()
@@ -983,25 +1009,28 @@ def update_revision(identifier: str, title: str, segments: list[dict[str, Any]],
                 # not recognition history. Derived translations are invalidated
                 # by this edit; source subtitles may have been repaired too.
                 warnings = metadata.get("warnings", [])
-                source_has_nul = _source_has_nul(segments)
+                source_notes = _subtitle_text_warnings("transcript", segments)
                 if isinstance(warnings, list):
-                    obsolete = [f"translation_{lang}.srt / translation_{lang}.vtt unavailable: {SUBTITLE_NUL_MESSAGE}"
-                                for lang in ("en", "el")]
-                    if not source_has_nul:
-                        obsolete.append(_SOURCE_SUBTITLE_NUL_WARNING)
+                    obsolete = [note for lang in ("en", "el") for note in (
+                        f"translation_{lang}.srt / translation_{lang}.vtt unavailable: {SUBTITLE_NUL_MESSAGE}",
+                        f"translation_{lang}.srt unavailable: {SRT_TIMING_TEXT_MESSAGE}")]
+                    obsolete.extend(note for note in (_SOURCE_SUBTITLE_NUL_WARNING, _SOURCE_SRT_TIMING_TEXT_WARNING)
+                                    if note not in source_notes)
                     warnings = [warning for warning in warnings if warning not in obsolete]
                     if "warnings" in metadata:
                         metadata["warnings"] = warnings
                 metadata["user_edited"] = True
                 metadata_json = _processing_metadata_json(metadata)
-                if source_has_nul and isinstance(warnings, list) and _SOURCE_SUBTITLE_NUL_WARNING not in warnings:
-                    candidate = {**metadata, "warnings": warnings + [_SOURCE_SUBTITLE_NUL_WARNING]}
-                    try:
-                        metadata_json = _processing_metadata_json(candidate)
-                    except ValueError:
-                        # Only the new derived note exceeded the unchanged
-                        # metadata budget. Keep the edit and original history.
-                        pass
+                if isinstance(warnings, list):
+                    missing = [note for note in source_notes if note not in warnings]
+                    if missing:
+                        candidate = {**metadata, "warnings": warnings + missing}
+                        try:
+                            metadata_json = _processing_metadata_json(candidate)
+                        except ValueError:
+                            # Only the new derived note exceeded the unchanged
+                            # metadata budget. Keep the edit and original history.
+                            pass
             except (ValueError, TypeError, RecursionError):
                 raise EditConflict("Saved processing metadata is damaged; source edits were not saved. "
                                    "The original record is retained.") from None

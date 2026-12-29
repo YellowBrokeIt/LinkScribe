@@ -1,0 +1,16 @@
+# SRT timing-shaped speech preservation — 2026-12-29
+
+Continuation: parent 273e953d45f13e132d0274081eeab4a0ae7297c5, draft PR #2 feature head c7d4f84478a0a70a7ed22924048cf0a30544b9f7. Read V1-RELEASE-GATES and preceding continuation. Version remains 0.3.0; no gate closed or relaxed.
+
+## Actual defect and correction
+FFmpeg 7.1.5 parsed literal speech beginning with a timestamp pair as an SRT timing line, losing the first actual cue in seven of seven reproduced cases. Examples include standard comma timestamps, dot decimals, short numeric fields, adjacent arrows, tab separators, signed fields and Greek trailing prose. Ordinary arrow-containing prose is not rejected. For these collision patterns, explicitly refuse only SRT with HTTP 422 and a diagnostic instead of silently corrupting text. WebVTT escapes the arrow and remains available, as do TXT and JSON. ZIP omits the affected SRT and includes export-notes.txt; unaffected languages retain SRT. Existing NUL and timing errors still refuse both subtitle formats. Shared payload and warning logic tracks source and translation availability, including older saved items, ordinary batch warning lookup and edits, while preserving historical warning budget and original data. The choice is a safe format-specific refusal, not universal compatibility with all subtitle readers.
+
+## Verification
+- Recovered archived candidate source artifact 17728649153 at ancestor 4fd493d84dce8eeb241f908f851e5e0c1633604e; inner ZIP SHA256 ee019cb9723c613602d874abf0cc22070a06dda9f48338a08907cfda88cdf1cc.
+- Reconstructed exact current library.py (parent Git blob bcfedd926cab246298d6ae49d60abbbb55810073) using cumulative patch. Reconstructed relevant current app.py export and HTTP functions on archive; sixteen function/class slices matched current remote length and FNV-1a64. Remaining app modules are historical, not full-head qualification.
+- Initial focused regression: parent 7 passed / 9 failed. Final 18 new tests passed; combined 144 passed, 2 skipped in 4.35 seconds. Includes real FastAPI TestClient requests, SQLite edits, translation isolation, ZIP CRC/members, separate-database backup/restore and saturated history. Real FFmpeg safe-SRT control passed.
+- Actual Chromium 144.0.7559.96 in-memory VTT tracks retained both cues, literal text and timing in seven of seven collision cases. Not full browser navigation.
+- Python compilation passed. Candidate library blob 2b9abd9b673c82e055b20842145b0d0f8db5ef4d; regression blob 7f9e5630b8c3dff3c40e74542b1566e5d0ad4e0d. Candidate app slices SrtTimingTextError, _render_subtitles, _exports matched locally verified FNV-1a64 hashes 926d248f68725845, ebeb2d2a6aa29e1a, 187b716c4f9ef6b9.
+
+## Open limitations
+Direct clone DNS failed. Exact current feature hosted workflow 51499775348 failed; job 159155279324 log retrieval returned HTTP 404 BlobNotFound, no artifacts. Native ASR dependencies absent locally. No new native inference or full current application, browser, provider, packaging or resource-limit qualification. Do not mark v1.0; retain the unmodified draft head pending integration qualification. Next work: restore complete current executable tree and actual end-to-end qualification; do not repeat expensive hosted runs without new diagnostic evidence.
