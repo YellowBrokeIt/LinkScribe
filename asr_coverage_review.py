@@ -120,12 +120,22 @@ def _all_review_regions(audio, segments):
         return []
     starts, ends = zip(*islands)
     hints = []
-    # Each candidate must have no meaningful overlap with the UNION of cues.
+    # Measure actual overlap with the union of cues, regardless of where it
+    # falls in the island. A tiny interior cue must not hide an uncovered
+    # island, and separate edge overlaps share one tolerance budget.
     j = 0
     for a, b in islands:
-        while j < len(merged) and merged[j][1] <= a+TOLERANCE:
+        while j < len(merged) and merged[j][1] <= a:
             j += 1
-        if j == len(merged) or merged[j][0] >= b-TOLERANCE:
+        covered = 0
+        k = j
+        while k < len(merged) and merged[k][0] < b:
+            c, d = merged[k]
+            covered += min(b, d) - max(a, c)
+            if covered > TOLERANCE:
+                break
+            k += 1
+        if covered <= TOLERANCE:
             hints.append((a, b, 'uncovered_sound'))
     for intervals in repeats.values():
         if len(intervals) < 2:
