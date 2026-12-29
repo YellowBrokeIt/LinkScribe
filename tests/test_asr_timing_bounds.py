@@ -137,12 +137,24 @@ def test_actual_historical_zero_duration_word_uses_whole_segment_fallback():
     assert any("text was retained" in warning for warning in warnings)
 
 
-def test_private_word_end_is_bounded_without_changing_its_start_or_string():
+def test_clipped_optional_word_evidence_retains_bounded_ordinary_transcript():
     native = {"start": 0, "end": 7, "text": "Last word", "words": [
         {"start": 0, "end": 3, "word": " Last"}, {"start": 3, "end": 7, "word": " word"}]}
     segments = project_optional_words(native, 104640 / 16000)
-    assert segments[0]["_words"] == [{"start": 0.0, "end": 3.0, "word": " Last"},
-                                      {"start": 3.0, "end": 6.54, "word": " word"}]
+    assert segments[0]["_words"] == []
+    assert {key: segments[0][key] for key in ("start", "end", "text")} == {
+        "start": 0.0, "end": 6.54, "text": "Last word"}
+    labeled, warnings, timed = enhancements._word_speaker_alignment(
+        segments, [{"start": 0.0, "end": 6.54, "speaker": "Speaker 1"}])
+    assert labeled[0]["text"] == "Last word" and timed == 0
+    assert any("text was retained" in warning for warning in warnings)
+
+
+def test_in_bounds_optional_word_evidence_is_preserved():
+    native = {"start": 0, "end": 6.54, "text": "Last word", "words": [
+        {"start": 0, "end": 3, "word": " Last"}, {"start": 3, "end": 6.54, "word": " word"}]}
+    segments = project_optional_words(native, 104640 / 16000)
+    assert segments[0]["_words"] == native["words"]
 
 
 def test_unrepresentable_sub_ms_interval_keeps_source_storage_downloads_and_warning(monkeypatch, local):
@@ -175,8 +187,8 @@ def test_mixed_batch_keeps_available_exports_and_explains_missing_subtitles(monk
                  processing_metadata={"warnings": ["Preserved earlier warning"]})
     library.save(identifiers[1], "source-b", "Normal", "en", "saved",
                  [{"start": 6.50, "end": 6.54, "text": "Keep source B"}])
-    batch_store.create("3" * 32, [{"id": identifier, "source": "source", "title": "Saved"}
-                                  for identifier in identifiers], {})
+    batch_store.create("3" * 32, [{"id": identifier, "source": source, "title": "Saved"}
+                                  for identifier, source in zip(identifiers, ("source-a", "source-b"))], {})
     for identifier in identifiers:
         assert batch_store.mark_item(identifier, "done", library_id=identifier) == "done"
     batch_store.mark_batch("3" * 32, "done")
