@@ -196,6 +196,12 @@ def _words(text: str):
 
 
 def _depends_on_previous(segments, first: int, last: int) -> bool:
+    # Standalone known caption markers are not the opening spoken words.
+    # Leave them in the source range; skip them only for cue detection.
+    while first <= last and _marker_only(segments[first]["text"]):
+        first += 1
+    if first > last:
+        return False
     beginning = []
     for index in range(first, last + 1):
         for word in _words(segments[index]["text"]):
@@ -252,12 +258,25 @@ def _passages(segments: list[dict[str, Any]]) -> list[tuple[int, int]]:
             raw.append((first, index))
             first = index + 1
     grouped = []
+    marker_groups = []
     for first, last in raw:
-        if grouped and (_depends_on_previous(segments, first, last)
-                        or segments[grouped[-1][1]]["text"].rstrip().endswith((":", "—", "-"))):
+        only_markers = all(_marker_only(segments[i]["text"]) for i in range(first, last + 1))
+        dependent = bool(grouped) and _depends_on_previous(segments, first, last)
+        if dependent:
+            # A correction or dependent count after applause/music still
+            # refers to speech, not the intervening caption markers. Keep
+            # the entire contiguous group, including those markers.
+            anchor = len(grouped) - 1
+            while anchor > 0 and marker_groups[anchor]:
+                anchor -= 1
+            grouped[anchor:] = [(grouped[anchor][0], last)]
+            marker_groups[anchor:] = [False]
+        elif grouped and segments[grouped[-1][1]]["text"].rstrip().endswith((":", "—", "-")):
             grouped[-1] = (grouped[-1][0], last)
+            marker_groups[-1] = marker_groups[-1] and only_markers
         else:
             grouped.append((first, last))
+            marker_groups.append(only_markers)
     return grouped
 
 
