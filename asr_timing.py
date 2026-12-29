@@ -32,7 +32,12 @@ def _require(condition: bool, message: str) -> None:
 
 
 def _finite(value: Any) -> bool:
-    return isinstance(value, Real) and not isinstance(value, bool) and math.isfinite(value)
+    if not isinstance(value, Real) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except (OverflowError, ValueError, TypeError):
+        return False
 
 
 def _bounded(bound, start, end, duration):
@@ -181,7 +186,9 @@ def project_segments(baseline, raw, adjusted, mapping, windows, duration, bound:
         _require(candidate["text"] == native["text"] and candidate["tokens"] == native["tokens"]
                  and original["text"] == native["text"].strip(), "Fixed source text or tokens changed")
         item = dict(original)
-        words = candidate.get("words") or []
+        # Check the container contract before evaluating truthiness; malformed
+        # array-like optional evidence must not discard other valid segments.
+        words = candidate.get("words")
         try:
             _require(mapped and isinstance(words, (list, tuple)) and
                      "".join(word["word"] for word in words).strip() == original["text"],
