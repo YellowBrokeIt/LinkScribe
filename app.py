@@ -1178,10 +1178,13 @@ def _recognize(path: Path, language: str, model: str, *, speaker_timing: bool = 
             except UnicodeError as exc:
                 raise ReadableError("The speech model returned invalid text.") from exc
             probability = getattr(segment, "no_speech_prob", None)
+            # Use one admission rule for both corroboration and advisory review.
+            # Unknown or malformed probabilities are not evidence of silence.
+            # Check range without coercing an arbitrary integer to float.
+            if type(probability) not in (int, float) or not 0 <= probability <= 1:
+                probability = None
             all_marked_no_speech = all_marked_no_speech and (
-                isinstance(probability, (int, float))
-                and math.isfinite(probability)
-                and probability > ASR_NO_SPEECH_THRESHOLD
+                probability is not None and probability > ASR_NO_SPEECH_THRESHOLD
             )
             start, end = _bounded_asr_interval(segment.start, segment.end, duration)
             public_start, public_end = round(start, 3), min(round(end, 3), duration)
@@ -1190,8 +1193,7 @@ def _recognize(path: Path, language: str, model: str, *, speaker_timing: bool = 
                 public_start, public_end = start, end
             _append_timed_source(output, native_intervals, start, end, public_start, public_end,
                                  text, origin="The speech model")
-            no_speech_scores.append(probability if type(probability) in (int, float)
-                                    and 0 <= probability <= 1 else None)
+            no_speech_scores.append(probability)
             # Native timestamps are evidence of the latest accepted speech,
             # not a percentage of decoded audio or a promise of completion.
             # Report only after text, bounds and chronology are admitted, and
