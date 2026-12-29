@@ -63,6 +63,30 @@ def _validate_cache_directory(path: Path) -> None:
         return
 
 
+class _InvalidSpeakerCache(ValueError):
+    """An existing required entry is structurally unusable."""
+
+
+def _speaker_cache_files_present(cache: Path) -> bool:
+    files = ("hyperparams.yaml", "embedding_model.ckpt", "classifier.ckpt",
+             "mean_var_norm_emb.ckpt", "label_encoder.ckpt")
+    complete = True
+    for name in files:
+        path = cache / name
+        try:
+            info = path.stat()
+        except FileNotFoundError:
+            try:
+                path.lstat()
+            except FileNotFoundError:
+                complete = False
+                continue
+            raise _InvalidSpeakerCache from None
+        if not stat.S_ISREG(info.st_mode) or info.st_size <= 0:
+            raise _InvalidSpeakerCache
+    return complete
+
+
 def report() -> dict[str, Any]:
     libraries = {name: _module_available(name)
                  for name in ("fastapi", "uvicorn", "faster_whisper", "av", "yt_dlp",
@@ -143,9 +167,10 @@ def report() -> dict[str, Any]:
             try:
                 cache = speaker_cache_dir()
                 _validate_cache_directory(cache)
-                files = ("hyperparams.yaml", "embedding_model.ckpt", "classifier.ckpt",
-                         "mean_var_norm_emb.ckpt", "label_encoder.ckpt")
-                speaker_details["model_cache_files_present"] = all((cache / name).is_file() for name in files)
+                speaker_details["model_cache_files_present"] = _speaker_cache_files_present(cache)
+            except _InvalidSpeakerCache:
+                speaker_details["error"] = ("Check LINKSCRIBE_SPEAKER_CACHE: a required speaker model entry is "
+                                            "empty, not a regular file, or has a missing target. Use an intact local cache.")
             except (EnhancementError, RuntimeError, OSError, ValueError):
                 speaker_details["error"] = "Check LINKSCRIBE_SPEAKER_CACHE: use a valid accessible local cache directory."
             else:
