@@ -24,6 +24,11 @@ SRT_TIMING_TEXT_MESSAGE = "SRT cue text resembles a subtitle timing line. Use VT
 _SOURCE_SRT_TIMING_TEXT_WARNING = f"transcript.srt unavailable: {SRT_TIMING_TEXT_MESSAGE}"
 SRT_ASS_TEXT_MESSAGE = "SRT cue text contains a literal ASS control sequence. Use VTT when available, or TXT/JSON for the original text."
 _SOURCE_SRT_ASS_TEXT_WARNING = f"transcript.srt unavailable: {SRT_ASS_TEXT_MESSAGE}"
+SRT_MARKUP_TEXT_MESSAGE = "SRT cue text contains a literal tag that subtitle readers may interpret as markup. Use VTT when available, or TXT/JSON for the original text."
+_SOURCE_SRT_MARKUP_TEXT_WARNING = f"transcript.srt unavailable: {SRT_MARKUP_TEXT_MESSAGE}"
+# Recognize common tag-shaped collisions observed in FFmpeg, not arbitrary
+# angle brackets in mathematical comparisons or ordinary prose.
+_SRT_MARKUP = re.compile(r"</?(?:[A-Za-z0-9_]+(?:[ /][^<>]*)?)?>")
 # SRT readers can interpret a timing-shaped payload as a new cue and drop
 # the actual speech. Match the leading timestamp pair, not arrows in prose.
 _SRT_TIME = r"[+-]?[0-9]+:[+-]?[0-9]+:[+-]?[0-9]+[,.][+-]?[0-9]+"
@@ -46,6 +51,11 @@ def srt_ass_collision(payload: str) -> bool:
     return any(marker in payload for marker in ("{\\", r"\N", r"\n"))
 
 
+def srt_markup_collision(payload: str) -> bool:
+    """Literal tags can disappear or become formatting in SRT readers."""
+    return bool(_SRT_MARKUP.search(payload))
+
+
 def _source_has_nul(segments: list[dict[str, Any]]) -> bool:
     return any("\x00" in s["text"] or "\x00" in (s.get("speaker") or "") for s in segments)
 
@@ -59,6 +69,8 @@ def _subtitle_text_warnings(prefix: str, segments: list[dict[str, Any]]) -> list
             return [f"{prefix}.srt unavailable: {SRT_TIMING_TEXT_MESSAGE}"]
         if srt_ass_collision(payload):
             return [f"{prefix}.srt unavailable: {SRT_ASS_TEXT_MESSAGE}"]
+        if srt_markup_collision(payload):
+            return [f"{prefix}.srt unavailable: {SRT_MARKUP_TEXT_MESSAGE}"]
     return []
 
 
@@ -700,16 +712,17 @@ def get_processing_warnings(identifiers: list[str]) -> dict[str, list[str]]:
             # This is only a conservative prefilter; decoded text is still
             # validated below, so literal escape spellings cannot add warnings.
             # Literal backslashes are doubled or Unicode-escaped in JSON.
-            markers = (r"\u0000", r"*\u002[dD]*", r"*\u003[eE]*", r"\\", r"*\u005[cC]*")
+            # Tag openers may also be literal or Unicode-escaped.
+            markers = (r"\u0000", r"*\u002[dD]*", r"*\u003[eE]*", r"\\", r"*\u005[cC]*", r"*\u003[cC]*")
             rows = connection.execute(
                 "SELECT id,processing_metadata, (typeof(segments)='blob' OR "
                 "instr(segments, ?) > 0 OR instr(segments, '-->') > 0 OR "
                 "segments GLOB ? OR segments GLOB ? OR instr(segments, ?) > 0 OR "
-                "segments GLOB ?) AS source_candidate, "
+                "segments GLOB ? OR instr(segments, '<') > 0 OR segments GLOB ?) AS source_candidate, "
                 "(typeof(translations)='blob' OR instr(translations, ?) > 0 OR "
                 "instr(translations, '-->') > 0 OR translations GLOB ? OR "
                 "translations GLOB ? OR instr(translations, ?) > 0 OR "
-                "translations GLOB ?) AS translation_candidate FROM transcripts WHERE id IN (" +
+                "translations GLOB ? OR instr(translations, '<') > 0 OR translations GLOB ?) AS translation_candidate FROM transcripts WHERE id IN (" +
                 ",".join("?" for _ in selected) + ")", [*markers, *markers, *selected]).fetchall()
             for row in rows:
                 try:
@@ -1033,9 +1046,10 @@ def update_revision(identifier: str, title: str, segments: list[dict[str, Any]],
                     obsolete = [note for lang in ("en", "el") for note in (
                         f"translation_{lang}.srt / translation_{lang}.vtt unavailable: {SUBTITLE_NUL_MESSAGE}",
                         f"translation_{lang}.srt unavailable: {SRT_TIMING_TEXT_MESSAGE}",
-                        f"translation_{lang}.srt unavailable: {SRT_ASS_TEXT_MESSAGE}")]
+                        f"translation_{lang}.srt unavailable: {SRT_ASS_TEXT_MESSAGE}",
+                        f"translation_{lang}.srt unavailable: {SRT_MARKUP_TEXT_MESSAGE}")]
                     obsolete.extend(note for note in (_SOURCE_SUBTITLE_NUL_WARNING, _SOURCE_SRT_TIMING_TEXT_WARNING,
-                                                       _SOURCE_SRT_ASS_TEXT_WARNING)
+                                                       _SOURCE_SRT_ASS_TEXT_WARNING, _SOURCE_SRT_MARKUP_TEXT_WARNING)
                                     if note not in source_notes)
                     warnings = [warning for warning in warnings if warning not in obsolete]
                     if "warnings" in metadata:

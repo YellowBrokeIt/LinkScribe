@@ -1,0 +1,18 @@
+# Literal tag-shaped SRT payloads — 2026-12-29
+
+Parent 3b95bc9fd5d643e91dcd5a69db98b4cafb0fde85; draft PR #2 feature c7d4f84478a0a70a7ed22924048cf0a30544b9f7. Read the current V1-RELEASE-GATES and latest continuation. Version 0.3.0; no gate closed or relaxed.
+
+## Defect and correction
+
+Actual FFmpeg 7.1.5 SRT-to-ASS decoding interpreted or discarded literal formatting/unknown tags, including numeric and empty tags, in 14 payloads. Treat common reproduced tag-shaped patterns as an explicit SRT-only HTTP 422/ZIP omission, not transformed speech. VTT escapes literal markup; TXT and JSON retain original text. Unaffected source/target languages retain SRT. Ordinary spaced mathematical comparisons, unclosed tag-shaped prose, Greek angle text and the tested URL/hyphen forms remain admitted. This is not a comprehensive specification of every SRT parser: a separate malformed nested pattern (a literal less-than followed by a tag with an embedded less-than) also showed interpretation during exploration and is not claimed fixed.
+
+Library individual and batch warnings agree for literal and legacy JSON-escaped opening brackets; decoded validation avoids false warnings from escape lookalikes. Edits invalidate stale source/translation notices in storage and live batch projection. The existing bilingual export fixture intentionally contains literal tags; updated its two API assertions to require the explicit Greek SRT omission and unchanged other exports, instead of asserting an unsafe file is available. Browser link assertions are unchanged.
+
+## Verification
+
+- Recovered historical candidate artifact 17728649153 at 4fd493d84dce8eeb241f908f851e5e0c1633604e (inner ZIP SHA256 ee019cb9723c613602d874abf0cc22070a06dda9f48338a08907cfda88cdf1cc). Reconstructed complete current library.py, verified Git blob 88579541013289f23331b6645c952a6f6c4b19e3. Candidate exact library blob aed727e33d9a13b3d58bb89e85775ff7398d8111. Nine relevant app functions matched parent remote FNV-1a64 (including renderer, exports, download, ZIP writer and batch status); surrounding app and backup dependencies are historical, not a full exact-current-head checkout. Candidate app slices _render_subtitles a07b7c3d45552f87, _exports f8bedf63a0579587, batch_status 88fa9f27f997fc11 match tested code.
+- New regression file ae29abf0496087273bd9b68ef18345e88e3702fe: parent 13 passed / 58 failed; candidate 71 passed. Combined suite initially exposed two stale fixture assumptions (Greek literal-tag SRT); after targeted assertions, 122 passed, 6 optional browser cases skipped (3.61 s). Actual FastAPI download routes, real SQLite warnings, source/translation edits, ZIP, backup restoration and synthetic live journal projection exercised. Bilingual fixture candidate blob c020d93a8ee2d46800a886caa6fa09101c2e091d.
+- Actual FFmpeg SRT interpretation reproduced 14/14; Chromium 144.0.7559.96 in-memory VTT tracks retained both cue texts and timings 14/14. Not full browser navigation or universal SRT compatibility.
+- Direct Git DNS failed; exact-feature job 159155279324 log retrieval again returned HTTP 404 BlobNotFound on this run. Local PyAV and Faster Whisper absent. No full-current-head integration, native inference, packaging, resource qualification or new hosted run. No model or provider restrictions changed. No acceptance gate weakened or closed.
+
+Continue from newest verified checkpoint; do not promote the cumulative review branch without integration qualification. Next priority is recovery of a full executable exact-head tree and diagnosing hosted failures, not claiming isolated export tests complete v1.0.

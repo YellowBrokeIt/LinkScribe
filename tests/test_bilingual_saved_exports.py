@@ -37,6 +37,11 @@ def _check_exports(client, prefix, record):
         for fmt in ("txt", "srt", "vtt", "json"):
             name = f"translation_{language}.{fmt}"
             response = client.get(f"{prefix}/translation_{language}_{fmt}")
+            if language == "el" and fmt == "srt":
+                assert response.status_code == 422 and library.SRT_MARKUP_TEXT_MESSAGE in response.json()["detail"]
+                assert name not in components
+                assert f"{name} unavailable: {library.SRT_MARKUP_TEXT_MESSAGE}" in components["export-notes.txt"].decode()
+                continue
             assert response.status_code == 200, (name, response.text)
             assert response.content == components[name]
             assert f'filename="{name}"' in response.headers["content-disposition"]
@@ -92,7 +97,11 @@ def test_single_target_legacy_and_specific_routes(bilingual):
         for fmt in ("txt", "srt", "vtt", "json"):
             legacy = client.get(f"{prefix}/translation_{fmt}")
             explicit = client.get(f"{prefix}/translation_el_{fmt}")
-            assert explicit.status_code == legacy.status_code == 200
+            if fmt == "srt":
+                assert explicit.status_code == legacy.status_code == 422
+                assert library.SRT_MARKUP_TEXT_MESSAGE in explicit.json()["detail"]
+            else:
+                assert explicit.status_code == legacy.status_code == 200
             assert explicit.content == legacy.content
             assert client.get(f"{prefix}/translation_en_{fmt}").status_code == 404
 
