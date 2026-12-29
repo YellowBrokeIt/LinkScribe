@@ -249,6 +249,10 @@ class SrtTimingTextError(SubtitleTextError):
     """A timing-shaped literal payload collides with SRT cue syntax only."""
 
 
+class SrtAssTextError(SubtitleTextError):
+    """Literal ASS control sequences are interpreted by some SRT readers."""
+
+
 def youtube_video_id(raw_url: str) -> str:
     """Strictly allow YouTube video IDs, never pass an arbitrary URL to a downloader."""
     raw_url = raw_url.strip()
@@ -1404,6 +1408,8 @@ def _render_subtitles(segments: list[dict[str, Any]], fmt: str) -> str:
             raise SubtitleTextError(library.SUBTITLE_NUL_MESSAGE)
         if fmt == "srt" and library.srt_timing_collision(payload):
             raise SrtTimingTextError(library.SRT_TIMING_TEXT_MESSAGE)
+        if fmt == "srt" and library.srt_ass_collision(payload):
+            raise SrtAssTextError(library.SRT_ASS_TEXT_MESSAGE)
         if fmt == "vtt":
             # Cue text is parsed as WebVTT markup, not literal transcript text.
             # Escape ampersands first, including already literal entity strings.
@@ -1441,10 +1447,10 @@ def _exports(record: dict[str, Any], *, requested: str | None = None,
             for fmt in formats:
                 try:
                     rendered[f"{prefix}.{fmt}"] = _render_subtitles(timed_segments, fmt).encode("utf-8")
-                except SrtTimingTextError as exc:
+                except (SrtTimingTextError, SrtAssTextError) as exc:
                     if requested is not None:
                         raise
-                    # VTT escapes the arrow, so only SRT is unavailable.
+                    # WebVTT has no SRT timing/ASS payload collision.
                     srt_note = f"{prefix}.srt unavailable: {exc}"
         except SubtitleTextError as exc:
             if requested is not None:
@@ -2579,8 +2585,10 @@ def batch_status(batch_id: str):
     # or invalidated their translations. Keep unrelated live-only diagnostics
     # (including a cleanup warning that failed to persist) and the journal notice.
     availability_notes = {
-        f"{prefix}.srt / {prefix}.vtt unavailable: {library.SUBTITLE_NUL_MESSAGE}"
-        for prefix in ("transcript", "translation_en", "translation_el")
+        note for prefix in ("transcript", "translation_en", "translation_el")
+        for note in (f"{prefix}.srt / {prefix}.vtt unavailable: {library.SUBTITLE_NUL_MESSAGE}",
+                     f"{prefix}.srt unavailable: {library.SRT_TIMING_TEXT_MESSAGE}",
+                     f"{prefix}.srt unavailable: {library.SRT_ASS_TEXT_MESSAGE}")
     }
     for child in children:
         saved_warnings = warnings.get(child["library_id"])
