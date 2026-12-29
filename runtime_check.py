@@ -28,13 +28,15 @@ def _version_output(runtime: str, executable: str) -> tuple[int, int, int] | Non
     """Read a runtime's version without invoking a shell or arbitrary script."""
     try:
         result = subprocess.run(
-            [executable, "--version"], capture_output=True, text=True,
+            [executable, "--version"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             check=False, timeout=4,
         )
         if result.returncode != 0:
             return None
-        first = result.stdout.splitlines()[0] if result.stdout else ""
-        pattern = r"deno\s+(\d+)\.(\d+)\.(\d+)(?:\s|$)" if runtime == "deno" else r"v(\d+)\.(\d+)\.(\d+)(?:\s|$)"
+        # Version identifiers are ASCII. Unrelated localized stderr or later
+        # stdout lines must not cause decoding of the valid first version line to fail.
+        first = result.stdout.splitlines()[0] if result.stdout else b""
+        pattern = rb"deno\s+(\d+)\.(\d+)\.(\d+)(?:\s|$)" if runtime == "deno" else rb"v(\d+)\.(\d+)\.(\d+)(?:\s|$)"
         match = re.match(pattern, first)
         return tuple(map(int, match.groups())) if match else None
     except (OSError, subprocess.TimeoutExpired, IndexError, ValueError, TypeError):
