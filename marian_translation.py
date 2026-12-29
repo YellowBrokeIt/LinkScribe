@@ -389,20 +389,30 @@ def _fragments(text: str, tokenizer):
     """Bound actual tokens without dropping any source characters."""
     start = 0
     while start < len(text):
-        remaining = text[start:]
-        if len(tokenizer.encode(remaining, out_type=str)) <= MAX_SOURCE_TOKENS:
-            yield remaining
-            return
-        low, high, length = 1, len(remaining), 0
+        remaining_length = len(text) - start
+        # Probe a local prefix first. Encoding the complete remaining suffix
+        # before each fragment repeats work quadratically on long dense text.
+        # Grow only while the actual tokenizer admits the prefix; a sparse
+        # or highly compressible unit can still be emitted whole.
+        probe = min(remaining_length, MAX_SOURCE_TOKENS)
+        length = 0
+        while len(tokenizer.encode(text[start:start + probe], out_type=str)) <= MAX_SOURCE_TOKENS:
+            length = probe
+            if probe == remaining_length:
+                yield text[start:]
+                return
+            probe = min(remaining_length, probe * 2)
+        low, high = length + 1, probe - 1
         while low <= high:
             middle = (low + high) // 2
-            if len(tokenizer.encode(remaining[:middle], out_type=str)) <= MAX_SOURCE_TOKENS:
+            if len(tokenizer.encode(text[start:start + middle], out_type=str)) <= MAX_SOURCE_TOKENS:
                 length = middle
                 low = middle + 1
             else:
                 high = middle - 1
         if not length:
             raise TranslationError("A source character cannot fit in the translation model input.")
+        remaining = text[start:start + length]
         # Prefer a complete sentence where possible, otherwise a word boundary.
         sentences = [i + 1 for i, char in enumerate(remaining[:length])
                      if char.isspace() and i > 0 and remaining[i - 1] in ".!?;·"]
