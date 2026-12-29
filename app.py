@@ -5,7 +5,6 @@ Run with: python -m uvicorn app:app --host 127.0.0.1 --port 8765
 from __future__ import annotations
 
 import asyncio
-import html
 import json
 import io
 import gc
@@ -636,7 +635,9 @@ def _captions(video_id: str, language: str) -> tuple[list[dict[str, Any]], str]:
         for cue in track.fetch():
             if not isinstance(cue.text, str):
                 raise ReadableError("The caption track contains invalid text.")
-            text = html.unescape(cue.text).strip()
+            # The supported caption reader already decodes XML and HTML entities.
+            # A second decode can corrupt literal text or erase a complete cue.
+            text = cue.text.strip()
             if not text:
                 continue
             start, duration = cue.start, cue.duration
