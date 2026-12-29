@@ -686,12 +686,18 @@ def get_processing_warnings(identifiers: list[str]) -> dict[str, list[str]]:
         # below the parameter limit of older supported SQLite builds.
         for offset in range(0, len(identifiers), 500):
             selected = identifiers[offset:offset + 500]
+            # A legacy JSON writer may escape any ASCII arrow character.
+            # This is only a conservative prefilter; decoded text is still
+            # validated below, so literal escape spellings cannot add warnings.
+            markers = (r"\u0000", r"*\u002[dD]*", r"*\u003[eE]*")
             rows = connection.execute(
                 "SELECT id,processing_metadata, (typeof(segments)='blob' OR "
-                "instr(segments, ?) > 0 OR instr(segments, '-->') > 0) AS source_candidate, "
+                "instr(segments, ?) > 0 OR instr(segments, '-->') > 0 OR "
+                "segments GLOB ? OR segments GLOB ?) AS source_candidate, "
                 "(typeof(translations)='blob' OR instr(translations, ?) > 0 OR "
-                "instr(translations, '-->') > 0) AS translation_candidate FROM transcripts WHERE id IN (" +
-                ",".join("?" for _ in selected) + ")", [r"\u0000", r"\u0000", *selected]).fetchall()
+                "instr(translations, '-->') > 0 OR translations GLOB ? OR "
+                "translations GLOB ?) AS translation_candidate FROM transcripts WHERE id IN (" +
+                ",".join("?" for _ in selected) + ")", [*markers, *markers, *selected]).fetchall()
             for row in rows:
                 try:
                     # Only an actual empty JSON object is warning-free; empty
