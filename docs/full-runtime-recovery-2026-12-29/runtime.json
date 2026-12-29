@@ -1,0 +1,217 @@
+{
+  "commit": "ecef9725ffc56b8ad2b95fc1788e6c6ab557c32b",
+  "scope": "runtime-only projection",
+  "truncated": false,
+  "tree": [
+    {
+      "path": ".gitattributes",
+      "sha": "73762d0ceff8173c515bdd2cbbf753412588b4a4",
+      "size": 10953,
+      "mode": "100644",
+      "type": "blob"
+    },
+    {
+      "path": ".gitignore",
+      "sha": "44b1d49b9ef069d603bd63e0d515e7c366a79951",
+      "size": 111,
+      "mode": "100644",
+      "type": "blob"
+    },
+    {
+      "path": "README.md",
+      "sha": "945549145bb0555fd4f20c9b8dfaa47f0c883fb6",
+      "size": 49630,
+      "mode": "100644",
+      "type": "blob"
+    },
+    {
+      "path": "app.py",
+      "sha": "870277ee55655bf923b9568590940209ce5d72b3",
+      "size": 154551,
+      "mode": "100644",
+      "type": "blob"
+    },
+    {
+      "path": "asr_coverage_review.py",
+      "sha": "55eabd253cb0896c9d6126ae6d47813ab6c9c7b4",
+      "size": 11062,
+      "mode": "100644",
+      "type": "blob"
+    },
+    {
+      "path": "asr_timing.py",
+      "sha": "f1cd2ecf26d0a91217886d155f8bfee91745b127",
+      "size": 18412,
+      "mode": "100644",
+      "type": "blob"
+    },
+    {
+      "path": "batch_store.py",
+      "sha": "7e361532ea78482f074fb4cbdc93b984976aaece",
+      "size": 24513,
+      "mode": "100644",
+      "type": "blob"
+    },
+    {
+      "path": "desktop_launcher.py",
+      "sha": "496d95a4b0fab643addc5632d4459f7139473337",
+      "size": 15601,
+      "mode": "100644",
+      "type": "blob"
+    },
+    {
+      "path": "diagnostics.py",
+      "sha": "a0f7e472371b4bd8d1b4b5cf83cfe8c7ddc9afb8",
+      "size": 12776,
+      "mode": "100644",
+      "type": "blob"
+    },
+    {
+      "path": "diarization.py",
+      "sha": "440450ad2f9f49b6381e7ba740309e00b5823b11",
+      "size": 20537,
+      "mode": "100644",
+      "type": "blob"
+    },
+    {
+      "path": "distribution/linux_bundle.py",
+      "sha": "19218dae00210cd9ed5cdc596ed8cbf492573faa",
+      "size": 26124,
+      "mode": "100644",
+      "type": "blob"
+    },
+    {
+      "path": "distribution/prepare_speech.py",
+      "sha": "1a3c0ee0259bca2c0e5099745abdde67829ab7b7",
+      "size": 12352,
+      "mode": "100644",
+      "type": "blob"
+    },
+    {
+      "path": "enhancements.py",
+      "sha": "baddef187837890e6317b50e189424f08e404ab7",
+      "size": 484363,
+      "mode": "100644",
+      "type": "blob"
+    },
+    {
+      "path": "launch.sh",
+      "sha": "cba80fc86482fa9832c19c4d14081711255e1d40",
+      "size": 520,
+      "mode": "100755",
+      "type": "blob"
+    },
+    {
+      "path": "library.py",
+      "sha": "aed727e33d9a13b3d58bb89e85775ff7398d8111",
+      "size": 55573,
+      "mode": "100644",
+      "type": "blob"
+    },
+    {
+      "path": "library_backup.py",
+      "sha": "d93769ccb527f7e785aa8bf1d2b203b1134c366d",
+      "size": 32297,
+      "mode": "100644",
+      "type": "blob"
+    },
+    {
+      "path": "marian_translation.py",
+      "sha": "f7a605fa04f9ea2178ec4763f61e9bdddbaffeab",
+      "size": 35984,
+      "mode": "100644",
+      "type": "blob"
+    },
+    {
+      "path": "models/hy-mt3-1.8b.Modelfile",
+      "sha": "de3662c65cca4648669b3a587376d5e40fd9bd4a",
+      "size": 971,
+      "mode": "100644",
+      "type": "blob"
+    },
+    {
+      "path": "models/hy-mt3-7b.Modelfile",
+      "sha": "20e182a0c5b66967401f7921dbc2e380c4519223",
+      "size": 1084,
+      "mode": "100644",
+      "type": "blob"
+    },
+    {
+      "path": "pytest.ini",
+      "sha": "46dbe32678242c64db664066d17a7d1bfaa33c8d",
+      "size": 255,
+      "mode": "100644",
+      "type": "blob"
+    },
+    {
+      "path": "requirements-speakers-free.txt",
+      "sha": "fd4170e685f145fcdb9fdd32cc907c646edf3ae2",
+      "size": 359,
+      "mode": "100644",
+      "type": "blob"
+    },
+    {
+      "path": "requirements-speakers.txt",
+      "sha": "ba517606e3cd012b19fa92254e279183987abd89",
+      "size": 327,
+      "mode": "100644",
+      "type": "blob"
+    },
+    {
+      "path": "requirements.txt",
+      "sha": "b8ef20de3717e4f81d8d2ecb77083605af635b00",
+      "size": 613,
+      "mode": "100644",
+      "type": "blob"
+    },
+    {
+      "path": "runtime_check.py",
+      "sha": "343b038bbfcce1cd5196cf967f83d6af5895af8e",
+      "size": 3933,
+      "mode": "100644",
+      "type": "blob"
+    },
+    {
+      "path": "source_highlights.py",
+      "sha": "2e0732690f17cfdf1cd59dde6cebc536b1649c5f",
+      "size": 33782,
+      "mode": "100644",
+      "type": "blob"
+    },
+    {
+      "path": "sources.py",
+      "sha": "feba7f40fdb27356032b66cbb744aac8b18ce3a4",
+      "size": 5570,
+      "mode": "100644",
+      "type": "blob"
+    },
+    {
+      "path": "start_linux.sh",
+      "sha": "ad565249ae7f5ba4f3c9af9b915bb75e4f29b0b6",
+      "size": 1853,
+      "mode": "100755",
+      "type": "blob"
+    },
+    {
+      "path": "start_windows.bat",
+      "sha": "b4ec67af9c64b3fed0e40b5225c028f45f18476c",
+      "size": 553,
+      "mode": "100644",
+      "type": "blob"
+    },
+    {
+      "path": "static/index.html",
+      "sha": "becab281bd44c503083daffaa0144a5c361545e9",
+      "size": 113585,
+      "mode": "100644",
+      "type": "blob"
+    },
+    {
+      "path": "translation_weekdays.py",
+      "sha": "e8ed7493b877ea3369112d58fd6eaee398f38563",
+      "size": 12859,
+      "mode": "100644",
+      "type": "blob"
+    }
+  ]
+}
