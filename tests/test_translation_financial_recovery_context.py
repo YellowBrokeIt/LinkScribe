@@ -29,7 +29,7 @@ def test_synthetic_success_preserves_all_original_data(monkeypatch):
     before = deepcopy(original)
     corrected = 'Η απόδειξη δείχνει [[LSAMT_A]] για 2 είδη. Η ξεχωριστή μεταφορά είναι [[LSAMT_B]], όχι [[LSAMT_C]].'
     calls, controls = install(monkeypatch, [ACTUAL[0], [corrected]])
-    assert ai.translate_segments(original, 'el', 'en') == segments([REFERENCE, ACTUAL[0][1]])
+    assert ai.translate_segments(original, 'el', 'en') == segments([REFERENCE, ACTUAL[0][1].replace('Βιτκοιν', 'Bitcoin')])
     assert original == before and len(calls) == 2 and controls
     assert calls[0]['options'] == calls[1]['options']
     assert 'αποχώρηση' not in calls[1]['messages'][0]['content']

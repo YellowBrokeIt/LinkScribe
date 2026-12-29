@@ -16,7 +16,7 @@ def test_finite_source_relative_marker_gaps(monkeypatch):
     calls, _ = install(monkeypatch, [ACTUAL, [RECOVERED]])
     source = segments(SOURCE)
     before = deepcopy(source)
-    assert ai.translate_segments(source, 'el', 'en') == segments([REFERENCE, ACTUAL[1]])
+    assert ai.translate_segments(source, 'el', 'en') == segments([REFERENCE, ACTUAL[1].replace('Βιτκοιν', 'Bitcoin')])
     assert source == before and len(calls) == 2
     spec = calls[1]['format']['properties']['translations']['items']
     pattern = spec['pattern']

@@ -54,7 +54,7 @@ def test_actual_unit_loss_gets_one_whole_entry_recovery(monkeypatch):
     source = segments(SOURCE)
     snapshot = deepcopy(source)
     calls, controls = install(monkeypatch, [ACTUAL, [REFERENCE]])
-    assert ai.translate_segments(source, 'el', 'en') == segments([REFERENCE, ACTUAL[1]])
+    assert ai.translate_segments(source, 'el', 'en') == segments([REFERENCE, ACTUAL[1].replace('Βιτκόιν', 'Bitcoin')])
     assert source == snapshot and len(calls) == 2 and controls
     assert calls[1]['messages'][1] == {'role': 'user', 'content': SOURCE[0]}
     assert 'sats in full after EACH corresponding amount' in calls[1]['messages'][0]['content']
@@ -68,7 +68,7 @@ def test_actual_unit_loss_gets_one_whole_entry_recovery(monkeypatch):
 def test_correct_financial_units_need_no_retry(monkeypatch):
     valid = REFERENCE.replace('5000 sats', '5.000 σατόσι')
     calls, _ = install(monkeypatch, [[valid, ACTUAL[1]]])
-    assert ai.translate_segments(segments(SOURCE), 'el', 'en') == segments([valid, ACTUAL[1]])
+    assert ai.translate_segments(segments(SOURCE), 'el', 'en') == segments([valid, ACTUAL[1].replace('Βιτκόιν', 'Bitcoin')])
     assert len(calls) == 1
 
 

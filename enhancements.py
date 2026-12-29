@@ -2251,6 +2251,44 @@ def _restore_repeated_eleni(source_text: str, translated: str) -> str:
         translated)
 
 
+# Retain a technical proper name when native Greek output misspells it. This
+# is a source-bound spelling correction, not a financial or semantic rewrite.
+_BITCOIN_SOURCE = re.compile(r"\bBitcoin\b")
+_BITCOIN_TERMS = re.compile(r"\b(?:bitcoin|btc|(?:μπ|β)[ιί]τκ[οό][ιίϊΐ]ν)\b", re.I)
+_BITCOIN_MISSPELLING = re.compile(r"β[ιί]τκ[οό][ιίϊΐ]ν", re.I)
+
+
+def _restore_bitcoin_spelling(source_text: str, translated: str) -> str:
+    """Repair one aligned prose occurrence, not quotations or identifiers."""
+    if any(unicodedata.normalize("NFC", text) != text for text in (source_text, translated)):
+        return translated
+    before = list(_BITCOIN_SOURCE.finditer(source_text))
+    after = list(_BITCOIN_TERMS.finditer(translated))
+    if (len(before) != 1 or len(after) != 1
+            or len(_BITCOIN_TERMS.findall(source_text)) != 1
+            or not _BITCOIN_MISSPELLING.fullmatch(after[0].group())):
+        return translated
+    for text, match in ((source_text, before[0]), (translated, after[0])):
+        if (any(ch in text for ch in '«»“”„‟"‘’`\r\n')
+                or re.search(r"(?<!\w)'|'(?!\w)", text)
+                or (match.start() and text[match.start()-1] in "'@#./-_\\")
+                or (match.end() < len(text) and text[match.end()] in "'@#/-_\\")
+                or re.match(r"\.[\w]", text[match.end():])):
+            return translated
+    if re.search(r"\bBitcoin\s+(?:Cash|SV|Gold|Diamond)\b", source_text, re.I):
+        return translated
+    # A translated name moved to a different sentence is not source-bound.
+    # Decimal points without following whitespace do not count as boundaries.
+    boundaries = [list(re.finditer(r"[.!?;;]\s+", text))
+                  for text in (source_text, translated)]
+    if (len(boundaries[0]) != len(boundaries[1])
+            or sum(m.end() <= before[0].start() for m in boundaries[0])
+            != sum(m.end() <= after[0].start() for m in boundaries[1])):
+        return translated
+    start, end = after[0].span()
+    return translated[:start] + "Bitcoin" + translated[end:]
+
+
 # The native Greek-to-English long-form evaluation emitted three spellings
 # of one repeated, article-marked name. Keep the existing canonical target
 # spelling only when the complete source and paragraph alignment prove it.
@@ -2418,6 +2456,8 @@ def _translation_result(segments: list[dict[str, Any]], results: list[dict[str, 
             _check_translation_segment_length(len(item["text"]))
     if source == "en" and target == "el" and len(segments) == len(results):
         results = [item if (text := _restore_repeated_eleni(before["text"], item["text"])) == item["text"]
+                   else {**item, "text": text} for before, item in zip(segments, results)]
+        results = [item if (text := _restore_bitcoin_spelling(before["text"], item["text"])) == item["text"]
                    else {**item, "text": text} for before, item in zip(segments, results)]
         results = [item if (text := _restore_silent_amount_scope(before["text"], item["text"])) == item["text"]
                    else {**item, "text": text} for before, item in zip(segments, results)]

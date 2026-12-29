@@ -31,7 +31,7 @@ def test_semantic_only_defect_retries_complete_entry_once(monkeypatch):
     original = segments(SOURCE)
     before = deepcopy(original)
     calls, controls = install(monkeypatch, [[OBSERVED, ACTUAL[1]], [PROTECTED]])
-    assert ai.translate_segments(original, 'el', 'en') == segments([REFERENCE, ACTUAL[1]])
+    assert ai.translate_segments(original, 'el', 'en') == segments([REFERENCE, ACTUAL[1].replace('Βιτκόιν', 'Bitcoin')])
     assert original == before and len(calls) == 2 and controls
     assert calls[1]['messages'][1] == {'role': 'user', 'content': 'The receipt shows [[LSAMT_A]] for 2 items. The separate transfer is [[LSAMT_B]], not [[LSAMT_C]].'}
     assert HINT in calls[1]['messages'][0]['content']
@@ -94,7 +94,7 @@ def test_unrelated_transfer_has_no_financial_hint(source):
 
 def test_correct_first_reply_no_extra_call(monkeypatch):
     calls, _ = install(monkeypatch, [[REFERENCE, ACTUAL[1]]])
-    assert ai.translate_segments(segments(SOURCE), 'el', 'en') == segments([REFERENCE, ACTUAL[1]])
+    assert ai.translate_segments(segments(SOURCE), 'el', 'en') == segments([REFERENCE, ACTUAL[1].replace('Βιτκόιν', 'Bitcoin')])
     assert len(calls) == 1
 
 
@@ -111,7 +111,7 @@ def test_native_semantic_retry_unit_loss_now_uses_bounded_marker_schema(monkeypa
 
 def test_native_first_reply_with_synthetic_protected_recovery(monkeypatch):
     calls, _ = install(monkeypatch, [NATIVE_FIRST, [PROTECTED]])
-    assert ai.translate_segments(segments(SOURCE), 'el', 'en') == segments([REFERENCE, NATIVE_FIRST[1]])
+    assert ai.translate_segments(segments(SOURCE), 'el', 'en') == segments([REFERENCE, NATIVE_FIRST[1].replace('Βιτκόιν', 'Bitcoin')])
     assert len(calls) == 2
 
 

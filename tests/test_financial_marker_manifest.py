@@ -17,7 +17,7 @@ def test_exact_inventory_on_existing_retry(monkeypatch):
     source = segments(SOURCE)
     before = deepcopy(source)
     calls = install(monkeypatch, [SOURCE, MASKED_GREEK])
-    assert ai.translate_segments(source, 'el', 'en') == segments(GREEK)
+    assert ai.translate_segments(source, 'el', 'en') == segments([GREEK[0], GREEK[1].replace('Βιτκοιν', 'Bitcoin')])
     assert source == before and len(calls) == 2
     system = calls[1]['messages'][0]['content']
     assert '[[LSAMT_...]]' not in system

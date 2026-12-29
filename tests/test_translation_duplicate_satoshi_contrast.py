@@ -17,7 +17,7 @@ def test_exact_duplicate_response_retries_with_protected_amounts(monkeypatch):
     original = segments(SOURCE)
     before = deepcopy(original)
     calls, controls = install(monkeypatch, [OBSERVED, [RECOVERED]])
-    assert ai.translate_segments(original, 'el', 'en') == segments([REFERENCE, OBSERVED[1]])
+    assert ai.translate_segments(original, 'el', 'en') == segments([REFERENCE, OBSERVED[1].replace('Βιτκοιν', 'Bitcoin')])
     assert original == before and len(calls) == 2 and controls
     assert calls[1]['messages'][1]['content'] == 'The receipt shows [[LSAMT_A]] for 2 items. The separate transfer is [[LSAMT_B]], not [[LSAMT_C]].'
     assert 'exactly once' in calls[1]['messages'][0]['content']
