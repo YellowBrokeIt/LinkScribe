@@ -207,7 +207,7 @@ def _decode_options(raw: bytes, storage: str, encoding: str) -> dict[str, Any] |
 
 def claim_item(job_id: str, *, expected_source: str | None = None,
                expected_options: dict[str, Any] | None = None) -> dict[str, Any] | None:
-    """Start a pending item, or return its terminal journal state unchanged."""
+    """Claim pending media work, or signal terminal/saved-record recovery."""
     with _db() as conn:
         conn.execute("BEGIN IMMEDIATE")
         row = _admit_item_write(conn, job_id)
@@ -234,6 +234,13 @@ def claim_item(job_id: str, *, expected_source: str | None = None,
                 actual = options.get(key, False if key == "highlights" else None)
                 if type(actual) is not type(expected) or actual != expected:
                     raise ValueError("Saved batch settings changed before processing; no media was retrieved.")
+        # A transcript can arrive between the worker's first recovery read
+        # and this claim (e.g. backup restoration). Check existence under
+        # the same write transaction before authorizing media work. The
+        # caller must still validate the saved record and acknowledge it;
+        # do not change the journal or trust its content here.
+        if conn.execute("SELECT 1 FROM transcripts WHERE id=?", (job_id,)).fetchone() is not None:
+            return {"status": "done", "error": ""}
         conn.execute("UPDATE batch_queue_items SET status='working',error='',library_id='',updated_at=? WHERE job_id=?",
                      (time.time(), job_id))
         return None
