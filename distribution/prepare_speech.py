@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 
 # Hub cache directory names for the supported Faster-Whisper aliases.
 MODEL_REPOS = {
@@ -104,6 +105,17 @@ def _read_copy_manifest(path: Path) -> dict:
         raise ValueError('Invalid portable speech cache manifest.') from exc
 
 
+def _regular_file_identity(path: Path) -> tuple[int, int, int, int, int]:
+    """Detect ordinary replacement or mutation without rereading model weights."""
+    try:
+        info = path.lstat()
+    except OSError:
+        raise ValueError('Portable speech cache changed during verification.') from None
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError('Portable speech cache must contain regular copied files.')
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
 def verify_copy(size: str, root: Path) -> Path:
     """Check a portable cache without importing or contacting the Hub."""
     if size not in MODELS:
@@ -112,6 +124,7 @@ def verify_copy(size: str, root: Path) -> Path:
     if (root.is_symlink() or manifest_path.is_symlink() or not manifest_path.is_file()
             or manifest_path.stat().st_size > 65536):
         raise ValueError('Invalid portable speech cache manifest.')
+    manifest_identity = _regular_file_identity(manifest_path)
     manifest = _read_copy_manifest(manifest_path)
     repo, revision, files = manifest.get('repo'), manifest.get('revision'), manifest.get('files')
     if (type(manifest.get('format')) is not int or manifest['format'] != 1
@@ -130,6 +143,7 @@ def verify_copy(size: str, root: Path) -> Path:
     actual = snapshot_files(snapshot)
     if set(files) != {p.name for p in actual} or set(files) != {p.name for p in snapshot.iterdir()}:
         raise ValueError('Unexpected or missing portable speech cache files.')
+    identities = {p: _regular_file_identity(p) for p in actual}
     if any(p.is_symlink() or digest(p) != files[p.name] for p in actual):
         raise ValueError('Portable speech cache integrity check failed.')
     # Hashing the weights can take a while. Recheck the selected reference
@@ -137,6 +151,12 @@ def verify_copy(size: str, root: Path) -> Path:
     if any(p.is_symlink() for p in (root, root / repo, snapshot.parent, snapshot, ref.parent, ref)):
         raise ValueError('Portable speech cache must contain regular copied files.')
     cache_layout(snapshot)
+    # Earlier members and the manifest may have changed while hashing later
+    # weights. Check the complete inventory and metadata again before success.
+    if (set(files) != {p.name for p in snapshot.iterdir()}
+            or _regular_file_identity(manifest_path) != manifest_identity
+            or any(_regular_file_identity(p) != identity for p, identity in identities.items())):
+        raise ValueError('Portable speech cache changed during verification.')
     return snapshot
 
 
