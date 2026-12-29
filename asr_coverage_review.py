@@ -18,6 +18,17 @@ SCAN_FRAMES = 1500
 MAX_REGIONS = 3
 
 
+def _finite_timestamp(value):
+    if not isinstance(value, Real) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except (OverflowError, ValueError, TypeError):
+        # An arbitrary Real may fail conversion even before the physical
+        # interval check. Invalid evidence is not an advisory result.
+        return False
+
+
 def _islands(audio):
     """Return nonzero groups separated by long zero runs; bounded block scans."""
     count = len(audio) // FRAME
@@ -98,8 +109,7 @@ def _all_review_regions(audio, segments):
         if not isinstance(s, dict):
             return []
         a, b, text = s.get('start'), s.get('end'), s.get('text')
-        if (not all(isinstance(v, Real) and not isinstance(v, bool) and math.isfinite(v)
-                    for v in (a, b)) or not 0 <= a < b <= len(audio)/RATE or a < previous or
+        if (not all(_finite_timestamp(v) for v in (a, b)) or not 0 <= a < b <= len(audio)/RATE or a < previous or
                 not isinstance(text, str) or not text.strip()):
             return []
         previous = a
@@ -200,8 +210,7 @@ def _repeat_review_regions(audio, segments, no_speech_scores):
         if not isinstance(row, dict):
             return []
         a, b, text = row.get('start'), row.get('end'), row.get('text')
-        if (not all(isinstance(v, Real) and not isinstance(v, bool) and math.isfinite(v)
-                    for v in (a, b)) or not 0 <= a < b <= len(audio)/RATE or a < previous_start or
+        if (not all(_finite_timestamp(v) for v in (a, b)) or not 0 <= a < b <= len(audio)/RATE or a < previous_start or
                 not isinstance(text, str) or not text.strip()):
             return []
         previous_start = a
