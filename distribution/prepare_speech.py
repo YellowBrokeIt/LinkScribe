@@ -132,6 +132,11 @@ def verify_copy(size: str, root: Path) -> Path:
         raise ValueError('Unexpected or missing portable speech cache files.')
     if any(p.is_symlink() or digest(p) != files[p.name] for p in actual):
         raise ValueError('Portable speech cache integrity check failed.')
+    # Hashing the weights can take a while. Recheck the selected reference
+    # before claiming that this cache is resolvable by the next launch.
+    if any(p.is_symlink() for p in (root, root / repo, snapshot.parent, snapshot, ref.parent, ref)):
+        raise ValueError('Portable speech cache must contain regular copied files.')
+    cache_layout(snapshot)
     return snapshot
 
 
@@ -186,6 +191,11 @@ def prepare(size: str, *, check_only: bool = False) -> Path:
     # A cached snapshot path by itself is not evidence that all required
     # files were downloaded. Hub snapshots legitimately contain symlinks.
     snapshot_files(snapshot)
+    # The next model load resolves the alias again. Do not report readiness
+    # for an unrelated repository or a snapshot whose main ref has changed.
+    repo, _ = cache_layout(snapshot)
+    if repo != MODEL_REPOS[size]:
+        raise ValueError('Cached repository does not match the requested speech model.')
     return snapshot
 
 
