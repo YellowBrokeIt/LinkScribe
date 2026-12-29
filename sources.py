@@ -22,10 +22,14 @@ class Source:
 
 
 def parse_source(raw: str) -> Source:
+    if not isinstance(raw, str):
+        raise ValueError("Enter one valid video link (2048 characters or fewer).")
     raw = raw.strip()
     if not raw or len(raw) > 2048 or any(ord(c) < 32 for c in raw):
         raise ValueError("Enter one valid video link (2048 characters or fewer).")
-    if raw.partition("/")[0].lower() in {
+    # Apply the same single DNS root-dot rule to explicitly allowed
+    # scheme-less hosts as to links that already include a scheme.
+    if raw.partition("/")[0].lower().removesuffix(".") in {
         "youtu.be", "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com",
         "www.youtube-nocookie.com", "vimeo.com", "www.vimeo.com", "player.vimeo.com",
         "dailymotion.com", "www.dailymotion.com", "dai.ly",
