@@ -237,12 +237,18 @@ def _ensure_server_locked(root: Path, *, port: int, startup_timeout: float,
             _check_cancelled(cancelled)
             if process.poll() is not None:
                 raise LauncherError(f"LinkScribe exited with code {process.returncode}; see {log_hint}.")
-            healthy = probe(root, port=port, timeout=min(10, max(0.1, deadline - time.monotonic())))
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            healthy = probe(root, port=port, timeout=min(10, remaining))
             _check_cancelled(cancelled)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
             if healthy:
                 ready = True
                 return process
-            time.sleep(0.25)
+            time.sleep(min(0.25, remaining))
         raise LauncherError(f"LinkScribe did not become healthy; see {log_hint}.")
     finally:
         if process is not None and not ready:
@@ -290,9 +296,12 @@ def main(*, foreground: bool = False) -> int:
     except LauncherError as exc:
         print(str(exc), file=sys.stderr)
         return 1
+    except KeyboardInterrupt:
+        # Startup owns and reaps any unready child; do not touch reused servers.
+        return 130
     url = f"http://{HOST}:{PORT}"
-    print(f"LinkScribe is ready at {url}")
     try:
+        print(f"LinkScribe is ready at {url}")
         open_browser(url)
         if foreground and child is not None:
             print("Press Ctrl+C to stop this LinkScribe server; see server.log for details.")
