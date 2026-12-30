@@ -320,7 +320,15 @@ def _checked_bundle_zip(raw):
     count, size = end[zipfile._ECD_ENTRIES_TOTAL], end[zipfile._ECD_SIZE]
     start = end[zipfile._ECD_LOCATION] - size
     if end[zipfile._ECD_SIGNATURE] == zipfile.stringEndArchive64:
-        start -= zipfile.sizeEndCentDir64 + zipfile.sizeEndCentDir64Locator
+        # Older CPython reports the ordinary EOCD location; newer patched
+        # versions report the ZIP64 EOCD location itself. Read the signature
+        # at the reported offset instead of relying on the Python version.
+        raw.seek(end[zipfile._ECD_LOCATION])
+        location_signature = raw.read(4)
+        if location_signature == zipfile.stringEndArchive:
+            start -= zipfile.sizeEndCentDir64 + zipfile.sizeEndCentDir64Locator
+        elif location_signature != zipfile.stringEndArchive64:
+            raise ValueError('Invalid ZIP64 archive trailer location.')
     if not 0 < count <= MAX_ENTRIES or not 0 < size <= MAX_DIRECTORY_BYTES or start < 0:
         raise ValueError('Bundle archive inventory exceeds limits or is invalid.')
     raw.seek(start)

@@ -108,3 +108,30 @@ def test_zip64_trailer_is_admitted(monkeypatch):
     with bundle._checked_bundle_zip(data) as archive:
         assert archive.read('LinkScribe/fixture') == b'x' * 200
     assert not data.closed
+
+
+@pytest.mark.parametrize('legacy_location', [False, True])
+def test_zip64_preflight_location_contracts(monkeypatch, legacy_location):
+    data = io.BytesIO()
+    monkeypatch.setattr(zipfile, 'ZIP64_LIMIT', 100)
+    with zipfile.ZipFile(data, 'w') as archive:
+        archive.writestr('LinkScribe/fixture', b'x' * 200)
+        archive.comment = b'ZIP64 comment'
+    read_end = zipfile._EndRecData
+    raw = data.getvalue()
+    eocd = raw.rfind(zipfile.stringEndArchive)
+    zip64_eocd = raw.rfind(zipfile.stringEndArchive64)
+    calls = 0
+
+    def read_location(stream):
+        nonlocal calls
+        result = read_end(stream)
+        calls += 1
+        if calls == 1:
+            result[zipfile._ECD_LOCATION] = eocd if legacy_location else zip64_eocd
+        return result
+
+    monkeypatch.setattr(zipfile, '_EndRecData', read_location)
+    with bundle._checked_bundle_zip(data) as archive:
+        assert archive.read('LinkScribe/fixture') == b'x' * 200
+    assert calls == 2

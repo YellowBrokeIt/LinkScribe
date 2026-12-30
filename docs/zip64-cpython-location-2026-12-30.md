@@ -1,0 +1,9 @@
+# ZIP64 central-directory preflight compatibility — 2026-12-30
+
+The user-provided source ZIP at 149986a900eb08ef6ac1b7480ac434b1ad2a2a45 was independently checked against the complete recursive Git tree: all 3,768 blob paths, sizes, hashes and executable modes matched; no missing or extra files. Archive SHA-256: 0d26b2b12bf9f63b8dfcd1b31896458c3d1a7721dad730813aaa78feae9982a0.
+
+Python 3.12.16 on Linux reproduced test_zip64_trailer_is_admitted failing with Invalid bundle archive inventory header. The patched standard-library ZIP64 trailer reader sets _ECD_LOCATION to the ZIP64 record, whereas older versions report the regular EOCD. The old preflight unconditionally subtracted both ZIP64 records, so on this runtime it mislocated the directory. The correction distinguishes the actual signatures at the reported location and applies the adjustment only for the ordinary EOCD; inventory, count, size, and member validation are unchanged.
+
+Tested in a separate local patch copy: 13 inventory tests passed, including a real forced ZIP64 archive with comment and both simulated location contracts. Broader focused packaging tests (inventory, LZMA, requirement preflight, stream and member integrity) passed 96 tests. The older location is simulated on the new runtime; no separate older Python execution is claimed.
+
+The recovered baseline installed native dependencies, imported PyAV 16.1.0, faster-whisper 1.2.1, and CTranslate2 4.9.5, decoded a real Greek FLEURS audio fixture and ran native voice activity detection. FastAPI TestClient returned 200 for / and /health. No loaded Whisper model inference, semantic evaluation, live-source acquisition or hosted cross-platform qualification is claimed. Full baseline testing is a separate activity and known failures remain. No v1.0 gate closed; version remains 0.3.0. No update to master, draft PR #2, or the source review branch.
