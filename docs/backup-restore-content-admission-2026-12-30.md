@@ -9,3 +9,13 @@ Verification: 96 passed in 21.83 s, wall 28.16 s, peak reported RSS 159308 KiB. 
 Git blob hashes of locally tested files: library_backup.py 0dede08203dca415ff851660d17a0403940bdc45; tests/test_backup_restore_content_admission.py 9e175b6637bed43fe16a674da635fa9f373dfaf5.
 
 Native ASR still blocked in this environment: Python 3.13.5, av/faster_whisper/yt_dlp/ctranslate2 absent; pip install --retries 0 --timeout 5 'av>=11,<17' returned no matching distribution and public host DNS lookup returned no addresses. No additional hosted run dispatched for this narrow backup fix. Version and release gates unchanged; full speech, language, providers, browser and resource acceptance remain open.
+
+## Broader backup qualification completed in bounded groups
+
+The previously timed-out single invocation was split into disjoint commands; all maintained tests/test_backup_*.py modules, test_restore_upload_stream.py and test_streamed_backup.py completed: **394 passed**, no failed or skipped cases. The original 96 are included, not counted twice. The additional executions were:
+
+- 95 passed in 6.09 s (wall 12.34 s; peak 167512 KiB): test_backup_directory_bound.py, test_backup_descriptors.py, test_backup_manifest_preflight.py, test_backup_stage_count.py, test_backup_text_damage.py, test_restore_upload_stream.py.
+- 127 passed in 5.47 s (wall 10.38 s; peak 183448 KiB): test_backup_ambiguous_input.py, test_backup_chapter_order.py, test_backup_download_stream.py, test_backup_header_agreement.py, test_backup_local_lengths.py, test_backup_temporal_alignment.py, test_backup_write_limit.py, test_backup_zip_member_bounds.py.
+- 76 passed in 1.44 s (wall 6.76 s; peak 136304 KiB): test_backup_deflate_completion.py.
+
+The compare from 149986a to 52a32b4 shows no changed source or test modules in these backup groups. The new production and regression blobs match local tested hashes. These are grouped test-process measurements (not a single full suite run or application resource gate). Existing prior evidence, including the timed-out invocation, remains retained. No full v1.0 qualification claimed.
