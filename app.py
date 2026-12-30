@@ -853,12 +853,22 @@ def _download_youtube_audio(job_id: str, video_id: str) -> tuple[Path, str]:
 def _check_uploaded_duration(path: Path) -> None:
     try:
         import av
-    except (ImportError, OSError) as exc:
+        open_media = av.open
+        if not callable(open_media):
+            raise AttributeError("PyAV open is unavailable")
+    except (ImportError, OSError, AttributeError) as exc:
         raise LocalDependencyError("audio decoder (PyAV)") from exc
     try:
-        with av.open(str(path)) as container:
-            if container.duration is not None and container.duration / av.time_base > MAX_SECONDS:
-                raise ReadableError("The recording exceeds the 2-hour limit.")
+        with open_media(str(path)) as container:
+            if container.duration is not None:
+                try:
+                    time_base = av.time_base
+                    if type(time_base) is not int or time_base <= 0:
+                        raise AttributeError("PyAV time base is unavailable")
+                except (ImportError, OSError, AttributeError) as exc:
+                    raise LocalDependencyError("audio decoder (PyAV)") from exc
+                if container.duration / time_base > MAX_SECONDS:
+                    raise ReadableError("The recording exceeds the 2-hour limit.")
     except ReadableError:
         raise
     except Exception as exc:
@@ -1021,7 +1031,15 @@ def _decode_bounded_audio(path: str, sampling_rate: int = 16000):
     """Match the mono PCM frontend while enforcing the decoded sample cap incrementally."""
     try:
         import av
-    except (ImportError, OSError) as exc:
+        open_media = av.open
+        resampler_type = av.audio.resampler.AudioResampler
+        fifo_type = av.audio.fifo.AudioFifo
+        invalid_data_error = av.error.InvalidDataError
+        if (not all(callable(value) for value in (open_media, resampler_type, fifo_type))
+                or not isinstance(invalid_data_error, type)
+                or not issubclass(invalid_data_error, Exception)):
+            raise AttributeError("PyAV decoder API is incomplete")
+    except (ImportError, OSError, AttributeError) as exc:
         raise LocalDependencyError("audio decoder (PyAV)") from exc
     try:
         import numpy as np
@@ -1030,8 +1048,8 @@ def _decode_bounded_audio(path: str, sampling_rate: int = 16000):
 
     maximum_samples = sampling_rate * MAX_SECONDS
     samples = 0
-    resampler = av.audio.resampler.AudioResampler(format="s16", layout="mono", rate=sampling_rate)
-    fifo = av.audio.fifo.AudioFifo()
+    resampler = resampler_type(format="s16", layout="mono", rate=sampling_rate)
+    fifo = fifo_type()
     # Large recordings must not keep the complete int16 PCM buffer resident
     # while allocating their float32 waveform. Short recordings stay in RAM;
     # longer ones use a private, automatically closed temporary spool.
@@ -1062,14 +1080,14 @@ def _decode_bounded_audio(path: str, sampling_rate: int = 16000):
                     raise ReadableError("Could not write temporary audio storage. Check available disk space.") from exc
                 samples += frame.samples
 
-        with av.open(path, mode="r", metadata_errors="ignore") as container:
+        with open_media(path, mode="r", metadata_errors="ignore") as container:
             frames = iter(container.decode(audio=0))
             while True:
                 try:
                     frame = next(frames)
                 except StopIteration:
                     break
-                except av.error.InvalidDataError:
+                except invalid_data_error:
                     # Preserve faster-whisper's invalid-frame policy.
                     continue
                 frame.pts = None
