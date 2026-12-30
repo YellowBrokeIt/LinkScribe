@@ -430,6 +430,28 @@ def _local_requirements_only(root, wheels):
 
 def install(root):
     root = root.resolve()
+    if sys.platform != 'linux':
+        raise ValueError('Bundle requires its original Linux architecture and Python minor version.')
+    import fcntl
+
+    # The source installer and desktop launcher use the same persistent inode.
+    # A venv's interpreter can exist before pip has finished installing its
+    # dependencies. Do not let a cooperating launcher start that partial app.
+    try:
+        lock = (root / '.startup.lock').open('a+b')
+    except OSError as exc:
+        raise ValueError('Could not open the LinkScribe startup lock.') from exc
+    with lock:
+        try:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ValueError('Another LinkScribe installation or startup holds the lock; retry after it finishes.') from exc
+        # Keep the lock through verification, pip, failure cleanup and return.
+        # Closing the descriptor releases it without unlinking the lock file.
+        return _install_locked(root)
+
+
+def _install_locked(root):
     wheels = verify(root)
     if not shutil.which('ffmpeg'):
         raise ValueError('System ffmpeg is required before installation.')
