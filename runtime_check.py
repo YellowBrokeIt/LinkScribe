@@ -35,9 +35,15 @@ def _version_output(runtime: str, executable: str) -> tuple[int, int, int] | Non
             return None
         # Version identifiers are ASCII. Unrelated localized stderr or later
         # stdout lines must not cause decoding of the valid first version line to fail.
-        first = result.stdout.splitlines()[0] if result.stdout else b""
-        pattern = rb"deno\s+(\d+)\.(\d+)\.(\d+)(?:\s|$)" if runtime == "deno" else rb"v(\d+)\.(\d+)\.(\d+)(?:\s|$)"
-        match = re.match(pattern, first)
+        if runtime == "deno":
+            first = result.stdout.splitlines()[0] if result.stdout else b""
+            match = re.match(rb"deno\s+(\d+)\.(\d+)\.(\d+)(?:\s|$)", first)
+        else:
+            # Node prints a bare stable SemVer. A suffix, leading zero, or
+            # embedded carriage return must not establish security-patch status.
+            newline = result.stdout.find(b"\n")
+            first = (result.stdout[:newline] if newline >= 0 else result.stdout).removesuffix(b"\r")
+            match = re.fullmatch(rb"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", first)
         return tuple(map(int, match.groups())) if match else None
     except (OSError, subprocess.TimeoutExpired, IndexError, ValueError, TypeError):
         return None
