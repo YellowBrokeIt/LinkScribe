@@ -30,7 +30,7 @@ def test_mutation_core_admission(tmp_path, monkeypatch, encoding, invalid, field
     # Emulate damage after the caller's successful read without changing its
     # optimistic-lock token. Include the mirrored batch title in the snapshot.
     with library._transaction() as conn:
-        conn.execute("CREATE TABLE batch_queue_items (title TEXT, updated_at REAL, library_id TEXT, job_id TEXT, status TEXT NOT NULL DEFAULT 'done', error TEXT NOT NULL DEFAULT '')")
+        conn.execute("CREATE TABLE batch_queue_items (title TEXT, updated_at REAL, library_id TEXT, job_id TEXT, status TEXT NOT NULL DEFAULT 'done', error TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT 'uploaded:a.wav')")
         for identifier in (ID, PEER):
             conn.execute("INSERT INTO batch_queue_items (title,updated_at,library_id,job_id) VALUES (?,?,?,?)",
                          ("Τίτλος", revision, identifier, identifier))

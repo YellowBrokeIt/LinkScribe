@@ -15,7 +15,7 @@ def seed(tmp_path, monkeypatch, raw, encoding="UTF-8"):
         conn.execute(f"PRAGMA encoding='{encoding}'")
         conn.execute("CREATE TABLE encoding_probe (value TEXT)")
     with library._transaction() as conn:
-        conn.execute("CREATE TABLE batch_queue_items (job_id TEXT, library_id TEXT, title TEXT, updated_at REAL, status TEXT NOT NULL DEFAULT 'done', error TEXT NOT NULL DEFAULT '')")
+        conn.execute("CREATE TABLE batch_queue_items (job_id TEXT, library_id TEXT, title TEXT, updated_at REAL, status TEXT NOT NULL DEFAULT 'done', error TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT 'source')")
         conn.execute("INSERT INTO batch_queue_items (job_id,library_id,title,updated_at) VALUES ('a','a','Original',1)")
         conn.execute("""INSERT INTO transcripts
             (id,source,title,language,method,segments,plain_text,translations,summary,highlights,processing_metadata,created_at,updated_at)
