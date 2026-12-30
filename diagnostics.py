@@ -33,7 +33,11 @@ def _module_available(name: str) -> bool:
             # search path so namespace discovery does not require a parent in
             # sys.modules. No loader is executed.
             spec = PathFinder.find_spec(child, list(locations))
-        return spec is not None
+        # A namespace is valid as an intermediate parent (e.g. pyannote),
+        # but every requested runtime leaf is a concrete module/package.
+        # Orphaned namespace directories have no origin even after import.
+        # Do not let these suppress the missing-dependency setup warnings.
+        return spec is not None and getattr(spec, "origin", None) is not None
     except (ImportError, ModuleNotFoundError, ValueError, OSError):
         return False
 
