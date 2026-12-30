@@ -191,6 +191,8 @@ def project_segments(baseline, raw, adjusted, mapping, windows, duration, bound:
         words = candidate.get("words")
         try:
             _require(mapped and isinstance(words, (list, tuple)) and
+                     all(isinstance(word, dict) and isinstance(word.get("word"), str)
+                         for word in words) and
                      "".join(word["word"] for word in words).strip() == original["text"],
                      "Incomplete word-to-segment mapping")
             start, end = _bounded(bound, candidate["start"], candidate["end"], duration)
