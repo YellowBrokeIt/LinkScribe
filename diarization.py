@@ -187,11 +187,14 @@ def embed_windows(audio, windows, config, cache_dir):
 
     if not windows:
         raise DiarizationError("No acoustic windows were supplied for embedding.")
-    encoder = _encoder(str(cache_dir))
     previous_threads = torch.get_num_threads()
     result = []
     try:
+        # Loading/initializing a CPU model also performs native tensor work.
+        # Apply the same thread budget before construction and restore it
+        # even if model loading fails before the first inference batch.
         torch.set_num_threads(config.cpu_threads)
+        encoder = _encoder(str(cache_dir))
         with torch.inference_mode():
             for offset in range(0, len(windows), config.embedding_batch_size):
                 batch = windows[offset:offset + config.embedding_batch_size]
