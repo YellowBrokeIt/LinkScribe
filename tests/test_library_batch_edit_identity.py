@@ -37,7 +37,7 @@ def database(tmp_path, monkeypatch, request):
 def insert_job(path, job_id, link, position):
     with sqlite3.connect(path) as conn:
         conn.execute('INSERT INTO batch_queue_items VALUES(?,?,?,?,?,?,?,?,?)',
-                     ('batch', position, job_id, 'source', 'Journal ' + job_id,
+                     ('batch', position, job_id, 'uploaded:clip.wav', 'Journal ' + job_id,
                       'working' if link == '' else 'done', '', link, 2))
 
 

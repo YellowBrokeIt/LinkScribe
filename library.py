@@ -1109,15 +1109,17 @@ def update_revision(identifier: str, title: str, segments: list[dict[str, Any]],
                 (title, json.dumps(segments,ensure_ascii=False), _plain(segments),
                  metadata_json, now, identifier))
         if connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='batch_queue_items'").fetchone():
-            # A journal pointer is not an independent identity. Match the job
-            # itself, and do not rewrite rows with damaged/cross-job pointers.
-            # Library-only restoration does not resurrect a removed batch item.
-            # Its title and timestamp describe the original removal receipt.
-            from batch_store import REMOVED_ERROR
+            # A job ID and pointer alone do not prove source identity: a
+            # library-only backup may restore that ID for another recording.
+            # Match the admitted native source bytes, not a coerced BLOB or a
+            # normalized URL. Preserve terminal removal and mismatch receipts.
+            from batch_store import REMOVED_ERROR, SOURCE_MISMATCH_ERROR
             connection.execute("""UPDATE batch_queue_items SET title=?,updated_at=?
                 WHERE job_id=? AND typeof(library_id)='text' AND library_id IN ('', job_id)
-                  AND NOT (status='error' AND error=?)""",
-                               (title, now, identifier, REMOVED_ERROR))
+                  AND typeof(source)='text' AND CAST(source AS BLOB)=?
+                  AND NOT (status='error' AND error IN (?,?))""",
+                               (title, now, identifier, existing["source"],
+                                REMOVED_ERROR, SOURCE_MISMATCH_ERROR))
         return now if cursor.rowcount > 0 else None
 
 
