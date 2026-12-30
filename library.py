@@ -79,6 +79,34 @@ def _translation_subtitle_warnings(translations: dict[str, Any]) -> list[str]:
             for note in _subtitle_text_warnings(f"translation_{lang}", items)]
 
 
+def _subtitle_note_set(prefix: str) -> set[str]:
+    return {f"{prefix}.srt / {prefix}.vtt unavailable: {SUBTITLE_NUL_MESSAGE}",
+            *(f"{prefix}.srt unavailable: {message}" for message in (
+                SRT_TIMING_TEXT_MESSAGE, SRT_ASS_TEXT_MESSAGE, SRT_MARKUP_TEXT_MESSAGE))}
+
+
+def _project_subtitle_warnings(warnings: list[str], prefix: str,
+                               segments: list[dict[str, Any]]) -> list[str]:
+    """Refresh exact availability notices; leave all other provenance intact."""
+    current = _subtitle_text_warnings(prefix, segments)
+    obsolete = _subtitle_note_set(prefix).difference(current)
+    projected = [note for note in warnings if note not in obsolete]
+    return projected + [note for note in current if note not in projected]
+
+
+def _project_translation_warnings(warnings, translations, *, complete):
+    # If raw optional data was damaged, only refresh independently admitted
+    # targets. A missing target in a complete object is known to be absent.
+    for lang, items in translations.items():
+        warnings = _project_subtitle_warnings(warnings, f"translation_{lang}", items)
+    if complete:
+        for lang in ("en", "el"):
+            if lang not in translations:
+                warnings = _project_subtitle_warnings(warnings, f"translation_{lang}", [])
+    return warnings
+
+
+
 def _connect():
     DB_FILE.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(DB_FILE, timeout=30)
@@ -329,10 +357,10 @@ def _row(row: sqlite3.Row) -> dict[str, Any]:
     data["processing_metadata"] = _read_processing_metadata(data.get("processing_metadata"))
     # Older backups and recordings can lack current subtitle-text warnings.
     # Derive availability from admitted source without changing provenance.
-    for note in _subtitle_text_warnings("transcript", data["segments"]):
-        warnings = data["processing_metadata"].setdefault("warnings", [])
-        if note not in warnings:
-            warnings.append(note)
+    metadata = data["processing_metadata"]
+    warnings = _project_subtitle_warnings(metadata.get("warnings", []), "transcript", data["segments"])
+    if warnings or "warnings" in metadata:
+        metadata["warnings"] = warnings
     for field in ("created_at", "updated_at"):
         if data[field] is None:
             label = "creation time" if field == "created_at" else "revision"
@@ -352,6 +380,7 @@ def _row(row: sqlite3.Row) -> dict[str, Any]:
     # Decode optional enhancements independently. A broken saved translation or
     # summary must not make intact source text or the other enhancement vanish.
     # This is a read-only recovery view; strict backups still inspect raw rows.
+    translations_complete = True
     for key, fallback, label in (("translations", {}, "translations"),
                                  ("summary", None, "summary")):
         raw = data[key]
@@ -363,6 +392,8 @@ def _row(row: sqlite3.Row) -> dict[str, Any]:
                 _validate_timed_enhancements(data["segments"], {}, decoded)
             data[key] = decoded
         except (ValueError, TypeError, RecursionError) as exc:
+            if key == "translations":
+                translations_complete = False
             recovered = (_recover_saved_translation(raw, data["segments"])
                          if key == "translations" else {})
             data[key] = recovered if recovered else fallback
@@ -379,10 +410,10 @@ def _row(row: sqlite3.Row) -> dict[str, Any]:
     # A missing saved target can be generated after the initial export. Its
     # current subtitle availability is derived from admitted translation data,
     # not from the bounded history saved with the original recognition.
-    for note in _translation_subtitle_warnings(data["translations"]):
-        warnings = data["processing_metadata"].setdefault("warnings", [])
-        if note not in warnings:
-            warnings.append(note)
+    warnings = _project_translation_warnings(metadata.get("warnings", []), data["translations"],
+                                            complete=translations_complete)
+    if warnings or "warnings" in metadata:
+        metadata["warnings"] = warnings
     try:
         data["highlights"] = (_decode_optional_json(data["highlights"])
                               if data.get("highlights") is not None else None)
@@ -771,8 +802,10 @@ def get_processing_warnings(identifiers: list[str]) -> dict[str, list[str]]:
                 # in this same SQLite read snapshot, independently of any
                 # damage to historical processing metadata.
                 source_check = (bool(row["source_candidate"])
-                                and _SOURCE_SUBTITLE_NUL_WARNING not in valid)
-                translation_check = bool(row["translation_candidate"])
+                                or not _subtitle_note_set("transcript").isdisjoint(valid))
+                translation_check = (bool(row["translation_candidate"])
+                                     or any(not _subtitle_note_set(f"translation_{lang}").isdisjoint(valid)
+                                            for lang in ("en", "el")))
                 if source_check or translation_check:
                     candidate = connection.execute(
                         "SELECT CAST(segments AS BLOB) AS source, "
@@ -787,15 +820,17 @@ def get_processing_warnings(identifiers: list[str]) -> dict[str, list[str]]:
                             pass
                         else:
                             if source_check:
-                                valid.extend(_subtitle_text_warnings("transcript", segments))
+                                valid = _project_subtitle_warnings(valid, "transcript", segments)
                             if translation_check:
                                 raw = candidate["translations"]
+                                complete = True
                                 try:
                                     translations = _decode_optional_json(raw)
                                     _validate_timed_enhancements(segments, translations, None)
                                 except (ValueError, TypeError, RecursionError, OverflowError):
+                                    complete = False
                                     translations = _recover_saved_translation(raw, segments)
-                                valid.extend(_translation_subtitle_warnings(translations))
+                                valid = _project_translation_warnings(valid, translations, complete=complete)
                 result[row["id"]] = list(dict.fromkeys(valid))
     finally:
         connection.close()
