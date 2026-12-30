@@ -1866,23 +1866,38 @@ def _process_link(job_id: str, source: Source, mode: str, language: str, model: 
     method = "local_audio_ai"
     audio = None
     recognition = None
+    caption_failure = None
     # Forced audio for diarization, so that speaker labels are evidence-based.
     if source.provider == "youtube" and mode != "audio" and not speakers:
         _set(job_id, stage="Checking available captions...")
         try:
             segments, used_language = _captions(source.video_id, language)
             method = "youtube_captions"
-        except LocalDependencyError:
+        except LocalDependencyError as exc:
             if mode == "captions":
                 raise
+            caption_failure = str(exc)
+        except ReadableError as exc:
+            # Admission errors are already safe public messages. Do not mask
+            # an exceeded limit, invalid cue or missing language as access failure.
+            if mode == "captions":
+                raise ReadableError(f"Captions are not available for this link or language. {exc}") from exc
+            caption_failure = str(exc)
         except Exception as exc:
+            # Raw provider errors may contain private transport details.
             if mode == "captions":
                 raise ReadableError("Captions are not available for this link or language. Try Smart or AI audio mode.") from exc
+            caption_failure = "Caption access failed."
     if segments is None:
-        _set(job_id, stage="Fetching the video's audio...")
-        audio, title = _download_source_audio(job_id, source)
-        _set(job_id, title=title, stage="Recognizing speech locally...")
-        recognition = _recognize_job_audio(job_id, audio, language, model, speaker_timing=speakers)
+        try:
+            _set(job_id, stage="Fetching the video's audio...")
+            audio, title = _download_source_audio(job_id, source)
+            _set(job_id, title=title, stage="Recognizing speech locally...")
+            recognition = _recognize_job_audio(job_id, audio, language, model, speaker_timing=speakers)
+        except ReadableError as exc:
+            if caption_failure is not None:
+                raise ReadableError(f"Caption attempt: {caption_failure} Audio attempt: {exc}") from exc
+            raise
         segments, used_language = recognition.segments, recognition.language
     _enhance_and_save(job_id, segments, used_language, method, audio, speakers, target, summary_enabled,
                       recognition=recognition, highlights_enabled=highlights_enabled)
