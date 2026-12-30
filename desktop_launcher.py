@@ -180,6 +180,8 @@ def ensure_server(root: Path, *, port: int = PORT, startup_timeout: float = 30,
     """Reuse our instance or start an owned child; never stop another service."""
     root = root.resolve()
     with _startup_lock(root, timeout=startup_timeout + 10, cancelled=cancelled):
+        if os.path.lexists(root / ".venv" / ".linkscribe-offline-installing"):
+            raise LauncherError("Offline installation was interrupted; rerun distribution/linux_bundle.py install before startup.")
         return _ensure_server_locked(root, port=port, startup_timeout=startup_timeout,
                                      foreground=foreground, cancelled=cancelled)
 

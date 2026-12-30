@@ -14,9 +14,11 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import stat
 import struct
 import subprocess
 import sys
+import tempfile
 import zipfile
 import zlib
 
@@ -448,26 +450,70 @@ def install(root):
             raise ValueError('Another LinkScribe installation or startup holds the lock; retry after it finishes.') from exc
         # Keep the lock through verification, pip, failure cleanup and return.
         # Closing the descriptor releases it without unlinking the lock file.
-        return _install_locked(root)
+        return _install_locked(root, lock.fileno())
 
 
-def _install_locked(root):
+_INSTALL_MARKER = '.linkscribe-offline-installing'
+
+
+def _marker_contents(info):
+    return f'LinkScribe offline installation v1\n{info.st_dev}:{info.st_ino}\n'.encode('ascii')
+
+
+def _is_interrupted_install(venv):
+    # Only an exact marker tied to this directory authorizes moving it aside.
+    # Unknown, legacy, malformed and symlinked environments stay untouched.
+    try:
+        info = venv.lstat()
+        marker = venv / _INSTALL_MARKER
+        if not stat.S_ISDIR(info.st_mode) or not stat.S_ISREG(marker.lstat().st_mode):
+            return False
+        expected = _marker_contents(info)
+        with marker.open('rb') as stream:
+            return stream.read(len(expected) + 1) == expected
+    except OSError:
+        return False
+
+
+def _claim_install_environment(root):
+    venv = root / '.venv'
+    try:
+        venv.mkdir()
+    except FileExistsError:
+        if not _is_interrupted_install(venv):
+            raise
+        saved = Path(tempfile.mkdtemp(prefix='.linkscribe-interrupted-', dir=root))
+        try:
+            venv.rename(saved / '.venv')
+        except BaseException:
+            saved.rmdir()
+            raise
+        print(f'Preserved interrupted offline environment at {saved / ".venv"}', file=sys.stderr)
+        venv.mkdir()
+    return venv
+
+
+def _install_locked(root, lock_fd):
     wheels = verify(root)
     if not shutil.which('ffmpeg'):
         raise ValueError('System ffmpeg is required before installation.')
     _local_requirements_only(root, wheels)
-    venv = root / '.venv'
-    # Atomically claim a new directory. Never modify a prior environment or data.
-    venv.mkdir()
+    # Preserve a previously interrupted installer-owned environment, never delete it.
+    venv = _claim_install_environment(root)
     env = {k: v for k, v in os.environ.items() if not k.startswith('PIP_') and k not in
            ('PYTHONPATH', 'PYTHONHOME', 'VIRTUAL_ENV')}
     env.update(PIP_CONFIG_FILE=os.devnull, PYTHONNOUSERSITE='1')
     python = venv / 'bin/python'
+    marker = venv / _INSTALL_MARKER
     try:
-        subprocess.run([sys.executable, '-m', 'venv', str(venv)], check=True, env=env)
+        with marker.open('xb') as stream:
+            stream.write(_marker_contents(venv.lstat()))
+        # A parent-only hard kill must not release the startup lock while a
+        # venv or pip subprocess still runs. Inherit the same open description.
+        subprocess.run([sys.executable, '-m', 'venv', str(venv)], check=True, env=env, pass_fds=(lock_fd,))
         pip = [str(python), '-m', 'pip', '--disable-pip-version-check', '--no-input']
         # No dependency resolution/network: install only the supplied wheels.
-        subprocess.run(pip + ['install', '--no-index', '--no-deps', *map(str, wheels)], check=True, env=env)
+        subprocess.run(pip + ['install', '--no-index', '--no-deps', *map(str, wheels)], check=True, env=env, pass_fds=(lock_fd,))
         # Resolve requested extras (including transitive extras). pip check alone
         # ignores extras, and --no-deps would silently admit incomplete bundles.
         # Every supplied wheel is already installed; no other candidates or
@@ -478,7 +524,7 @@ def _install_locked(root):
         report = venv / '.linkscribe-resolve.json'
         resolved = subprocess.run(pip + ['--no-color', 'install', '--dry-run', '--no-index',
                                          '--report', str(report), '-r', str(root / 'requirements.txt')],
-                                  env=env, stderr=subprocess.PIPE, text=True, errors='replace')
+                                  env=env, stderr=subprocess.PIPE, text=True, errors='replace', pass_fds=(lock_fd,))
         if resolved.stderr:
             print(resolved.stderr, file=sys.stderr, end='')
         resolved.check_returncode()
@@ -492,7 +538,8 @@ def _install_locked(root):
         if not isinstance(resolution, dict) or resolution.get('install') != []:
             raise ValueError('Offline dependency resolution would install missing packages.')
         report.unlink()
-        subprocess.run(pip + ['check'], check=True, env=env)
+        subprocess.run(pip + ['check'], check=True, env=env, pass_fds=(lock_fd,))
+        marker.unlink()
     except BaseException:
         shutil.rmtree(venv)
         raise
