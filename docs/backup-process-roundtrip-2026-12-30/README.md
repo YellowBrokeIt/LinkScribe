@@ -1,0 +1,13 @@
+# Backup and library process-exit qualification — 2026-12-30
+
+Parent 7e532ff0fd61d08867d6c534d58f42683b3f1fb9; draft PR #2 head c7d4f84478a0a70a7ed22924048cf0a30544b9f7. Read the acceptance gates and the latest continuation comment 8206340091 and HTTP-INTEGRATION.md.
+
+Recovered workflow artifact 17728649153, exact source archive 4fd493d84dce8eeb241f908f851e5e0c1633604e, archive SHA-256 ee019cb9723c613602d874abf0cc22070a06dda9f48338a08907cfda88cdf1cc. Applied line splices from independently fetched base/current library_backup.py. Verified the resulting exact current Git blob d93769ccb527f7e785aa8bf1d2b203b1134c366d (32,297 bytes). Initial reconstruction was two blank lines short; corrected against the original before testing. No production source changed.
+
+New test tests/test_backup_process_roundtrip.py launches three sequential independent Python processes with genuine ASGI application lifespans, real file-backed SQLite and actual HTTP route execution via TestClient. First creates two bilingual records with speaker labels, summaries, chapter times and source highlights; downloads a real ZIP backup. Second restores into a separate database, compares both complete detail records and 32 exported content digests (16 per record), then renames one record through the editor without losing enhancements. Third reopens the destination, compares detail and export digests, rejects a corrupt ZIP, restores the old archive without overwriting the edit, searches Greek title and speech, and downloads a fresh backup preserving the other complete record. All child processes exit normally; not a forced interruption or OS reboot, and not a socket/browser test.
+
+Python 3.13.5, local FastAPI 0.128.2:
+    python -m pytest -q tests/test_backup_process_roundtrip.py tests/test_backup*.py tests/test_streamed_backup.py tests/test_restored_library_edits.py
+223 passed in 14.34s. Exact current backup module, surrounding application remains historical (app.py a69e144e11edc86e01e09c6cfa2144a4a43f6670, library.py 4abfb830b020d2de3c81bfb78f7480138370e9a1, source_highlights.py 247d4a4ce54588c2e6712d6775d1c6a7ff01d256). These are not exact whole-candidate results. New test blob 28f82c5df6eb913df428119797150f32bbf8d0cb.
+
+Direct git ls-remote still failed DNS; job 160112353523 log returned HTTP404 BlobNotFound on this run. No workflows returned for parent push/pull_request. Faster Whisper and CTranslate2 absent locally. No new hosted rerun, native speech/model, live media, browser, installation or whole-machine resource qualification. Version and gates unchanged. Next: restore current surrounding runtime and run this process-level case again alongside maintained tests; prioritize actual language/provider workflows.
