@@ -54,17 +54,23 @@ _MARKER_TOKEN = re.compile(r"[\[\(](?:music|silence|applause|laughter|noise|inau
                            r"μουσικη|σιωπη|χειροκροτημα|γελια|θορυβοσ|ακαταληπτο)[\]\)]\s*")
 
 
-def _marker_only(text: str) -> bool:
-    normalized = _normalize(text).strip()
+def _leading_marker_end(normalized: str) -> int:
+    """Return the end of consecutive known cues at the start of normalized text."""
     position = 0
     # Iterate rather than building a repeated regex match or a token list:
     # even a long marker sequence needs only constant matcher state.
     while position < len(normalized):
         match = _MARKER_TOKEN.match(normalized, position)
         if match is None:
-            return False
+            break
         position = match.end()
-    return position > 0
+    return position
+
+
+def _marker_only(text: str) -> bool:
+    normalized = _normalize(text).strip()
+    position = _leading_marker_end(normalized)
+    return position > 0 and position == len(normalized)
 
 
 def _legacy_marker_speech(text: str) -> bool:
@@ -196,16 +202,20 @@ def _words(text: str):
 
 
 def _depends_on_previous(segments, first: int, last: int) -> bool:
-    # Standalone known caption markers are not the opening spoken words.
-    # Leave them in the source range; skip them only for cue detection.
-    while first <= last and _marker_only(segments[first]["text"]):
-        first += 1
-    if first > last:
-        return False
+    # Known caption cues can share a segment with the spoken opening, or
+    # precede it in separate segments. Skip only consecutive leading cues
+    # for dependency detection; retain every original source character.
     beginning = []
+    first_opening = None
     for index in range(first, last + 1):
-        for word in _words(segments[index]["text"]):
-            beginning.append(word)
+        normalized = _normalize(segments[index]["text"]).lstrip()
+        position = _leading_marker_end(normalized)
+        if position and position == len(normalized):
+            continue
+        if first_opening is None:
+            first_opening = normalized[position:position + 256]
+        for match in _WORDS.finditer(normalized, position):
+            beginning.append(match.group())
             if len(beginning) == 8:
                 break
         if len(beginning) == 8:
@@ -233,7 +243,7 @@ def _depends_on_previous(segments, first: int, last: int) -> bool:
     # explicit discourse cue; do not treat all correction verbs this way.
     explicit_correction |= bool(re.match(
         r"\s*(?:διορθωνω|διορθωνουμε|(?:να|ας)\s+διορθωσ(?:ω|ουμε)(?:\s+κατι)?)\s*:",
-        _normalize(segments[first]["text"][:256])))
+        first_opening or ""))
     return bool(beginning and (beginning[0] in _DEPENDENT_STARTS
                                or remaining_count or explicit_correction
                                or any(word in _CORRECTION for word in beginning[:3])))
