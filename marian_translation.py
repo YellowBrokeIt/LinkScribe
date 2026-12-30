@@ -94,10 +94,22 @@ def _unique_manifest_object(pairs):
 
 def _read_manifest(directory: Path, pair: str, *, verify_files: bool) -> dict[str, Any]:
     try:
-        if (directory / "manifest.json").stat().st_size > 65536:
+        path = directory / "manifest.json"
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_size > 65536:
+            raise ValueError("Manifest is not a bounded regular file")
+        # Reject special files before opening, and on POSIX avoid blocking or
+        # following a link if the manifest is replaced between inspection and open.
+        def opener(name, flags):
+            return os.open(name, flags | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0))
+        with open(path, "rb", opener=opener) as stream:
+            opened = os.fstat(stream.fileno())
+            if not stat.S_ISREG(opened.st_mode) or opened.st_size > 65536:
+                raise ValueError("Manifest is not a bounded regular file")
+            raw = stream.read(65537)
+        if len(raw) > 65536:
             raise ValueError("Manifest is too large")
-        manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"),
-                              object_pairs_hook=_unique_manifest_object)
+        manifest = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_manifest_object)
         if (not isinstance(manifest, dict) or manifest["format"] != "linkscribe-marian-v1"
                 or manifest["pair"] != pair
                 or manifest["source"] != MODEL_SPECS[pair]
