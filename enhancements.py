@@ -8195,9 +8195,14 @@ def _speaker_alignment(segments: list[dict[str, Any]], raw_turns: list[dict[str,
         raise EnhancementError("Too many segments or turns for bounded speaker alignment.")
 
     def times(item):
+        # Acoustic evidence is numeric, not a string or boolean coercion.
+        # Both backends produce numeric times; reject damaged values before
+        # they can become apparently valid speaker intervals.
         try:
+            if type(item["start"]) not in (int, float) or type(item["end"]) not in (int, float):
+                raise ValueError("Non-numeric timestamp")
             start, end = float(item["start"]), float(item["end"])
-        except (KeyError, ValueError, TypeError) as exc:
+        except (KeyError, ValueError, TypeError, OverflowError) as exc:
             raise EnhancementError("Speaker alignment received invalid timestamps.") from exc
         if not math.isfinite(start) or not math.isfinite(end) or not 0 <= start < end <= 7200.1:
             raise EnhancementError("Speaker alignment received invalid timestamps.")
@@ -8328,7 +8333,9 @@ def _word_speaker_alignment(segments, turns):
     previous_origin = None
     for unit, (origin, timed) in zip(labeled, origins):
         if timed and result and previous_origin == origin and result[-1]["speaker"] == unit["speaker"]:
-            result[-1]["end"] = unit["end"]
+            # Accepted sub-millisecond boundary jitter can make the next
+            # word end earlier. Keep the full observed extent of this group.
+            result[-1]["end"] = max(result[-1]["end"], unit["end"])
             result[-1]["text"] += unit["text"]
         else:
             original = {key: value for key, value in segments[origin].items() if key != "_words"}
