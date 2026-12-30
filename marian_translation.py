@@ -480,9 +480,11 @@ def _paragraph_sentence_units(text: str, source: str):
 
 
 def _literal_layout(text: str) -> bool:
-    # Standalone punctuation cannot carry translated words. In particular,
-    # a full stop following a protected closing quote must remain literal.
-    return all(char.isspace() or unicodedata.category(char).startswith("P") for char in text)
+    # Standalone punctuation and symbols have no words to translate. Preserve
+    # emoji joiners and variation selectors with them, but never classify a
+    # unit containing letters or quantities as literal layout.
+    return all(char.isspace() or unicodedata.category(char)[0] in "PS" or
+               char in "\u200d\ufe0e\ufe0f" for char in text)
 
 
 def _text_units(text: str, source: str):
@@ -660,7 +662,9 @@ def translate_segments(segments: list[dict[str, Any]], source: str, target: str)
     if source == target or not any(segment["text"].strip() for segment in segments):
         return [dict(segment) for segment in segments]
     pair = _pair(source, target)
-    engine, source_sp, target_sp = _load_model(pair, str(cache_root()), _threads())
+    # Defer model setup until a unit actually needs translation. Pure literal
+    # layout still goes through language and saved-segment admission.
+    engine = source_sp = target_sp = None
     parts: list[list[str | None]] = [[] for _ in segments]
     batch: list[tuple[int, int, str, str, str]] = []
     lengths = [0] * len(segments)
@@ -690,6 +694,8 @@ def translate_segments(segments: list[dict[str, Any]], source: str, target: str)
             if not translate or _literal_layout(unit):
                 parts[index].append(admit(index, unit))
                 continue
+            if source_sp is None:
+                engine, source_sp, target_sp = _load_model(pair, str(cache_root()), _threads())
             for fragment in _fragments(unit, source_sp):
                 if not fragment.strip():
                     parts[index].append(admit(index, fragment))
