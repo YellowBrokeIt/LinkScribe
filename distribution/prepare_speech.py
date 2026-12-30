@@ -160,6 +160,20 @@ def verify_copy(size: str, root: Path) -> Path:
     return snapshot
 
 
+def _source_file_identity(path: Path) -> tuple:
+    """Record both a Hub snapshot entry and its resolved regular file."""
+    try:
+        entry, target = path.lstat(), path.stat()
+    except OSError:
+        raise ValueError('Speech model source integrity changed during copy.') from None
+    if not stat.S_ISREG(target.st_mode):
+        raise ValueError('Speech model source integrity changed during copy.')
+    def identity(info):
+        return (info.st_dev, info.st_ino, info.st_mode, info.st_size,
+                info.st_mtime_ns, info.st_ctime_ns)
+    return identity(entry), identity(target)
+
+
 def copy_cache(size: str, snapshot: Path, destination: Path) -> Path:
     """Copy one resolved Hub snapshot into a fresh transferable cache root."""
     if size not in MODELS:
@@ -172,19 +186,29 @@ def copy_cache(size: str, snapshot: Path, destination: Path) -> Path:
         raise ValueError('Choose a new cache directory outside the source cache.')
     if sum(p.stat().st_size for p in files) > shutil.disk_usage(destination.parent).free:
         raise ValueError('Insufficient disk space for portable speech cache.')
-    # Freeze the selected file bytes before any copying. Hashing the source
-    # after copying could bless a replacement made during the transfer.
-    checksums = {path.name: digest(path) for path in files}
-    destination.mkdir(mode=0o700)  # Exclusive ownership; never overlay a cache.
+    destination.mkdir(mode=0o700)  # Reserve before reading potentially large weights.
     try:
+        # Freeze the complete source inventory before hashing any member.
+        # Track both Hub symlinks and their targets; hashes alone could bless
+        # a later member changed while an earlier member was being hashed.
+        identities = {path: _source_file_identity(path) for path in
+                      [*files, snapshot.parent.parent / 'refs/main']}
+
+        def check_source():
+            cache_layout(snapshot)
+            if {path.name for path in snapshot_files(snapshot)} != {path.name for path in files}:
+                raise ValueError('Speech model cache inventory changed during copy.')
+            if any(_source_file_identity(path) != identity for path, identity in identities.items()):
+                raise ValueError('Speech model source integrity changed during copy.')
+
+        checksums = {path.name: digest(path) for path in files}
+        check_source()
         target = destination / repo / 'snapshots' / revision
         target.mkdir(parents=True)
         for path in files:
             output = target / path.name
             shutil.copyfile(path, output)  # Dereference normal Hub blob links.
-        cache_layout(snapshot)  # Do not publish a stale main revision.
-        if {path.name for path in snapshot_files(snapshot)} != set(checksums):
-            raise ValueError('Speech model cache inventory changed during copy.')
+        check_source()
         ref = destination / repo / 'refs/main'
         ref.parent.mkdir()
         ref.write_text(revision, encoding='ascii')
