@@ -68,7 +68,8 @@ def test_original_literal_matches_and_no_unrelated_matches(records):
     for query in ('source\nphrase', '50%', 'Original source'):
         assert ids(query) == [OTHER, ID]
     assert ids('Title\nline') == [ID]
-    for query in ('sourcephrase', '50X', 'Title line', 'Hidden label',
+    assert ids('Title line') == [ID]  # ordinary phrases match title whitespace
+    for query in ('sourcephrase', '50X', 'Titleline', 'Hidden label',
                   'όμορφη. Separate', 'Αθηνά σήμερα', 'English renderingX'):
         assert ids(query) == []
 

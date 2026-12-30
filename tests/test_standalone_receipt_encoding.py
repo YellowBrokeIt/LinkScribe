@@ -74,8 +74,9 @@ def test_malformed_text_bytes_never_authorize_cleanup(database):
     with library._transaction() as connection:
         library._submission_table(connection)
         encoding = connection.execute('PRAGMA encoding').fetchone()[0]
-        # CAST on a bound BLOB interprets UTF-8 before transcoding to
-        # the database encoding. UTF-16 databases can replace invalid bytes.
+        # SQLite versions differ in how CAST on a BLOB with invalid UTF-8
+        # transcodes to a UTF-16 database. Verify the actual stored key is
+        # invalid before testing the cleanup authorization predicate.
         damaged = b'b' * 31 + b'\xff'
         connection.execute("INSERT INTO submission_receipts VALUES (CAST(? AS TEXT), 'upload', ?)",
                            (damaged, identifier))
@@ -85,7 +86,12 @@ def test_malformed_text_bytes_never_authorize_cleanup(database):
         if encoding == 'UTF-8':
             assert stored == damaged
         else:
-            assert stored.decode(encoding) == 'b' * 31 + '\ufffd'
+            try:
+                decoded = stored.decode(encoding, errors='strict')
+            except UnicodeError:
+                pass  # malformed native bytes must also be rejected
+            else:
+                assert len(decoded) != 32 or any(c not in '0123456789abcdef' for c in decoded)
     assert not batch_store.has_saved_standalone_receipt(identifier)
 
 

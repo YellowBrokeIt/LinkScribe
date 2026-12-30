@@ -16,7 +16,7 @@ def test_exact_marker_corruption_is_excluded_before_generation(monkeypatch):
     original = segments(SOURCE)
     before = deepcopy(original)
     calls, controls = install(monkeypatch, [OBSERVED, [RECOVERED]])
-    assert ai.translate_segments(original, 'el', 'en') == segments([REFERENCE, OBSERVED[1]])
+    assert ai.translate_segments(original, 'el', 'en') == segments([REFERENCE, OBSERVED[1].replace('Βιτκοιν', 'Bitcoin')])
     assert original == before and len(calls) == 2 and controls
     items = calls[1]['format']['properties']['translations']['items']
     pattern = items['pattern']

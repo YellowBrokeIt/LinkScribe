@@ -32,8 +32,8 @@ class ShortWriter:
 def batch_snapshot(monkeypatch):
     item_id = 'a' * 32
     stored = {'status': 'done', 'options': {}, 'jobs': [
-        {'id': item_id, 'source': 'https://example.test/one', 'status': 'done', 'title': 'one', 'error': ''},
-        {'id': 'b' * 32, 'source': 'https://example.test/two', 'status': 'error', 'title': 'two', 'error': 'Unavailable'},
+        {'id': item_id, 'position': 0, 'source': 'https://example.test/one', 'status': 'done', 'title': 'one', 'error': ''},
+        {'id': 'b' * 32, 'position': 1, 'source': 'https://example.test/two', 'status': 'error', 'title': 'two', 'error': 'Unavailable'},
     ]}
     record = {'title': 'one', 'segments': [], 'processing_metadata': {'warnings': ['saved warning']}}
     released = []
@@ -103,6 +103,7 @@ def test_batch_normal_archive(tmp_path, batch_snapshot):
         assert archive.read('01_aaaaaaaa/transcript.txt') == 'Hello κόσμε'.encode()
         report = json.loads(archive.read('batch-report.json'))
         assert (report['total'], report['completed'], report['failed']) == (2, 2, 1)
+        assert [(item['job_id'], item['journal_position']) for item in report['items']] == [('a' * 32, 0), ('b' * 32, 1)]
         assert report['items'][0]['warnings'] == ['saved warning']
         assert report['items'][1]['error'] == 'Unavailable'
     assert batch_snapshot == ['batch']

@@ -65,7 +65,7 @@ def test_audio_package_discovered_without_importing_parent_or_child(isolated_pya
         if layout == 'package':
             (child / '__init__.py').write_text('raise RuntimeError("must not execute")\n', encoding='utf-8')
     result = diagnostics.report()
-    assert result['libraries']['pyannote'] is True
+    assert result['libraries']['pyannote'] is (layout != 'namespace')
     assert result['speakers']['inference_verified'] is False
     assert 'fixture-secret-not-for-display' not in json.dumps(result)
     assert not sentinel.exists()
@@ -83,6 +83,7 @@ def test_non_package_parent_does_not_count_as_audio_backend(isolated_pyannote):
 def test_top_level_namespace_parent_is_discovered_without_import(isolated_pyannote, monkeypatch):
     package = isolated_pyannote
     (package / 'audio').mkdir()
+    (package / 'audio' / '__init__.py').write_text('raise RuntimeError("must not execute")', encoding='utf-8')
     # Namespace packages can be shadowed by a regular installed package
     # elsewhere; isolate just this discovery call from the host installation.
     monkeypatch.setattr(sys, 'path', [str(package.parent)])

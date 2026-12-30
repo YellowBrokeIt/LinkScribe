@@ -381,7 +381,7 @@ def test_runtime_prefers_supported_deno_and_falls_back_to_supported_node(monkeyp
     import runtime_check
     class Result:
         returncode = 0
-        def __init__(self, stdout): self.stdout = stdout
+        def __init__(self, stdout): self.stdout = stdout.encode('ascii')
 
     def installed(**version_map):
         monkeypatch.setattr(runtime_check.shutil,"which",lambda name: f"/usr/bin/{name}" if name in version_map else None)
@@ -389,10 +389,10 @@ def test_runtime_prefers_supported_deno_and_falls_back_to_supported_node(monkeyp
 
     installed(deno="deno 2.4.0\nv8 12.0\n",node="v24.22.1\n")
     assert runtime_check.runtime_details()["runtime"] == "deno"
-    assert runtime_check.yt_dlp_js_options() == {}
+    assert runtime_check.yt_dlp_js_options() == {"js_runtimes": {"deno": {"path": runtime_check.os.path.realpath("/usr/bin/deno")}}}
     installed(deno="deno 2.2.9\n",node="v22.23.4\n")
     assert runtime_check.runtime_details()["runtime"] == "node"
-    assert runtime_check.yt_dlp_js_options() == {"js_runtimes":{"node":{}}}
+    assert runtime_check.yt_dlp_js_options() == {"js_runtimes":{"node":{"path": runtime_check.os.path.realpath("/usr/bin/node")}}}
     installed(deno="deno 2.1.0\n",node="v20.0.0\n")
     assert runtime_check.runtime_details()["supported"] is False
     assert runtime_check.yt_dlp_js_options() == {"js_runtimes": {}}
@@ -416,7 +416,7 @@ def test_node_october_2026_patched_release_floors(monkeypatch):
 
     class Result:
         returncode = 0
-        def __init__(self, value): self.stdout = value
+        def __init__(self, value): self.stdout = value.encode('ascii')
 
     versions = {"deno": "deno 2.2.0\n", "node": "v24.22.0\n"}
     monkeypatch.setattr(runtime_check.shutil, "which", lambda name: f"/usr/bin/{name}")
@@ -425,7 +425,7 @@ def test_node_october_2026_patched_release_floors(monkeypatch):
     assert runtime_check.yt_dlp_js_options() == {"js_runtimes": {}}
     versions["node"] = "v24.22.1\n"
     assert runtime_check.runtime_details()["runtime"] == "node"
-    assert runtime_check.yt_dlp_js_options() == {"js_runtimes": {"node": {}}}
+    assert runtime_check.yt_dlp_js_options() == {"js_runtimes": {"node": {"path": runtime_check.os.path.realpath("/usr/bin/node")}}}
     versions["deno"] = "deno 2.3.0\n"
     assert runtime_check.runtime_details()["runtime"] == "deno"
-    assert runtime_check.yt_dlp_js_options() == {}
+    assert runtime_check.yt_dlp_js_options() == {"js_runtimes": {"deno": {"path": runtime_check.os.path.realpath("/usr/bin/deno")}}}

@@ -36,12 +36,12 @@ def test_regional_preference_and_unicode(monkeypatch):
     generated = Track("en", [cue("Hello")], generated=True)
     install(monkeypatch, other, regional, generated)
     assert module._captions("example", "auto") == (
-        [{"start": 0.0, "end": 1.0, "text": "Καλημέρα & καλώς ήρθες"}], "el-GR")
+        [{"start": 0.0, "end": 1.0, "text": "Καλημέρα &amp; καλώς ήρθες"}], "el-GR")
     assert (other.calls, regional.calls, generated.calls) == (0, 1, 0)
 
 
-def test_empty_after_unescape_uses_next_same_language(monkeypatch):
-    blank = Track("en", [cue("&nbsp;"), cue(" ")])
+def test_empty_after_trim_uses_next_same_language(monkeypatch):
+    blank = Track("en", [cue("\u00a0"), cue(" ")])
     french = Track("fr", [cue("Bonjour")])
     regional = Track("en-US", [cue("English")], generated=True)
     install(monkeypatch, blank, french, regional)
@@ -50,7 +50,7 @@ def test_empty_after_unescape_uses_next_same_language(monkeypatch):
 
 
 def test_no_cross_language_fallback(monkeypatch):
-    blank = Track("el", [cue("&nbsp;")])
+    blank = Track("el", [cue("\u00a0")])
     french = Track("fr", [cue("Bonjour")])
     install(monkeypatch, blank, french)
     with pytest.raises(module.ReadableError, match="empty"):

@@ -57,7 +57,10 @@ def test_only_candidate_segments_are_decoded(tmp_path, monkeypatch):
     assert result['damaged'][-1] == NOTE
     assert result['stored'] == [NOTE]
     assert result['clean'] == result['edited'] == []
-    assert len(calls) == 1
+    # Recheck both candidate rows, including one with a stored notice that
+    # could now be obsolete. Clean source rows must still not be decoded.
+    assert len(calls) == 2
+    assert all('Actual\x00 NUL' == json.loads(raw)[0]['text'] for raw in calls)
 
 
 @pytest.mark.parametrize('encoding', ['utf-8', 'utf-16'])

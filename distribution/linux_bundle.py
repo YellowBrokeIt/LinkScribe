@@ -483,21 +483,56 @@ def _is_interrupted_install(venv):
         return False
 
 
+def _publish_install_directory(staged, venv):
+    """Publish the marked directory while the persistent startup lock is held."""
+    # Prefer Linux RENAME_NOREPLACE when libc and the filesystem support it.
+    # Older Linux runtimes retain the existing cooperating-lock contract; the
+    # portable fallback still refuses an existing target and cannot replace a
+    # nonempty directory. No new system dependency is required to install.
+    import ctypes
+    import errno
+    rename = getattr(ctypes.CDLL(None, use_errno=True), 'renameat2', None)
+    if rename is not None:
+        rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+        rename.restype = ctypes.c_int
+        at_fdcwd, rename_noreplace = -100, 1
+        if rename(at_fdcwd, os.fsencode(staged), at_fdcwd, os.fsencode(venv), rename_noreplace) == 0:
+            return
+        error = ctypes.get_errno()
+        if error not in (errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP):
+            raise OSError(error, os.strerror(error), str(venv))
+    if os.path.lexists(venv):
+        raise FileExistsError(f'Environment appeared before offline installation publication: {venv}')
+    staged.rename(venv)
+
+
 def _claim_install_environment(root):
     venv = root / '.venv'
+    if os.path.lexists(venv) and not _is_interrupted_install(venv):
+        raise FileExistsError(f'Existing environment is not a recognized interrupted offline installation: {venv}')
+    # Create the identity marker in an unpublished sibling first. A hard kill
+    # before the marker is complete can leave only a private staging directory,
+    # never an unmarked .venv that the next install cannot safely recognize.
+    staging = Path(tempfile.mkdtemp(prefix='.linkscribe-claim-', dir=root))
+    staged = staging / '.venv'
     try:
-        venv.mkdir()
-    except FileExistsError:
-        if not _is_interrupted_install(venv):
-            raise
-        saved = Path(tempfile.mkdtemp(prefix='.linkscribe-interrupted-', dir=root))
-        try:
-            venv.rename(saved / '.venv')
-        except BaseException:
-            saved.rmdir()
-            raise
-        print(f'Preserved interrupted offline environment at {saved / ".venv"}', file=sys.stderr)
-        venv.mkdir()
+        staged.mkdir()
+        with (staged / _INSTALL_MARKER).open('xb') as stream:
+            stream.write(_marker_contents(staged.lstat()))
+        if os.path.lexists(venv):
+            if not _is_interrupted_install(venv):
+                raise FileExistsError(f'Existing environment is not a recognized interrupted offline installation: {venv}')
+            saved = Path(tempfile.mkdtemp(prefix='.linkscribe-interrupted-', dir=root))
+            try:
+                venv.rename(saved / '.venv')
+            except BaseException:
+                saved.rmdir()
+                raise
+            print(f'Preserved interrupted offline environment at {saved / ".venv"}', file=sys.stderr)
+        # The marker follows its directory inode across this atomic rename.
+        _publish_install_directory(staged, venv)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
     return venv
 
 
@@ -514,8 +549,6 @@ def _install_locked(root, lock_fd):
     python = venv / 'bin/python'
     marker = venv / _INSTALL_MARKER
     try:
-        with marker.open('xb') as stream:
-            stream.write(_marker_contents(venv.lstat()))
         # A parent-only hard kill must not release the startup lock while a
         # venv or pip subprocess still runs. Inherit the same open description.
         subprocess.run([sys.executable, '-m', 'venv', str(venv)], check=True, env=env, pass_fds=(lock_fd,))

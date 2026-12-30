@@ -32,10 +32,10 @@ def test_incomplete_terminal_visible(monkeypatch, tmp_path, pending, cached):
         batch_store.mark_item(IDS[1], pending)
     batch_store.mark_batch(BID, 'done')
     if cached:
-        from types import SimpleNamespace
-        app.jobs[IDS[1]] = SimpleNamespace(status='done', title='Stale', stage='Stale',
-                                          cleanup_pending=False, error='', warnings=[], library_id=IDS[1])
-        app.batches[BID] = SimpleNamespace(status='done', stage='Stale complete')
+        app.jobs[IDS[1]] = app.Job(IDS[1], tmp_path / IDS[1], 'https://vimeo.com/12345679',
+                                   status='done', title='Stale', stage='Stale',
+                                   library_id=IDS[1], batch_id=BID)
+        app.batches[BID] = app.Batch(BID, tmp_path / BID, IDS, status='done', stage='Stale complete')
     before = batch_store.get(BID)
     client = TestClient(app.app)
     history = client.get('/api/batches').json()['items'][0]
