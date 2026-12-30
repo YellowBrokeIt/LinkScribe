@@ -656,7 +656,7 @@ def restore_backup_file(archive_file: BinaryIO) -> dict[str, int]:
                 # skipped INSERT (e.g. RAISE(IGNORE)) is not evidence that the
                 # ID already existed. Existing records never fire insert triggers.
                 conn.execute("BEGIN IMMEDIATE")
-                inserted = 0
+                inserted_ids: set[str] = set()
                 exists = "SELECT 1 FROM transcripts WHERE id=?"
                 for row in _staged_rows(staging, count, staged_digest):
                     identity = (row[0],)
@@ -667,7 +667,26 @@ def restore_backup_file(archive_file: BinaryIO) -> dict[str, int]:
                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""", row)
                     if cursor.rowcount != 1 or conn.execute(exists, identity).fetchone() is None:
                         raise BackupInconsistent("The destination library rejected a backup record. No records were changed.")
-                    inserted += 1
+                    inserted_ids.add(row[0])
+                # Verify newly restored content, not just primary-key presence.
+                # A later insertion can also change an earlier row. Replay the
+                # validated spool under the same transaction before committing;
+                # keep only IDs in memory, never another full transcript list.
+                if inserted_ids:
+                    conn.text_factory = _decode_backup_text
+                    try:
+                        staging.seek(0)
+                    except OSError as exc:
+                        raise BackupError("Could not read validated temporary backup data. No records were changed.") from exc
+                    readback = """SELECT id,source,title,language,method,segments,plain_text,
+                        translations,summary,processing_metadata,highlights,created_at,updated_at
+                        FROM transcripts WHERE id=?"""
+                    for row in _staged_rows(staging, count, staged_digest):
+                        if row[0] in inserted_ids:
+                            actual = conn.execute(readback, (row[0],)).fetchone()
+                            if actual is None or tuple(actual) != tuple(row):
+                                raise BackupInconsistent("The destination library changed a backup record. No records were changed.")
+                inserted = len(inserted_ids)
         except sqlite3.IntegrityError as exc:
             raise BackupInconsistent("The destination library rejected a backup record. No records were changed.") from exc
         finally:
