@@ -25,7 +25,10 @@ def parse_source(raw: str) -> Source:
     if not isinstance(raw, str):
         raise ValueError("Enter one valid video link (2048 characters or fewer).")
     raw = raw.strip()
-    if not raw or len(raw) > 2048 or any(ord(c) < 32 for c in raw):
+    # A query or fragment may be discarded during canonicalization. Reject
+    # embedded whitespace before parsing so pasted prose or a second link
+    # cannot be silently ignored. Percent-encoded whitespace remains valid.
+    if not raw or len(raw) > 2048 or any(c.isspace() or ord(c) < 32 for c in raw):
         raise ValueError("Enter one valid video link (2048 characters or fewer).")
     # Apply the same single DNS root-dot rule to explicitly allowed
     # scheme-less hosts as to links that already include a scheme.
