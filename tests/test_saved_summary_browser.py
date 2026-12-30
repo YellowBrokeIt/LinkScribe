@@ -137,11 +137,15 @@ def test_saved_summary_source_navigation(tmp_path, monkeypatch):
         path = "/api/library/" + item["id"]
         assert client.get(path).json()["summary"] == summary
         assert client.get(path + "/download/summary_json").json() == summary
-        # Jumping between chapters must not discard unsaved text.
+        # An unrelated chapter remains navigable, but a stale chapter may not
+        # pretend its edited source is still the saved summary context.
         page.get_by_label("Text of segment 35", exact=True).fill("Unsaved correction.")
         saved.get_by_role("button", name="00:00 · Opening · View source segment 1").click()
         pw.expect(page.get_by_label("Text of segment 1", exact=True)).to_be_focused()
         saved.get_by_role("button", name="01:08 · Τελική απόφαση <b>literal</b> · View source segment 35").click()
+        pw.expect(page.locator("#editor-message")).to_contain_text("requested chapter is no longer available")
+        pw.expect(page.locator("#editor-page-label")).to_have_text("Segments 1–30 of 35")
+        page.locator("#editor-next").click()
         pw.expect(page.get_by_label("Text of segment 35", exact=True)).to_have_value("Unsaved correction.")
         page.get_by_label("Text of segment 35", exact=True).fill(segments[-1]["text"])
         page.locator("#edit-title").fill("Renamed summary record")

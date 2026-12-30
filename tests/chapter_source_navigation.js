@@ -1,7 +1,7 @@
 "use strict";
 // Run: node tests/chapter_source_navigation.js [path/to/static/index.html]
 async function run(html){
-  const functions=["sourceTime","renderSummary","chapterStillAvailable","renderEditorSummary","renderEditorHighlights","highlightSourceMatches","highlightStillAvailable","verifySavedRecord","showResults","openEditor"];
+  const functions=["sourceTime","renderSummary","chapterStillAvailable","renderEditorSummary","renderEditorHighlights","highlightSourceMatches","highlightStillAvailable","verifySavedRecord","jobFromSavedRecord","showResults","openEditor"];
   const extract=name=>{
     const re=new RegExp("^ (?:async )?function "+name+"\\(","m");
     const start=html.search(re);if(start<0)return "";

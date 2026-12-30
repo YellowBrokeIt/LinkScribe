@@ -659,9 +659,13 @@
      excerpt.end===source.reduce((end,s)=>Math.max(end,s.end),-Infinity)&&
      excerpt.text===source.map(s=>s.text).join("\n");
  }
- function highlightStillAvailable(record,excerpt){
+ function highlightStillAvailable(record,excerpt,source){
    return highlightSourceMatches(excerpt,record.segments)&&
-     Array.isArray(record.highlights?.excerpts)&&record.highlights.excerpts.some(item=>
+     Array.isArray(source)&&source.length===excerpt.segment_indices.length&&source.every((cue,i)=>{
+       const current=record.segments[excerpt.segment_indices[i]];
+       return current&&current.start===cue.start&&current.end===cue.end&&
+         current.text===cue.text&&(current.speaker||"")===cue.speaker;
+     })&&Array.isArray(record.highlights?.excerpts)&&record.highlights.excerpts.some(item=>
        item.start===excerpt.start&&item.end===excerpt.end&&item.text===excerpt.text&&
        item.segment_indices.length===excerpt.segment_indices.length&&
        item.segment_indices.every((index,i)=>index===excerpt.segment_indices[i]));
@@ -712,11 +716,7 @@
    const id=saved.id;
    renderHighlights($("editor-highlights-result"),saved.highlights,saved.segments,(index,excerpt,source)=>{
      if(editing?.id!==id)return;
-     if(highlightStillAvailable(editing,excerpt)&&source.every((cue,i)=>{
-       const current=editing.segments[excerpt.segment_indices[i]];
-       return current&&current.start===cue.start&&current.end===cue.end&&
-         current.text===cue.text&&(current.speaker||"")===cue.speaker;
-     }))jumpEditorSource(index);
+     if(highlightStillAvailable(editing,excerpt,source))jumpEditorSource(index);
      else $("editor-message").textContent="The source or highlights changed; the requested highlight is no longer available. Save or reopen the transcript to refresh highlights.";
    });
  }
@@ -821,7 +821,7 @@
        $("preview").textContent=refreshed.preview||"(Empty preview)";
        renderWarnings($("result-warnings"),refreshed.warnings,region=>openEditor(job.library_id,0,null,region));
        renderDownloads($("downloads"),downloadRoot,{summary:Object.keys(record.summary||{}).length>0,translation:Object.keys(record.translations||{}),highlights:!!record.highlights});
-       renderHighlights($("highlights-result"),record.highlights,record.segments,(index,excerpt)=>openEditor(job.library_id,index,null,null,excerpt));
+       renderHighlights($("highlights-result"),record.highlights,record.segments,(index,excerpt,source)=>openEditor(job.library_id,index,null,null,{excerpt,source}));
        renderSummary($("summary-result"),record.summary,record.segments,(index,start,ref)=>openEditor(job.library_id,index,start,null,null,ref));
        resultJob=refreshed;
      }catch(_){
@@ -1338,7 +1338,7 @@
      const reviewBound=!reviewRegion||hasAudioReviewRegion(saved.processing_metadata?.warnings,reviewRegion);
      const chapterBound=chapterStart===null||(saved.segments[sourceIndex]?.start===chapterStart&&
        (!chapterRef||chapterStillAvailable(saved,sourceIndex,chapterRef)));
-     const highlightBound=!highlightRef||highlightStillAvailable(saved,highlightRef);
+     const highlightBound=!highlightRef||highlightStillAvailable(saved,highlightRef.excerpt,highlightRef.source);
      if(!chapterBound||!highlightBound)sourceIndex=0;
      editorPage=Math.floor(Math.max(0,Math.min(sourceIndex,editing.segments.length-1))/perPage);editorDirty=false;
      $("editor-highlights").disabled=editorSaving||editorGenerating||editorHighlighting||editorNeedsSavedRefresh();$("editor-save").disabled=editorSaving||editorGenerating||editorHighlighting;updateEditorGenerationControls();

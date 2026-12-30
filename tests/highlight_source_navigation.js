@@ -1,7 +1,7 @@
 "use strict";
 // Run: node tests/highlight_source_navigation.js [path/to/static/index.html]
 function run(html){
-  const functions=["highlightSourceMatches","highlightStillAvailable","renderHighlights","renderEditorHighlights","verifySavedRecord","verifyEnhancementResponse","showResults","openEditor"];
+  const functions=["highlightSourceMatches","highlightStillAvailable","renderHighlights","renderEditorHighlights","verifySavedRecord","verifyEnhancementResponse","jobFromSavedRecord","showResults","openEditor"];
   const extract=name=>{
     const re=new RegExp("^ (?:async )?function "+name+"\\(","m");
     const start=html.search(re);if(start<0)return "";
@@ -53,6 +53,10 @@ function run(html){
     await check("deleted highlights no false navigation",()=>nav(altered(r=>{r.updated_at=3;r.highlights=null}),0,"requested highlight is no longer available"));
     await check("edited transcript no false navigation",()=>nav(altered(r=>{r.updated_at=3;r.highlights=null;r.segments[1].text="Revised"}),0,"requested highlight is no longer available"));
     await check("new valid selection excludes old highlight",()=>nav(altered(r=>{r.updated_at=3;r.highlights.selected_segment_count=1;r.highlights.excerpts=[{start:0,end:1,text:"Intro",segment_indices:[0]}]}),0,"requested highlight is no longer available"));
+    await check("changed speaker with same verbatim excerpt rejects stale navigation",()=>nav(altered(r=>{r.updated_at=3;r.segments[2].speaker="Speaker 3"}),0,"requested highlight is no longer available"));
+    await check("changed interior start with same range rejects stale navigation",()=>nav(altered(r=>{r.updated_at=3;r.segments[2].start=4}),0,"requested highlight is no longer available"));
+    await check("changed interior end with same range rejects stale navigation",()=>nav(altered(r=>{r.updated_at=3;r.segments[2].end=5.5}),0,"requested highlight is no longer available"));
+    await check("unrelated cue edit still navigates",()=>nav(altered(r=>{r.updated_at=3;r.segments[0].text="Revised intro"}),1,""));
     await check("bad generation receipt rejected",()=>{const r=altered(x=>x.highlights.excerpts[0].text="Forged");try{app.verifyEnhancementResponse(r,id,1,"highlights",{title:record.title,language:record.language,method:record.method,segments:seg.map(s=>({...s,speaker:s.speaker||""}))});return false}catch{return true}});
     await check("invalid rendered excerpt has no navigation button",()=>{const target=app.node("invalid");app.renderHighlights(target,altered(r=>r.highlights.excerpts[0].text="Forged").highlights,seg,()=>{});return !target.children[2].children[0].handler});
     return results;
