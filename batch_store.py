@@ -119,17 +119,24 @@ def has_saved_standalone_receipt(identifier: str) -> bool:
         # Count every matching receipt, including damaged or conflicting ones.
         # Do not let an individually valid row authorize destructive cleanup
         # when ownership of this job ID is ambiguous.
+        # SQLite compares TEXT and BLOB as different identities. A damaged
+        # receipt or batch item carrying the same job bytes must veto cleanup,
+        # not disappear from the ownership check. Accept only native TEXT;
+        # recognize byte-equivalent BLOBs solely as conflicting evidence.
         rows = conn.execute("""SELECT CAST(r.request_key AS BLOB) AS request_key,
                    typeof(r.request_key) AS key_type, CAST(r.kind AS BLOB) AS kind,
-                   typeof(r.kind) AS kind_type
-            FROM submission_receipts r JOIN transcripts t ON t.id=r.job_id
-            WHERE r.job_id=?
-              AND NOT EXISTS (SELECT 1 FROM batch_queue_items b WHERE b.job_id=r.job_id)
-            LIMIT 2""", (identifier,)).fetchall()
+                   typeof(r.kind) AS kind_type, typeof(r.job_id) AS job_type
+            FROM submission_receipts r
+            WHERE (r.job_id=:identifier OR r.job_id IN (:native_bytes, :utf8_bytes))
+              AND EXISTS (SELECT 1 FROM transcripts t WHERE t.id=:identifier)
+              AND NOT EXISTS (SELECT 1 FROM batch_queue_items b
+                  WHERE b.job_id=:identifier OR b.job_id IN (:native_bytes, :utf8_bytes))
+            LIMIT 2""", {"identifier": identifier, "native_bytes": identifier.encode(encoding),
+                         "utf8_bytes": identifier.encode("utf-8")}).fetchall()
         if len(rows) != 1:
             return False
         row = rows[0]
-        if row["key_type"] != "text" or row["kind_type"] != "text":
+        if row["key_type"] != "text" or row["kind_type"] != "text" or row["job_type"] != "text":
             return False
         try:
             # SQLite GLOB and length(TEXT) stop at embedded NUL. The raw
