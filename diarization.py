@@ -70,18 +70,32 @@ class DiarizationConfig:
 
 def decode_mono(audio_path: Path, max_seconds: float):
     """Decode bounded 16 kHz float audio without retaining a list of frames."""
-    import av
+    try:
+        import av
+        open_media = av.open
+        resampler_type = av.AudioResampler
+        if not callable(open_media) or not callable(resampler_type):
+            raise AttributeError("PyAV speaker decoder API is incomplete")
+    except (ImportError, OSError, AttributeError) as exc:
+        raise DiarizationError("Install a working PyAV audio decoder for speaker analysis.") from exc
     import numpy as np
 
     samples = array("f")
     limit = int(max_seconds * SAMPLE_RATE)
     try:
-        with av.open(str(audio_path)) as container:
+        with open_media(str(audio_path)) as container:
             if not container.streams.audio:
                 raise DiarizationError("The recording contains no audio stream.")
-            if container.duration is not None and container.duration / av.time_base > max_seconds:
-                raise DiarizationError("The recording exceeds the speaker-analysis duration limit.")
-            resampler = av.AudioResampler(format="flt", layout="mono", rate=SAMPLE_RATE)
+            if container.duration is not None:
+                try:
+                    time_base = av.time_base
+                    if type(time_base) is not int or time_base <= 0:
+                        raise AttributeError("PyAV time base is unavailable")
+                except (ImportError, OSError, AttributeError) as exc:
+                    raise DiarizationError("Install a working PyAV audio decoder for speaker analysis.") from exc
+                if container.duration / time_base > max_seconds:
+                    raise DiarizationError("The recording exceeds the speaker-analysis duration limit.")
+            resampler = resampler_type(format="flt", layout="mono", rate=SAMPLE_RATE)
 
             def append(frame):
                 values = frame.to_ndarray().reshape(-1)
@@ -92,6 +106,10 @@ def decode_mono(audio_path: Path, max_seconds: float):
                 samples.frombytes(values.astype("float32", copy=False).tobytes())
 
             for frame in container.decode(audio=0):
+                # Match recognition's contiguous decoded-sample clock. Demuxer
+                # timestamp gaps or resets must not break resampling or shift
+                # anonymous speaker turns away from the recognized waveform.
+                frame.pts = None
                 for resampled in resampler.resample(frame):
                     append(resampled)
             for frame in resampler.resample(None):
@@ -103,7 +121,6 @@ def decode_mono(audio_path: Path, max_seconds: float):
     if not samples:
         raise DiarizationError("The recording contains no decoded audio.")
     return np.frombuffer(samples, dtype="float32")
-
 
 def speech_regions(audio):
     """Reuse the bundled public Silero ONNX VAD, without a separate download."""
