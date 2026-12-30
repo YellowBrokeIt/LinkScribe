@@ -1,0 +1,5 @@
+# Retained two-reader regression — 2026-12-31
+
+After speaker timestamp integrity correction at 6fb96e41aeadadec1ca1a4df3e7ab94054b4ccc5, replayed the original actual two-reader acoustic report (Git blob 0d189497a79e552df37a0534ab703eb726fbfbcf, SHA256 aebd6acac5cb2ce461d985443a7d3a3bc1f958f632fe4b782e46372b1fdb5299) through production assign_speakers. All 19 original output groups, including seven unassigned groups, exact text, speaker labels, timestamps, warnings, and model metadata retained. The earlier cumulative short-overlap correction adds the explicitly recorded relative overlap tolerance .15 to alignment provenance; no other output differences. Source and acoustic inputs unchanged. Native acoustic/model outputs are retained data, not fresh inference.
+
+New exact test plus two unchanged retained fixed-text projection checks: 3 passed, 38 deselected in 1.04s. Existing timing test blob b6373e45ad0c6aa5a86bc8605bd430c5f35ddd2e matches GitHub. New test blob a6ec48ba72e9b77352b2b9a8c96d5262505f5ce1. No release gate closed; no inference/resource or semantic-quality claim.
