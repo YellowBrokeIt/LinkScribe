@@ -943,6 +943,19 @@ def list_page(query: str = "", limit: int = 50, *, before: tuple[float, str] | N
         connection.create_function("linkscribe_recover_plain", 1, _recover_plain, deterministic=True)
         plain = (f"coalesce(linkscribe_decode_plain(CAST(plain_text AS BLOB), {_PLAIN_ENCODING_SQL}), "
                  "linkscribe_recover_plain(CAST(segments AS BLOB)))")
+        # SQLite substr(TEXT) stops at an embedded NUL. Saved source text
+        # explicitly permits NUL, so a matching record could have a truncated
+        # or empty preview even when its complete transcript remained intact.
+        # Slice the decoded text by Unicode code points before passing the
+        # preview back to SQLite. Keep the existing lazy recovery and bound.
+        def preview(value):
+            return value[:180] if value is not None else None
+        connection.create_function("linkscribe_decode_preview", 2,
+            lambda value, encoding: preview(_decode_plain_text(value, encoding)), deterministic=True)
+        connection.create_function("linkscribe_recover_preview", 1,
+            lambda raw: preview(_recover_plain(raw)), deterministic=True)
+        preview_sql = (f"coalesce(linkscribe_decode_preview(CAST(plain_text AS BLOB), {_PLAIN_ENCODING_SQL}), "
+                       "linkscribe_recover_preview(CAST(segments AS BLOB)))")
         # Mandatory metadata is not a derived cache. Isolate damaged fields
         # in the list without searching fabricated placeholders.
         def core_text(field):
@@ -994,7 +1007,7 @@ def list_page(query: str = "", limit: int = 50, *, before: tuple[float, str] | N
         # -1 is only a seek key: all admissible creation times are >= 0.
         # Keep damaged rows visible after healthy ones, ordered by ID.
         sort_key = _creation_seek_sql()
-        select = f"""SELECT id,{core},coalesce(substr({plain},1,180), 'Saved search text and transcript unreadable.') preview,
+        select = f"""SELECT id,{core},coalesce({preview_sql}, 'Saved search text and transcript unreadable.') preview,
                 {created} AS created_at,{updated} AS updated_at FROM transcripts"""
         order = f"{sort_key} DESC, id DESC"
 
