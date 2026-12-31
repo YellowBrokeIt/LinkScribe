@@ -53,7 +53,10 @@ def test_all_failed_openers_report_manual_url(monkeypatch, capsys, platform):
         return SimpleNamespace(wait=lambda timeout: 1)
     monkeypatch.setattr(launcher.subprocess, "Popen", spawn)
     launcher.open_browser(URL)
-    assert calls == (["/fake/open"] if platform == "darwin" else []) + ["/fake/google-chrome", "/fake/xdg-open"]
+    expected = (["/fake/open"] if platform == "darwin" else []) + ["/fake/google-chrome", "/fake/xdg-open"]
+    if platform == "linux":
+        expected += ["/fake/chromium", "/fake/chromium-browser", "/fake/firefox"]
+    assert calls == expected
     assert f"Open {URL} manually." in capsys.readouterr().err
 
 

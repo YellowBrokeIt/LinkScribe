@@ -269,7 +269,9 @@ def open_browser(url: str) -> None:
     # Keep the platform preference, but try another opener after a definite
     # launch failure. A running browser is not a failure; never stop it or
     # open a duplicate merely because it takes longer to initialize.
-    names = ("open", "google-chrome", "xdg-open") if sys.platform == "darwin" else ("google-chrome", "xdg-open")
+    names = ("open", "google-chrome", "xdg-open") if sys.platform == "darwin" else (
+        "google-chrome", "xdg-open", "chromium", "chromium-browser", "firefox",
+    )
     attempted = set()
     for name in names:
         browser = shutil.which(name)

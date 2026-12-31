@@ -1,0 +1,9 @@
+# Linux alternate desktop browser dispatch — 2026-12-31
+
+Parent 2e509422e20b4e2102753ce6561e40076a68dc02, 181 ahead / zero behind draft PR #2. Reviewed V1-RELEASE-GATES and the latest browser stale-action evidence; the parent branch was identical to this checkpoint. The archived 149986a launcher and prior browser platform/fallback tests match the exact parent Git blobs.
+
+Reproduced six actual process-dispatch failures: Linux installs with only chromium, chromium-browser or firefox available, with either no xdg-open or an xdg-open process exiting nonzero, did not invoke the installed executable. Keep the existing Chrome and xdg-open preference, then try these three conventional Linux executable names only after definite failure. macOS and Windows dispatch unchanged. No sandbox disabling, provider workaround, or duplicate launch after an opener starts successfully.
+
+New parent regression: 1 passed, 6 failed (missing URL receipt). Candidate combined launcher/browser dispatch, concurrency, health framing/JSON/deadline, startup cancellation and Windows entry tests: 85 passed in 15.12 seconds, measured command 19.72 seconds, max test-process RSS 170288 KiB. Fixtures are real shell executable processes receiving the URL, not a claim of opening native desktop Firefox or Chromium. Existing all-failure test expects the new candidates; other prior assertions unchanged.
+
+Candidate tested blob hashes: desktop_launcher.py 9fa2a3c26a7db9fde8e1321d9cbc37576aa121d8; tests/test_desktop_browser_fallback.py 4b46b610250b0910fe955ab354f22777b4d13500; tests/test_linux_browser_alternatives.py 4a03ed19723f579d4d8195f443a4be686f2e162e. Local archive remains historical outside the verified files and unchanged launcher suite; no complete current-tree, actual installation, native inference or language quality claim. Direct Git clone unavailable (DNS failure); connector publication retains all parent files. No release criteria weakened or closed; version 0.3.0.
