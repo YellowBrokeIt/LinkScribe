@@ -1,8 +1,8 @@
 """Conservative named-weekday substitution checks for English/Greek.
 
 This is not a date parser or semantic validator. Only an explicit temporal
-weekday replaced by a different explicit weekday, or a reversed single
-explicit directed range, is actionable. Ambiguous
+weekday replaced by a different explicit weekday, a reversed single explicit
+directed range, or swapped explicit endpoint clocks is actionable. Ambiguous
 Greek ordinals and personal names are deliberately not inferred from spelling.
 """
 from __future__ import annotations
@@ -161,6 +161,34 @@ def _range_reversed(original: str, translated: str, source: str, target: str) ->
     return original_range is not None and _directed_range(translated, target) == original_range[::-1]
 
 
+def _directed_clock_pair(text: str, language: str):
+    """Admit only distinct explicit HH:MM clocks in an already valid range.
+
+    This is a lexical binding check, not a time-zone or meridiem converter.
+    Ambiguous, qualified, missing or different-format times are left to the
+    existing numeric and weekday checks.
+    """
+    days = _directed_range(text, language)
+    if days is None:
+        return None
+    text = unicodedata.normalize("NFC", text)
+    first, second = [m for m in _WORD.finditer(text) if _fold(m.group()) in _FORMS[language]]
+    prefix = r"\s+at\s+" if language == "en" else r"\s+στισ\s+"
+    clock = prefix + r"([01][0-9]|2[0-3]):([0-5][0-9])"
+    start = re.match(clock + r"\s+(?=" + (r"to|through|until|till" if language == "en" else
+                     r"μεχρι|εωσ|ωσ") + r"\b)", _fold(text[first.end():second.start()]))
+    end = re.match(clock + r"(?:\s*[.!?;…]?\s*$|\s*[,.;!?·…]+\s+(?=[^\W\d_]))",
+                   _fold(text[second.end():]))
+    if start is None or end is None or start.groups() == end.groups():
+        return None
+    return days, (start.groups(), end.groups())
+
+
+def _range_clocks_swapped(original: str, translated: str, source: str, target: str) -> bool:
+    pair = _directed_clock_pair(original, source)
+    return pair is not None and _directed_clock_pair(translated, target) == (pair[0], pair[1][::-1])
+
+
 def weekday_guidance(texts: list[str], source: str | None, target: str) -> str:
     if {source, target} != {"en", "el"}:
         return ""
@@ -168,8 +196,11 @@ def weekday_guidance(texts: list[str], source: str | None, target: str) -> str:
     if not days:
         return ""
     mapping = ", ".join(f"{_EN[i]} = {_EL[i]}" for i in sorted(days))
-    return (f"Preserve explicitly named weekdays ({mapping}), including in corrected or "
+    hint = (f"Preserve explicitly named weekdays ({mapping}), including in corrected or "
             "tentative schedules. Never substitute a different weekday. ")
+    if any(_directed_clock_pair(text, source) is not None for text in texts):
+        hint += "Keep each explicit endpoint clock time with its original weekday. "
+    return hint
 
 
 def weekday_substituted(original: str, translated: str, source: str | None, target: str) -> bool:
@@ -181,13 +212,15 @@ def weekday_substituted(original: str, translated: str, source: str | None, targ
     # new explicit target day. Relative paraphrases, ambiguous names, and
     # repeated same-day mentions are not rejected by this narrow guard.
     return (bool(source_explicit - target_possible and target_explicit - source_possible)
-            or _range_reversed(original, translated, source, target))
+            or _range_reversed(original, translated, source, target)
+            or _range_clocks_swapped(original, translated, source, target))
 
 
 def weekday_recovery_preserved(original: str, translated: str, source: str, target: str) -> bool:
     """After an observed substitution, require the original named days back."""
     return (not (_inventory(original, source)[0] - _inventory(translated, target)[1])
-            and not _range_reversed(original, translated, source, target))
+            and not _range_reversed(original, translated, source, target)
+            and not _range_clocks_swapped(original, translated, source, target))
 
 
 _DAY_MARKER = re.compile(r"\[\[LSDAY_[A-Z]\]\]")

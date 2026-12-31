@@ -1662,7 +1662,7 @@ def _check_translation_weekdays(cores, translated, source, target):
     if any(weekday_substituted(before, after, source, target)
            for before, after in zip(cores, translated)):
         raise EnhancementError(
-            "The translation substituted a different named weekday. "
+            "The translation substituted a different named weekday or switched explicit endpoint clock times. "
             "It was not saved as a completed translation; the original transcript remains available."
         )
 
@@ -5282,7 +5282,7 @@ def translate_segments(segments: list[dict[str, Any]], target: str,
         if weekday_recovery and any(not weekday_recovery_preserved(cores[i], translated[i], source, target)
                                     for i in weekday_recovery):
             raise EnhancementError(
-                "The translation recovery did not restore the original named weekday. "
+                "The translation recovery did not restore the original named weekday or its clock time. "
                 "It was not saved as a completed translation; the original transcript remains available."
             )
         _check_translation_silence_consent(cores, translated, source, target)
