@@ -16,7 +16,7 @@ export async function runLibraryPageIntegrity(html){
     const nodes=Object.fromEntries(["library-search","library-more","library-items","library-page-message"].map(x=>[x,node()]));
     const queue=[],urls=[],opened=[];
     const api=async url=>{urls.push(url);const value=queue.shift();if(value instanceof Error)throw value;return await value;};
-    const load=new Function("$","api","document","addButton","openEditor","URLSearchParams",
+    const load=new Function("$","readStatus","document","addButton","openEditor","URLSearchParams",
       source+"\nreturn loadLibraryPage;")(x=>nodes[x],api,{createElement:node},(target,title,fn)=>{target.open=fn;},x=>opened.push(x),Params);
     return {nodes,queue,urls,opened,load,items:()=>nodes["library-items"].children,feedback:()=>nodes["library-page-message"].textContent};
   }

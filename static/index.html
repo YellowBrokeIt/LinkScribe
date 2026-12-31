@@ -1081,7 +1081,7 @@
    const params=new URLSearchParams({q:query});
    if(before){params.set("before_created_at",String(before.created_at));params.set("before_id",before.id);}
    try{
-     const data=await api("/api/library?"+params.toString());
+     const data=await readStatus("/api/library?"+params.toString());
      if(request!==libraryRequest)return false;
      const validId=id=>typeof id==="string"&&/^[a-f0-9]{32}$/.test(id);
      const validTime=value=>typeof value==="number"&&Number.isFinite(value)&&value>=0;
