@@ -318,6 +318,13 @@ def mark_item(job_id: str, status: str, title: str = "", error: str = "", librar
         return status
 
 
+class DeletionConflict(ValueError):
+    """The library and its durable journal could not be changed together."""
+
+    def __init__(self):
+        super().__init__("The library rejected the deletion. Saved records were not changed.")
+
+
 def delete_library_record(identifier: str) -> bool:
     """Delete a transcript and record its removal in the same transaction.
 
@@ -325,40 +332,74 @@ def delete_library_record(identifier: str) -> bool:
     transcript is saved. A durable terminal status closes that recovery gap.
     """
     with _db() as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        saved = conn.execute("SELECT CAST(source AS BLOB) AS source, typeof(source) AS source_type "
-                             "FROM transcripts WHERE id=?", (identifier,)).fetchone()
-        if saved is None:
-            return False
-        journal = conn.execute("SELECT CAST(source AS BLOB) AS source, typeof(source) AS source_type "
-                               "FROM batch_queue_items WHERE job_id=?", (identifier,)).fetchone()
-        deleted = conn.execute("DELETE FROM transcripts WHERE id=?", (identifier,))
-        if not deleted.rowcount:
-            return False
-        if journal is None:
-            return True
-        # A library-only restore may reuse a job ID for a different source.
-        # Classify the original native text before deleting its evidence, in
-        # the same transaction. Never coerce BLOBs into proof of identity.
-        encoding = conn.execute("PRAGMA encoding").fetchone()[0]
+        blocked_write = False
+
+        def admit_delete_write(action, table, column, database, origin):
+            # A local trigger must not silently delete a second transcript,
+            # reinsert the deleted one or change durable work/submission rows.
+            # Unrelated audit tables and read-only checks remain supported.
+            nonlocal blocked_write
+            if (origin is not None and action in (sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE,
+                                                 sqlite3.SQLITE_DELETE)
+                    and table is not None and table.casefold() in {
+                        "transcripts", "batch_queue", "batch_queue_items", "submission_receipts",
+                    }):
+                blocked_write = True
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+
+        conn.set_authorizer(admit_delete_write)
         try:
-            if saved["source_type"] != "text" or journal["source_type"] != "text":
-                raise ValueError("Invalid source storage")
-            saved_source = saved["source"].decode(encoding, errors="strict")
-            journal_source = journal["source"].decode(encoding, errors="strict")
-        except (UnicodeError, ValueError):
-            error = UNVERIFIED_REMOVAL_ERROR
-        else:
-            error = REMOVED_ERROR if saved_source == journal_source else SOURCE_MISMATCH_ERROR
-        # Preserve terminal removal/mismatch receipts. Removing an unrelated
-        # record cannot replace any pre-existing failure with a removal claim.
-        conn.execute("""UPDATE batch_queue_items SET status='error', error=?,
-                     library_id='', updated_at=? WHERE job_id=?
-                       AND NOT (status='error' AND error IN (?,?,?))
-                       AND (?=? OR status IN ('queued','working','done'))""",
-                     (error, time.time(), identifier, REMOVED_ERROR, SOURCE_MISMATCH_ERROR,
-                      UNVERIFIED_REMOVAL_ERROR, error, REMOVED_ERROR))
-        return True
+            conn.execute("BEGIN IMMEDIATE")
+            saved = conn.execute("SELECT CAST(source AS BLOB) AS source, typeof(source) AS source_type "
+                                 "FROM transcripts WHERE id=?", (identifier,)).fetchone()
+            if saved is None:
+                return False
+            journal = conn.execute("SELECT CAST(source AS BLOB) AS source, typeof(source) AS source_type "
+                                   "FROM batch_queue_items WHERE job_id=?", (identifier,)).fetchone()
+            deleted = conn.execute("DELETE FROM transcripts WHERE id=?", (identifier,))
+            if deleted.rowcount != 1 or conn.execute(
+                    "SELECT 1 FROM transcripts WHERE id=?", (identifier,)).fetchone() is not None:
+                raise DeletionConflict()
+            if journal is None:
+                return True
+            # A library-only restore may reuse a job ID for a different source.
+            # Classify the original native text before deleting its evidence, in
+            # the same transaction. Never coerce BLOBs into proof of identity.
+            encoding = conn.execute("PRAGMA encoding").fetchone()[0]
+            try:
+                if saved["source_type"] != "text" or journal["source_type"] != "text":
+                    raise ValueError("Invalid source storage")
+                saved_source = saved["source"].decode(encoding, errors="strict")
+                journal_source = journal["source"].decode(encoding, errors="strict")
+            except (UnicodeError, ValueError):
+                error = UNVERIFIED_REMOVAL_ERROR
+            else:
+                error = REMOVED_ERROR if saved_source == journal_source else SOURCE_MISMATCH_ERROR
+            # Preserve terminal removal/mismatch receipts. Removing an unrelated
+            # record cannot replace any pre-existing failure with a removal claim.
+            # Distinguish an intentional no-op from a trigger ignoring an update.
+            eligible = conn.execute("""SELECT 1 FROM batch_queue_items WHERE job_id=?
+                           AND NOT (status='error' AND error IN (?,?,?))
+                           AND (?=? OR status IN ('queued','working','done'))""",
+                         (identifier, REMOVED_ERROR, SOURCE_MISMATCH_ERROR,
+                          UNVERIFIED_REMOVAL_ERROR, error, REMOVED_ERROR)).fetchone()
+            if eligible is not None:
+                now = time.time()
+                changed = conn.execute("""UPDATE batch_queue_items SET status='error', error=?,
+                             library_id='', updated_at=? WHERE job_id=?""", (error, now, identifier))
+                confirmed = conn.execute("""SELECT 1 FROM batch_queue_items WHERE job_id=?
+                    AND status='error' AND error=? AND library_id='' AND updated_at=?""",
+                    (identifier, error, now)).fetchone()
+                if changed.rowcount != 1 or confirmed is None:
+                    raise DeletionConflict()
+            return True
+        except sqlite3.IntegrityError as exc:
+            raise DeletionConflict() from exc
+        except sqlite3.DatabaseError as exc:
+            if blocked_write:
+                raise DeletionConflict() from exc
+            raise
 
 
 def _read_batch(conn: sqlite3.Connection, batch: sqlite3.Row) -> dict[str, Any]:

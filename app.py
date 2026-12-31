@@ -2995,7 +2995,11 @@ def delete_library_item(item_id: str, request: Request):
     if not JOB_ID_RE.fullmatch(item_id):
         raise HTTPException(404,"Transcript not found.")
     with lock:
-        if not batch_store.delete_library_record(item_id):
+        try:
+            deleted = batch_store.delete_library_record(item_id)
+        except batch_store.DeletionConflict as exc:
+            raise HTTPException(409, str(exc)) from exc
+        if not deleted:
             raise HTTPException(404,"Transcript not found.")
         if item_id in jobs:
             _set(item_id, status="error", stage="Transcript removed from library",
