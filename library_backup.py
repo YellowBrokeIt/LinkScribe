@@ -650,7 +650,26 @@ def restore_backup_file(archive_file: BinaryIO) -> dict[str, int]:
         except OSError as exc:
             raise BackupError("Could not stage backup records in temporary storage. No records were changed.") from exc
         conn = library._connect()
+        blocked_write = False
+
+        def admit_restore_write(action, table, column, database, origin):
+            # This transaction may insert only the explicitly staged transcript
+            # rows. A local trigger (including a nested audit trigger) must
+            # not update/delete existing library rows, insert extra transcripts,
+            # or change the batch/standalone submission journals. Ordinary
+            # read-only checks and writes to unrelated audit tables still work.
+            nonlocal blocked_write
+            if (action in (sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE)
+                    and table is not None and table.casefold() in {
+                        "transcripts", "batch_queue", "batch_queue_items", "submission_receipts",
+                    } and not (action == sqlite3.SQLITE_INSERT and table.casefold() == "transcripts"
+                               and database == "main" and origin is None)):
+                blocked_write = True
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+
         try:
+            conn.set_authorizer(admit_restore_write)
             with conn:
                 # Check identity under the same write lock as insertion. A
                 # skipped INSERT (e.g. RAISE(IGNORE)) is not evidence that the
@@ -689,6 +708,10 @@ def restore_backup_file(archive_file: BinaryIO) -> dict[str, int]:
                 inserted = len(inserted_ids)
         except sqlite3.IntegrityError as exc:
             raise BackupInconsistent("The destination library rejected a backup record. No records were changed.") from exc
+        except sqlite3.DatabaseError as exc:
+            if blocked_write:
+                raise BackupInconsistent("The destination library attempted to change protected records during restore. No records were changed.") from exc
+            raise
         finally:
             conn.close()
     return {"total": count, "imported": inserted, "already_present": count - inserted}
