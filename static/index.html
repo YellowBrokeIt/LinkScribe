@@ -1321,8 +1321,9 @@
    $("editor-next").disabled=last>=editing.segments.length;
  }
  async function openEditor(id,sourceIndex=0,chapterStart=null,reviewRegion=null,highlightRef=null,chapterRef=null){
+   if(pendingLibraryDeletes.has(id)){showStatus("Deletion pending","Wait for the deletion result before opening this transcript.",false,false);return;}
    if(editorDirty&&!confirm("Discard your unsaved edits and open the saved transcript?"))return;
-   const session=++editorSession,revision=editorRevision;
+   const session=++editorSession,revision=editorRevision;editorOpeningId=id;
    try{
      let saved=await readStatus(`/api/library/${encodeURIComponent(id)}`);
      if(session!==editorSession)return;
@@ -1365,10 +1366,11 @@
      else if(chapterStart!==null&&chapterBound)jumpEditorSource(sourceIndex);
      else $("editor").scrollIntoView({behavior:"smooth",block:"start"});
    }catch(e){if(session===editorSession)showStatus("Cannot open transcript",e.message,true,false);}
+   finally{if(session===editorSession)editorOpeningId=null;}
  }
  $("editor-prev").addEventListener("click",()=>{if(editorPage>0){editorPage--;showEditorPage();}});
  $("editor-next").addEventListener("click",()=>{if(editing&&(editorPage+1)*perPage<editing.segments.length){editorPage++;showEditorPage();}});
- $("editor-close").addEventListener("click",()=>{if(editorDirty&&!confirm("Discard your unsaved edits?"))return;editorSession++;$("editor").hidden=true;editing=null;editorDirty=false;});
+ $("editor-close").addEventListener("click",()=>{if(editorDirty&&!confirm("Discard your unsaved edits?"))return;editorSession++;editorOpeningId=null;$("editor").hidden=true;editing=null;editorDirty=false;});
  function snapshotEnhancementSource(record){
    const retainedOutputs={};
    for(const [kind,value] of Object.entries(record.translations||{}))retainedOutputs[kind]=enhancementValueKey(value);
@@ -1600,11 +1602,15 @@
    finally{editorSaving=false;$("editor-save").disabled=editorGenerating;$("editor-highlights").disabled=editorDirty||editorGenerating||editorHighlighting||editorNeedsSavedRefresh();updateEditorGenerationControls();}
  });
  const pendingLibraryDeletes=new Set();
+ let editorOpeningId=null;
  $("editor-delete").addEventListener("click",async()=>{
    if(!editing)return;
-   const id=editing.id,session=editorSession;
+   const id=editing.id;
    if(pendingLibraryDeletes.has(id)||!confirm("Permanently delete this saved transcript?"))return;
    pendingLibraryDeletes.add(id);
+   // Fence a saved-record read already in flight for this deletion, without
+   // cancelling a read for another transcript. New opens of this ID are blocked.
+   if(editorOpeningId===id){editorSession++;editorOpeningId=null;}
    try{const receipt=await api(`/api/library/${encodeURIComponent(id)}`,{method:"DELETE"});
      // A successful HTTP status alone does not confirm the database deletion.
      // Keep the editor and results until the existing API receipt is valid.
@@ -1619,8 +1625,11 @@
        for(const key of ["preview","result-meta","summary-result","result-warnings"])$(key).textContent="";
        for(const key of ["downloads","result-actions","highlights-result"])$(key).replaceChildren();
      }
-     if(editing?.id===id&&session===editorSession){
-       editorSession++;$("editor").hidden=true;editing=null;editorDirty=false;
+     if(editing?.id===id){
+       // A different record may be loading while the deleted record is still
+       // visible. Clear only the deleted editor and keep that new read alive.
+       if(editorOpeningId===null)editorSession++;
+       $("editor").hidden=true;editing=null;editorDirty=false;
        $("edit-title").value="";
        for(const key of ["editor-rows","editor-downloads","editor-highlights-result"])$(key).replaceChildren();
        renderSummary($("editor-summary-result"),null,[],()=>{});
@@ -1634,7 +1643,7 @@
      const uncertain=e.deleteUnverified||!e.httpStatus||e.httpStatus===408||e.httpStatus>=500;
      const title=uncertain?"Delete not confirmed":"Delete failed";
      const detail=e.message+(uncertain?" Reload the library to verify the saved state before retrying.":"");
-     if(editing?.id===id&&session===editorSession)$("editor-message").textContent=title+": "+detail;
+     if(editing?.id===id)$("editor-message").textContent=title+": "+detail;
      else showStatus(title,detail,true,false);
    }
    finally{pendingLibraryDeletes.delete(id);}
