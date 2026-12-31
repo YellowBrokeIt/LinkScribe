@@ -36,8 +36,13 @@ def _version_output(runtime: str, executable: str) -> tuple[int, int, int] | Non
         # Version identifiers are ASCII. Unrelated localized stderr or later
         # stdout lines must not cause decoding of the valid first version line to fail.
         if runtime == "deno":
-            first = result.stdout.splitlines()[0] if result.stdout else b""
-            match = re.match(rb"deno\s+(\d+)\.(\d+)\.(\d+)(?:\s|$)", first)
+            # Require a complete canonical version line, including only the
+            # recognized stable/LTS release metadata when present.
+            newline = result.stdout.find(b"\n")
+            first = (result.stdout[:newline] if newline >= 0 else result.stdout).removesuffix(b"\r")
+            match = re.fullmatch(
+                rb"deno (0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
+                rb"(?: \((?:(?:stable|lts), )?release(?:, [A-Za-z0-9_.-]+)*\))?", first)
         else:
             # Node prints a bare stable SemVer. A suffix, leading zero, or
             # embedded carriage return must not establish security-patch status.
