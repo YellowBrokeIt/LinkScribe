@@ -210,7 +210,7 @@ def _depends_on_previous(segments, first: int, last: int) -> bool:
     for index in range(first, last + 1):
         normalized = _normalize(segments[index]["text"]).lstrip()
         position = _leading_marker_end(normalized)
-        if position and position == len(normalized):
+        if not any(char.isalnum() for char in normalized[position:]):
             continue
         if first_opening is None:
             first_opening = normalized[position:position + 256]
@@ -268,25 +268,27 @@ def _passages(segments: list[dict[str, Any]]) -> list[tuple[int, int]]:
             raw.append((first, index))
             first = index + 1
     grouped = []
-    marker_groups = []
+    bridge_groups = []
     for first, last in raw:
-        only_markers = all(_marker_only(segments[i]["text"]) for i in range(first, last + 1))
+        only_bridge = all(not any(char.isalnum() for char in segments[i]["text"])
+                          or _marker_only(segments[i]["text"])
+                          for i in range(first, last + 1))
         dependent = bool(grouped) and _depends_on_previous(segments, first, last)
         if dependent:
             # A correction or dependent count after applause/music still
-            # refers to speech, not the intervening caption markers. Keep
-            # the entire contiguous group, including those markers.
+            # refers to speech, not intervening caption or punctuation-only cues. Keep
+            # the entire contiguous group, including every original cue.
             anchor = len(grouped) - 1
-            while anchor > 0 and marker_groups[anchor]:
+            while anchor > 0 and bridge_groups[anchor]:
                 anchor -= 1
             grouped[anchor:] = [(grouped[anchor][0], last)]
-            marker_groups[anchor:] = [False]
+            bridge_groups[anchor:] = [False]
         elif grouped and segments[grouped[-1][1]]["text"].rstrip().endswith((":", "—", "-")):
             grouped[-1] = (grouped[-1][0], last)
-            marker_groups[-1] = marker_groups[-1] and only_markers
+            bridge_groups[-1] = bridge_groups[-1] and only_bridge
         else:
             grouped.append((first, last))
-            marker_groups.append(only_markers)
+            bridge_groups.append(only_bridge)
     return grouped
 
 
