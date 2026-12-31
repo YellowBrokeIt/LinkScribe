@@ -2554,6 +2554,11 @@ def batch_status(batch_id: str):
     saved = batch_store.get(batch_id)
     if saved is None: raise HTTPException(404, "Batch not found.")
     incomplete = _incomplete_completed_batch(saved)
+    protected_stages = {
+        batch_store.REMOVED_ERROR: "Transcript removed from library",
+        batch_store.SOURCE_MISMATCH_ERROR: "Saved source mismatch",
+        batch_store.UNVERIFIED_REMOVAL_ERROR: "Saved source identity unverified",
+    }
     with lock:
         batch = batches.get(batch_id)
         children = []
@@ -2566,12 +2571,19 @@ def batch_status(batch_id: str):
             # stale cached success for an unacknowledged item.
             durable = incomplete or item["status"] in {"done", "error"} or child is None
             current = child is not None and (not durable or child.status == item["status"])
+            # A cached error may describe deletion of a different saved row.
+            # Never pair its stage with a contradictory durable receipt.
+            if durable and item["status"] == "error":
+                current = current and child.error == item["error"]
+                receipt_stage = protected_stages.get(item["error"])
+            else:
+                receipt_stage = None
             finalizing = (not durable and child.cleanup_pending and child.status in {"done", "error"})
             children.append({"id": item["id"], "title": item["title"] if durable else child.title,
                              "source": item["source"], "status": item["status"] if durable else
                              ("working" if finalizing else child.status),
                              "stage": "Finalizing temporary media..." if finalizing else
-                             (child.stage if current else "Restored from disk"),
+                             (receipt_stage or (child.stage if current else "Restored from disk")),
                              "error": item["error"] if durable else child.error,
                              "warnings": ([item["journal_warning"]] if item.get("journal_warning") else []) +
                              (list(child.warnings) if current and child.status == "done" else []),
@@ -2606,7 +2618,7 @@ def batch_status(batch_id: str):
                 break  # Damaged/duplicate journal: do not propose a new batch.
             source_keys.add(key)
             if (item["status"] == "error" and item["error"]
-                    and item["error"] != batch_store.REMOVED_ERROR
+                    and item["error"] not in protected_stages
                     and not item["library_id"] and isinstance(item["id"], str)
                     and JOB_ID_RE.fullmatch(item["id"])):
                 failed_candidates.append(item)
