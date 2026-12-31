@@ -1,0 +1,9 @@
+# Saved batch history deadline — 31 December 2026
+
+Exact cumulative parent e9b4f3ea730d1baab708958a4e7b1aa4d7aabe89, 186 ahead / zero behind draft PR #2 head c7d4f84478a0a70a7ed22924048cf0a30544b9f7. Read V1-RELEASE-GATES and latest library-page-deadline record. Recovered archive 149986a plus exact comparative HTML patch reproduced parent blob b5b281aa44ad53bcdd3eefd3c9493f760595a222; existing history integrity test blob 38a3bce490ef2bd77b5a4bee35021581a6856a86 matched.
+
+Saved batch history GET had no deadline and its error suggested a Refresh action that did not exist for batches. Candidate uses the existing 15-second readStatus deadline (including body), indicates pending refresh, retains prior validated rows and sequence fence, and adds a dedicated Refresh batches button. Explicit retry only, no POST or provider policy change.
+
+Actual Chromium 144.0.7559.96 via set_content: 0/2 parent regressions, 2/2 candidate (5.08s, wall 8.49s, Python test-process peak RSS 138208 KiB). Simulated missing headers and stalled JSON body use native AbortController and ReadableStream; existing 15s timer accelerated to 250ms. Previous rows retained, manual retry succeeds, no POSTs or uncaught page errors. Initial harness attempts to navigate HTTP and file URLs were blocked by administrator; corrected harness uses in-memory HTML and controlled fetch, not real HTTP. Existing Node history validation tests 22/22, including superseded responses. Tested candidate blobs: HTML b83d44d018d68c10d34ca6a735d1b6b9f7633f91, Python 842cc258acd1abb32278d93873d4daadacf1b824, Node 10aa31b9d045652d6669e6dee2d9be394520dcb1.
+
+Direct Git DNS unavailable; native faster-whisper, PyAV and CTranslate2 absent. No full current-tree, actual speech, external-provider, language-quality or whole-machine resource qualification. No hosted rerun, no gates weakened or closed, version remains 0.3.0. The draft feature branch is preserved and this checkpoint is a cumulative review descendant.

@@ -236,6 +236,7 @@
           <p id="library-page-message" class="library-feedback" role="status"></p>
           <div class="library-tools">
             <h3>Recent batches (available after restart)</h3>
+            <button type="button" id="batch-history-refresh" class="copy">Refresh batches</button>
             <div id="saved-batches" class="saved-batches" aria-live="polite">Checking saved batches...</div>
             <p id="saved-batch-history-status" class="library-feedback" role="status" aria-live="polite"></p>
             <p id="saved-batch-status" class="library-feedback" role="status" aria-live="polite"></p>
@@ -1185,9 +1186,9 @@
  async function loadSavedBatches(){
    const request=++batchHistoryRequest;
    const target=$("saved-batches"), feedback=$("saved-batch-history-status");
-   feedback.textContent="";
+   feedback.textContent="Refreshing batch history…";
    try{
-     const response=await api("/api/batches");
+     const response=await readStatus("/api/batches");
      if(request!==batchHistoryRequest)return;
      const count=value=>Number.isSafeInteger(value)&&value>=0;
      const seen=new Set();
@@ -1222,7 +1223,8 @@
      }
      if(rows.length)target.replaceChildren(...rows);
      else target.textContent="No previous batches yet.";
-   }catch(e){if(request===batchHistoryRequest)feedback.textContent="Could not refresh batch history: "+e.message+". Previously displayed entries may be outdated; select Refresh to try again.";}
+     feedback.textContent="";
+   }catch(e){if(request===batchHistoryRequest)feedback.textContent="Could not refresh batch history: "+e.message+". Previously displayed entries may be outdated; select Refresh batches to try again.";}
  }
  let libraryRestorePending=false;
  $("library-restore-btn").addEventListener("click",async()=>{
@@ -1271,6 +1273,7 @@
        ...(info.warnings||[])].join("\n");}
    catch(e){$("setup-info").textContent="Diagnostics unavailable: "+e.message;}
  });
+ $("batch-history-refresh").addEventListener("click",loadSavedBatches);
  $("library-refresh").addEventListener("click",loadLibrary);
  $("library-more").addEventListener("click",()=>loadLibraryPage(true));
  $("library-search").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();loadLibrary();}});
