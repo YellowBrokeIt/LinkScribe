@@ -1166,6 +1166,12 @@
       !batch.jobs.some(item=>item.library_id===id||item.id===id))return;
    const request=++batchRefreshRequest,feedback=$("batch-refresh-status");
    const current=()=>view===batchViewRequest&&request===batchRefreshRequest&&displayedBatch===batch&&!$("batch-results").hidden;
+   // An acknowledged mutation can invalidate the old record identities and
+   // retry candidates. Keep the last report visible, but do not act on it
+   // until a validated replacement renders fresh controls.
+   for(const root of [$("batch-list"),$("batch-download")]){
+     for(const button of root.querySelectorAll("button"))button.disabled=true;
+   }
    feedback.hidden=false;feedback.textContent="Refreshing saved batch…";
    try{
      const updated=await readStatus(`/api/batches/${encodeURIComponent(batch.id)}`);

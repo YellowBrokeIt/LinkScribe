@@ -22,7 +22,7 @@ async function run(html){
  function env(reply){
   const nodes=new Map(),renders=[],receipts=[],errors=[];
   const factory=new Function("$","readStatus","renderBatch","retryStatus","showStatusUnavailable","showStatus","clearSubmissionReceipt","setWorking","loadSavedBatches","delay", "let batchViewRequest=1,batchLibraryRevision=0,batchRefreshRequest=0,displayedBatch=null,displayedBatchView=1,currentBatch="+JSON.stringify(active)+",tab='library';"+validator+cut(" async function trackBatch("," $(\"copy\").addEventListener")+cut(" async function viewSavedBatch("," async function loadSavedBatches()")+"return {trackBatch,viewSavedBatch,refreshBatchAfterLibraryChange,seed:b=>{displayedBatch=b;}};");
-  const $=id=>{if(!nodes.has(id))nodes.set(id,{textContent:"",hidden:false,scrollIntoView(){}});return nodes.get(id)};
+  const $=id=>{if(!nodes.has(id))nodes.set(id,{textContent:"",hidden:false,scrollIntoView(){},querySelectorAll(){return [];}});return nodes.get(id)};
   const api=factory($,async()=>reply,b=>{renders.push(b);$("batch-results").hidden=false;},()=>false,e=>errors.push(String(e)),()=>{},(...args)=>receipts.push(args),()=>{},()=>{},()=>{throw Error("unexpected delay")});
   return {api,$,renders,receipts,errors};
  }
