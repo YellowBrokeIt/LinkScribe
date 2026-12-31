@@ -7,6 +7,7 @@ retrieving otherwise restricted content or bypassing a site's terms.
 from __future__ import annotations
 from dataclasses import dataclass
 import re
+import unicodedata
 from urllib.parse import parse_qs, urlsplit
 
 VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
@@ -26,9 +27,11 @@ def parse_source(raw: str) -> Source:
         raise ValueError("Enter one valid video link (2048 characters or fewer).")
     raw = raw.strip()
     # A query or fragment may be discarded during canonicalization. Reject
-    # embedded whitespace before parsing so pasted prose or a second link
-    # cannot be silently ignored. Percent-encoded whitespace remains valid.
-    if not raw or len(raw) > 2048 or any(c.isspace() or ord(c) < 32 for c in raw):
+    # embedded whitespace and invisible control/format characters before
+    # parsing so pasted content cannot be silently ignored. Percent-encoded
+    # characters in discarded metadata remain valid.
+    if not raw or len(raw) > 2048 or any(
+            c.isspace() or unicodedata.category(c) in {"Cc", "Cf", "Cs"} for c in raw):
         raise ValueError("Enter one valid video link (2048 characters or fewer).")
     # Apply the same single DNS root-dot rule to explicitly allowed
     # scheme-less hosts as to links that already include a scheme.

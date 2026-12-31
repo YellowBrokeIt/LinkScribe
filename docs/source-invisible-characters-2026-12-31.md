@@ -1,0 +1,11 @@
+# Invisible literal link input — 31 December 2026
+
+Exact cumulative parent dfcb4382fe43528742f9d82839feb7545a93e801, 194 ahead / zero behind draft PR #2 head c7d4f84478a0a70a7ed22924048cf0a30544b9f7. Read V1-RELEASE-GATES and weekday-clock-binding evidence. Direct Git access failed DNS; reconstructed the exact sources.py blob f75651ef6f9153376c7b92e514aef46296e1a916 locally and verified with git hash-object.
+
+Constructed regressions: all three supported providers accepted literal DEL, C1, zero-width, bidi override/isolate, BOM or lone surrogate characters in discarded query/fragment data. This could silently accept malformed or visually ambiguous pasted input. Reject Unicode Cc/Cf/Cs in literal input after existing outer whitespace trimming, before URL parsing; existing visible Unicode metadata and percent-encoded characters in discarded metadata remain accepted. No change to canonical provider URLs, allowed routes, downloader options, provider authentication policy, or release criteria. A valid IRI containing literal format controls must now use URL percent encoding in discarded metadata; ordinary outer whitespace remains allowed. No new provider availability claim.
+
+Local pytest plugin autoload disabled: parent 20/48, candidate 48/48; 0.04 s test time, 1.48 s elapsed, 104340 KiB peak test-process RSS. Tests use actual production parser, no network. Tested candidate blob ef2331d65c6605f4e151da9bc6bd6a2bd9bd6714; test blob 70ed3f4ce61992e73ffbd4a56a5011e08947b00d. No full app or browser integration run.
+
+Native faster_whisper, av, ctranslate2 and Ollama are absent in the local environment. Latest failed hosted cumulative qualification run 51791080374, job 160112353523, has zero available step summaries and its logs again returned HTTP 404 BlobNotFound. The alternate check-run endpoint was rejected by the connector. Upstream Faster Whisper docs confirm PyAV/CTranslate2 dependencies (https://github.com/SYSTRAN/faster-whisper); the reported batched timestamp padding issue concerns a different pipeline, not evidence of this failure. No redundant hosted rerun, no new model inference.
+
+Version remains 0.3.0. No release gate weakened or closed. Actual speech, bilingual meaning, and full installation/resource verification remain priorities.
