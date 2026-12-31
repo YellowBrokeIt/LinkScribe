@@ -1113,13 +1113,13 @@ def update_revision(identifier: str, title: str, segments: list[dict[str, Any]],
             # library-only backup may restore that ID for another recording.
             # Match the admitted native source bytes, not a coerced BLOB or a
             # normalized URL. Preserve terminal removal and mismatch receipts.
-            from batch_store import REMOVED_ERROR, SOURCE_MISMATCH_ERROR
+            from batch_store import REMOVED_ERROR, SOURCE_MISMATCH_ERROR, UNVERIFIED_REMOVAL_ERROR
             connection.execute("""UPDATE batch_queue_items SET title=?,updated_at=?
                 WHERE job_id=? AND typeof(library_id)='text' AND library_id IN ('', job_id)
                   AND typeof(source)='text' AND CAST(source AS BLOB)=?
-                  AND NOT (status='error' AND error IN (?,?))""",
+                  AND NOT (status='error' AND error IN (?,?,?))""",
                                (title, now, identifier, existing["source"],
-                                REMOVED_ERROR, SOURCE_MISMATCH_ERROR))
+                                REMOVED_ERROR, SOURCE_MISMATCH_ERROR, UNVERIFIED_REMOVAL_ERROR))
         return now if cursor.rowcount > 0 else None
 
 
