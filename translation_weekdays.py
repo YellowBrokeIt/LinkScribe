@@ -100,6 +100,11 @@ def _inventory(text: str, language: str) -> tuple[set[int], set[int]]:
                 explicit.add(day)
         elif day not in (4, 6) and word[0].isupper() and _EL_ARTICLE.search(before) and ending:
             explicit.add(day)
+    # A fully recognized directed range establishes both temporal endpoints,
+    # even when an intervening clock prevents the adjacent connector match.
+    directed = _directed_range(text, language)
+    if directed is not None:
+        explicit.update(directed)
     return explicit, possible
 
 
@@ -123,7 +128,7 @@ def _directed_range(text: str, language: str) -> tuple[int, int] | None:
         return None
     (first, start), (second, end) = mentions
     suffix = text[second.end():]
-    # A narrowly admitted terminal clock time does not obscure range direction.
+    # A narrowly admitted endpoint clock time does not obscure range direction.
     # Do not infer a clock from arbitrary numbers followed by nouns.
     clock = (r"\s+at\s+(?:(?:0?[1-9]|1[0-2])(?::[0-5]\d)?\s*[ap]\.?m\.?"
              r"|(?:[01]?\d|2[0-3])(?::[0-5]\d)?)" if language == "en" else
@@ -135,12 +140,12 @@ def _directed_range(text: str, language: str) -> tuple[int, int] | None:
     between = _fold(text[first.end():second.start()])
     if language == "en":
         if (not re.search(r"\bfrom\s+(?:the\s+)?$", before)
-                or not re.fullmatch(r"\s+(?:to|through|until|till)\s+(?:the\s+)?", between)
+                or not re.fullmatch(r"(?:" + clock + r")?\s+(?:to|through|until|till)\s+(?:the\s+)?", between)
                 or any(_fold(m.group()) != _fold(_EN[d]) for m, d in mentions)):
             return None
     else:
         if (not _EL_RANGE_START.search(before)
-                or not re.fullmatch(r"\s+(?:μεχρι|εωσ|ωσ)\s+(?:(?:τη|την|το)\s+)?", between)
+                or not re.fullmatch(r"(?:" + clock + r")?\s+(?:μεχρι|εωσ|ωσ)\s+(?:(?:τη|την|το)\s+)?", between)
                 or any(d in (4, 6) or not m.group()[0].isupper()
                        or _fold(m.group()) != _fold(_EL[d]) for m, d in mentions)):
             return None
