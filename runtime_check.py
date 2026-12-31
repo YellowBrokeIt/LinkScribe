@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import re
+import selectors
 import shutil
 import subprocess
 import threading
@@ -34,6 +35,33 @@ def _bounded_version_stdout(executable: str) -> bytes | None:
     deadline = time.monotonic() + 4
     process = subprocess.Popen([executable, "--version"], stdout=subprocess.PIPE,
                                stderr=subprocess.DEVNULL, bufsize=0)
+    if os.name == "posix":
+        # POSIX pipes can be polled without a reader thread. A descendant
+        # retaining stdout cannot keep our descriptor or a thread alive.
+        try:
+            with process.stdout as stream, selectors.DefaultSelector() as selector:
+                os.set_blocking(stream.fileno(), False)
+                selector.register(stream, selectors.EVENT_READ)
+                output = bytearray()
+                while len(output) <= MAX_VERSION_OUTPUT:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0 or not selector.select(remaining):
+                        return None
+                    try:
+                        chunk = os.read(stream.fileno(), min(8192, MAX_VERSION_OUTPUT + 1 - len(output)))
+                    except BlockingIOError:
+                        continue
+                    if not chunk:
+                        if process.wait(timeout=max(0, deadline - time.monotonic())) != 0:
+                            return None
+                        return bytes(output)
+                    output.extend(chunk)
+                return None
+        finally:
+            if process.poll() is None:
+                process.kill()
+            process.wait()
+
     complete = threading.Event()
     captured: list[bytes] = []
 
