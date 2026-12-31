@@ -543,18 +543,36 @@ def _install_locked(root, lock_fd):
     _local_requirements_only(root, wheels)
     # Preserve a previously interrupted installer-owned environment, never delete it.
     venv = _claim_install_environment(root)
+    claimed = venv.lstat()
+
+    def owns_environment():
+        try:
+            current = venv.lstat()
+            return (stat.S_ISDIR(current.st_mode)
+                    and (current.st_dev, current.st_ino) == (claimed.st_dev, claimed.st_ino)
+                    and _is_interrupted_install(venv))
+        except OSError:
+            return False
+
+    def require_environment():
+        if not owns_environment():
+            raise ValueError('Offline installation environment changed; existing files were preserved.')
+
     env = {k: v for k, v in os.environ.items() if not k.startswith('PIP_') and k not in
            ('PYTHONPATH', 'PYTHONHOME', 'VIRTUAL_ENV')}
     env.update(PIP_CONFIG_FILE=os.devnull, PYTHONNOUSERSITE='1')
     python = venv / 'bin/python'
     marker = venv / _INSTALL_MARKER
     try:
+        require_environment()
         # A parent-only hard kill must not release the startup lock while a
         # venv or pip subprocess still runs. Inherit the same open description.
         subprocess.run([sys.executable, '-m', 'venv', str(venv)], check=True, env=env, pass_fds=(lock_fd,))
+        require_environment()
         pip = [str(python), '-m', 'pip', '--disable-pip-version-check', '--no-input']
         # No dependency resolution/network: install only the supplied wheels.
         subprocess.run(pip + ['install', '--no-index', '--no-deps', *map(str, wheels)], check=True, env=env, pass_fds=(lock_fd,))
+        require_environment()
         # Resolve requested extras (including transitive extras). pip check alone
         # ignores extras, and --no-deps would silently admit incomplete bundles.
         # Every supplied wheel is already installed; no other candidates or
@@ -569,6 +587,7 @@ def _install_locked(root, lock_fd):
         if resolved.stderr:
             print(resolved.stderr, file=sys.stderr, end='')
         resolved.check_returncode()
+        require_environment()
         missing_extra = re.search(r'^WARNING: [^\r\n]+ does not provide the extra [^\r\n]+$',
                                   resolved.stderr, re.MULTILINE)
         if missing_extra:
@@ -580,9 +599,13 @@ def _install_locked(root, lock_fd):
             raise ValueError('Offline dependency resolution would install missing packages.')
         report.unlink()
         subprocess.run(pip + ['check'], check=True, env=env, pass_fds=(lock_fd,))
+        require_environment()
         marker.unlink()
     except BaseException:
-        shutil.rmtree(venv)
+        # A failed child or an operator may have moved the installation and
+        # left a different directory at this path. Never clean that directory.
+        if owns_environment():
+            shutil.rmtree(venv)
         raise
     return python
 
