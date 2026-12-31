@@ -148,7 +148,12 @@ def _all_review_regions(audio, segments):
         k = j
         while k < len(merged) and merged[k][0] < b:
             c, d = merged[k]
-            covered += min(b, d) - max(a, c)
+            left, right = max(a, c), min(b, d)
+            # Short digital pauses can be inside an island. A cue entirely
+            # within such a pause is not evidence that any sound was covered.
+            # Retain the full overlap for every cue union containing sound.
+            if audio[left:right].any():
+                covered += right - left
             if covered > TOLERANCE:
                 break
             k += 1
