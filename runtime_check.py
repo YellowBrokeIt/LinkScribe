@@ -11,6 +11,8 @@ import os
 import re
 import shutil
 import subprocess
+import threading
+import time
 from typing import Any
 
 # Minimum *security-patched* versions for the supported release lines.
@@ -24,30 +26,69 @@ MINIMUM_DENO = (2, 3, 0)
 NODE_ADVISORY = "https://nodejs.org/en/blog/vulnerability/october-2026-security-releases"
 
 
+MAX_VERSION_OUTPUT = 64 * 1024
+
+
+def _bounded_version_stdout(executable: str) -> bytes | None:
+    """Capture at most 64 KiB, under the existing four-second deadline."""
+    deadline = time.monotonic() + 4
+    process = subprocess.Popen([executable, "--version"], stdout=subprocess.PIPE,
+                               stderr=subprocess.DEVNULL, bufsize=0)
+    complete = threading.Event()
+    captured: list[bytes] = []
+
+    def read_output() -> None:
+        # The reader owns the pipe, including on timeout. A broken launcher
+        # that leaves a descendant holding stdout cannot block the caller.
+        try:
+            with process.stdout as stream:
+                output = bytearray()
+                while len(output) <= MAX_VERSION_OUTPUT:
+                    chunk = stream.read(min(8192, MAX_VERSION_OUTPUT + 1 - len(output)))
+                    if not chunk:
+                        captured.append(bytes(output))
+                        return
+                    output.extend(chunk)
+        except OSError:
+            pass
+        finally:
+            complete.set()
+
+    reader = threading.Thread(target=read_output, daemon=True)
+    try:
+        reader.start()
+        if not complete.wait(max(0, deadline - time.monotonic())) or not captured:
+            return None
+        if process.wait(timeout=max(0, deadline - time.monotonic())) != 0:
+            return None
+        return captured[0]
+    finally:
+        if process.poll() is None:
+            process.kill()
+        process.wait()
+
+
 def _version_output(runtime: str, executable: str) -> tuple[int, int, int] | None:
     """Read a runtime's version without invoking a shell or arbitrary script."""
     try:
-        result = subprocess.run(
-            [executable, "--version"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            check=False, timeout=4,
-        )
-        if result.returncode != 0:
+        stdout = _bounded_version_stdout(executable)
+        if stdout is None:
             return None
         # Version identifiers are ASCII. Unrelated localized stderr or later
         # stdout lines must not cause decoding of the valid first version line to fail.
         if runtime == "deno":
             # Require a complete canonical version line, including only the
             # recognized stable/LTS release metadata when present.
-            newline = result.stdout.find(b"\n")
-            first = (result.stdout[:newline] if newline >= 0 else result.stdout).removesuffix(b"\r")
+            newline = stdout.find(b"\n")
+            first = (stdout[:newline] if newline >= 0 else stdout).removesuffix(b"\r")
             match = re.fullmatch(
                 rb"deno (0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
                 rb"(?: \((?:(?:stable|lts), )?release(?:, [A-Za-z0-9_.-]+)*\))?", first)
         else:
             # Node prints a bare stable SemVer. A suffix, leading zero, or
             # embedded carriage return must not establish security-patch status.
-            newline = result.stdout.find(b"\n")
-            first = (result.stdout[:newline] if newline >= 0 else result.stdout).removesuffix(b"\r")
+            newline = stdout.find(b"\n")
+            first = (stdout[:newline] if newline >= 0 else stdout).removesuffix(b"\r")
             match = re.fullmatch(rb"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", first)
         return tuple(map(int, match.groups())) if match else None
     except (OSError, subprocess.TimeoutExpired, IndexError, ValueError, TypeError):
