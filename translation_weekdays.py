@@ -122,7 +122,14 @@ def _directed_range(text: str, language: str) -> tuple[int, int] | None:
     if len(mentions) != 2:
         return None
     (first, start), (second, end) = mentions
-    if start == end or not re.match(r"^\s*(?:[,.;!?·…:]|$)", text[second.end():]):
+    suffix = text[second.end():]
+    # A narrowly admitted terminal clock time does not obscure range direction.
+    # Do not infer a clock from arbitrary numbers followed by nouns.
+    clock = (r"\s+at\s+(?:(?:0?[1-9]|1[0-2])(?::[0-5]\d)?\s*[ap]\.?m\.?"
+             r"|(?:[01]?\d|2[0-3])(?::[0-5]\d)?)" if language == "en" else
+             r"\s+στισ\s+(?:[01]?\d|2[0-3])(?::[0-5]\d)?")
+    if start == end or not (re.match(r"^\s*(?:[,.;!?·…:]|$)", suffix)
+                            or re.fullmatch(clock + r"\s*[.!?;…]?\s*", _fold(suffix))):
         return None
     before = _fold(text[max(0, first.start() - 96):first.start()])
     between = _fold(text[first.end():second.start()])

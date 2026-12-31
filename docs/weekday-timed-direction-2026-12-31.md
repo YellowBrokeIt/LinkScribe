@@ -1,0 +1,9 @@
+# Directed weekday ranges with terminal clock qualifiers — 31 December 2026
+
+Exact cumulative parent f55320adece7cfa16a8f6dc6f6bcbd1583c0ca33, 190 ahead / zero behind draft PR #2 head c7d4f84478a0a70a7ed22924048cf0a30544b9f7. Checked all dated 31 December branch heads, the release gates and previous timed-range evidence. Recovered the 149986a source archive, reconstructed the exact current weekday module (blob 3b75ff5c2ab3a763f8087ffd35267d9551efad95) and verified seven pre-existing weekday test files against GitHub.
+
+The parent admits both weekday names but fails to detect reversed explicit directed ranges if the endpoint has a terminal clock qualifier. E.g. “from Monday until Tuesday at 12” versus “από την Τρίτη μέχρι τη Δευτέρα στις 12.” Both sets contain identical days. Admit only complete terminal clock expressions, with valid hour/minute ranges and optional English AM/PM; arbitrary numeric noun phrases, ambiguous Greek names, unordered and multiple ranges remain outside this check. Existing punctuation-ended range behavior is unchanged.
+
+Actual local pytest: parent 6/14 (8 reversal failures); candidate combined 153/153 including the 14 new cases and seven verified older suites. 0.71 seconds pytest, 2.61 seconds wall, 159784 KiB max test-process RSS. Candidate module blob 5626da9c38478784f44797b3c1d17f9687b14fd2; new test blob 2f346c1449d945024bb3ffec4409744a854608f2. Constructed examples, not fresh model inference or integrated speech/application verification.
+
+Direct git failed DNS resolution; installed local torch is CPU-only, faster-whisper, PyAV and CTranslate2 were not present in the package list. No hosted rerun was dispatched for this narrow deterministic risk. Real speech, bilingual semantic quality, complete install and whole-machine resource qualification remain open. No model or provider rules, release gates, version, or previous evidence changed.
