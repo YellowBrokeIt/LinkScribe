@@ -1323,17 +1323,19 @@
  async function openEditor(id,sourceIndex=0,chapterStart=null,reviewRegion=null,highlightRef=null,chapterRef=null){
    if(pendingLibraryDeletes.has(id)){showStatus("Deletion pending","Wait for the deletion result before opening this transcript.",false,false);return;}
    if(editorDirty&&!confirm("Discard your unsaved edits and open the saved transcript?"))return;
-   const session=++editorSession,revision=editorRevision;editorOpeningId=id;
+   const session=++editorSession,revision=editorRevision;editorOpeningId=id;editorOpeningRevisionFloor=null;
    try{
      let saved=await readStatus(`/api/library/${encodeURIComponent(id)}`);
      if(session!==editorSession)return;
      verifySavedRecord(saved,id);
      // A GET begun before our save committed can arrive after its receipt.
      // Re-read a known stale snapshot once; never replace the editor with it.
-     const stale=record=>editorLastSave?.id===id&&(
+     const stale=record=>(editorLastSave?.id===id&&(
        record.updated_at===editorLastSave.expected||
        Number.isFinite(record.updated_at)&&Number.isFinite(editorLastSave.receipt?.updated_at)&&
-       record.updated_at<editorLastSave.receipt.updated_at);
+       record.updated_at<editorLastSave.receipt.updated_at))||
+       (editorOpeningRevisionFloor!==null&&(!Number.isFinite(record.updated_at)||
+         record.updated_at<editorOpeningRevisionFloor));
      if(stale(saved)){
        saved=await readStatus(`/api/library/${encodeURIComponent(id)}`);
        if(session!==editorSession)return;
@@ -1366,11 +1368,11 @@
      else if(chapterStart!==null&&chapterBound)jumpEditorSource(sourceIndex);
      else $("editor").scrollIntoView({behavior:"smooth",block:"start"});
    }catch(e){if(session===editorSession)showStatus("Cannot open transcript",e.message,true,false);}
-   finally{if(session===editorSession)editorOpeningId=null;}
+   finally{if(session===editorSession){editorOpeningId=null;editorOpeningRevisionFloor=null;}}
  }
  $("editor-prev").addEventListener("click",()=>{if(editorPage>0){editorPage--;showEditorPage();}});
  $("editor-next").addEventListener("click",()=>{if(editing&&(editorPage+1)*perPage<editing.segments.length){editorPage++;showEditorPage();}});
- $("editor-close").addEventListener("click",()=>{if(editorDirty&&!confirm("Discard your unsaved edits?"))return;editorSession++;editorOpeningId=null;$("editor").hidden=true;editing=null;editorDirty=false;});
+ $("editor-close").addEventListener("click",()=>{if(editorDirty&&!confirm("Discard your unsaved edits?"))return;editorSession++;editorOpeningId=null;editorOpeningRevisionFloor=null;$("editor").hidden=true;editing=null;editorDirty=false;});
  function snapshotEnhancementSource(record){
    const retainedOutputs={};
    for(const [kind,value] of Object.entries(record.translations||{}))retainedOutputs[kind]=enhancementValueKey(value);
@@ -1426,6 +1428,7 @@
    try{
      const saved=await api(`/api/library/${encodeURIComponent(id)}/highlights?expected_updated_at=${encodeURIComponent(expected)}`,{method:"POST"});
      verifyEnhancementResponse(saved,id,expected,"highlights",source);
+     fencePendingEditorOpen(saved);
      // Only reconcile the exact revision selected by this operation. Preserve
      // unsaved text, even when the same transcript was closed and reopened.
      if(!editing||editing.id!==id||editing.updated_at!==expected)return;
@@ -1455,6 +1458,7 @@
      try{
        const saved=await api(`/api/library/${encodeURIComponent(id)}/generate/${kind}?expected_updated_at=${encodeURIComponent(expected)}`,{method:"POST"});
        verifyEnhancementResponse(saved,id,expected,kind,source);
+       fencePendingEditorOpen(saved);
        if(tab==="library")loadLibrary();
        void refreshBatchAfterLibraryChange(id);
        if(resultJob?.library_id===id && !$("results").hidden){
@@ -1602,7 +1606,14 @@
    finally{editorSaving=false;$("editor-save").disabled=editorGenerating;$("editor-highlights").disabled=editorDirty||editorGenerating||editorHighlighting||editorNeedsSavedRefresh();updateEditorGenerationControls();}
  });
  const pendingLibraryDeletes=new Set();
- let editorOpeningId=null;
+ let editorOpeningId=null,editorOpeningRevisionFloor=null;
+ // A validated enhancement receipt may arrive before an older in-flight GET.
+ // Fence only that pending read, including when a different editor is visible.
+ function fencePendingEditorOpen(saved){
+   if(editorOpeningId===saved.id){
+     editorOpeningRevisionFloor=Math.max(editorOpeningRevisionFloor??0,saved.updated_at);
+   }
+ }
  $("editor-delete").addEventListener("click",async()=>{
    if(!editing)return;
    const id=editing.id;
@@ -1610,7 +1621,7 @@
    pendingLibraryDeletes.add(id);
    // Fence a saved-record read already in flight for this deletion, without
    // cancelling a read for another transcript. New opens of this ID are blocked.
-   if(editorOpeningId===id){editorSession++;editorOpeningId=null;}
+   if(editorOpeningId===id){editorSession++;editorOpeningId=null;editorOpeningRevisionFloor=null;}
    try{const receipt=await api(`/api/library/${encodeURIComponent(id)}`,{method:"DELETE"});
      // A successful HTTP status alone does not confirm the database deletion.
      // Keep the editor and results until the existing API receipt is valid.
