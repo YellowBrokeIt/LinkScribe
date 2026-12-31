@@ -123,8 +123,15 @@ def _all_review_regions(audio, segments):
         else:
             merged.append((a, b))
     islands = _islands(audio)
-    if not islands or len(islands) < 2:
+    if not islands:
         return []
+    if len(islands) == 1:
+        # A single isolated sound surrounded by full digital pauses is not
+        # continuous background. Apply the same coverage rule to it, but
+        # retain the conservative exclusion of a lone edge/continuous group.
+        a, b = islands[0]
+        if a < MIN_PAUSE * FRAME or len(audio) - b < MIN_PAUSE * FRAME:
+            return []
     islands = [(a, b) for a,b in islands if b-a >= MIN_ISLAND]
     if not islands:
         return []
