@@ -304,6 +304,8 @@ def align_fixed_segments(engine, audio, language: str, baseline, raw_segments,
         seek = window["seek"]
         num_frames = min(max_frames, content_frames - seek)
         _require(num_frames >= engine.input_stride, "Original window has no native alignment frames")
+        window_start = seek * extractor.time_per_frame
+        window_end = min(duration, (seek + num_frames) * extractor.time_per_frame)
         fragment = features[:, seek:seek + num_frames]
         _require(fragment.shape == (native.n_mels, num_frames), "Truncated original encoder window")
         padded = pad_or_trim(fragment, length=max_frames)
@@ -322,7 +324,12 @@ def align_fixed_segments(engine, audio, language: str, baseline, raw_segments,
         if window_index + 1 < len(groups):
             next_state = get_end(group)
             if next_state is not None:
-                _require(_finite(next_state) and 0 <= next_state <= duration, "Invalid native timing state")
+                # A globally valid timestamp can still be outside this
+                # encoder window. Never feed rejected timing evidence into
+                # the next window's duration/first-word adjustments.
+                _require(_finite(next_state) and 0 <= next_state <= duration and
+                         window_start - 1e-9 <= next_state <= window_end + 1e-9,
+                         "Invalid native timing state")
                 state = float(next_state)
         words = [word for word in adapter.alignment[0] if word["word"]]
         _require([token for word in words for token in word["tokens"]] == window["tokens"],
@@ -333,8 +340,7 @@ def align_fixed_segments(engine, audio, language: str, baseline, raw_segments,
             boundaries.add(offset)
         for index, (start, end) in zip(window["indices"], window["spans"]):
             mapping[index] = start in boundaries and end in boundaries
-            windows[index] = (seek * extractor.time_per_frame,
-                              min(duration, (seek + num_frames) * extractor.time_per_frame))
+            windows[index] = (window_start, window_end)
         # Do not retain native tensors/path lists across windows or in the result.
         del adapter, encoded, padded, fragment, words
     del features
