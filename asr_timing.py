@@ -346,9 +346,16 @@ def align_fixed_segments(engine, audio, language: str, baseline, raw_segments,
                          "Invalid native timing state")
                 expected = baseline[index]["end"]
             else:
-                local = project_segments([baseline[owner]], [raw_segments[owner]],
-                                         [adjusted[owner]], [mapping[owner]],
-                                         [windows[owner]], duration, bound).segments[0]
+                # Resolve conflicts across the entire encoder window before
+                # trusting its last word. A locally valid owner may be reverted
+                # when a neighboring segment overlaps or falls back.
+                indices = window["indices"]
+                local = project_segments([baseline[i] for i in indices],
+                                         [raw_segments[i] for i in indices],
+                                         [adjusted[i] for i in indices],
+                                         [mapping[i] for i in indices],
+                                         [windows[i] for i in indices],
+                                         duration, bound).segments[indices.index(owner)]
                 _require(bool(local["_words"]), "Invalid native timing state")
                 expected = local["_words"][-1]["end"]
             next_state = get_end(group)
