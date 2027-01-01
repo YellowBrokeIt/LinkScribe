@@ -1685,7 +1685,7 @@
    // Fence a saved-record read already in flight for this deletion, without
    // cancelling a read for another transcript. New opens of this ID are blocked.
    if(editorOpeningId===id){editorSession++;editorOpeningId=null;editorOpeningRevisionFloor=null;}
-   try{const receipt=await api(`/api/library/${encodeURIComponent(id)}`,{method:"DELETE"});
+   try{const receipt=await api(`/api/library/${encodeURIComponent(id)}`+sourceQuery(editorSourceFingerprint),{method:"DELETE"});
      // A successful HTTP status alone does not confirm the database deletion.
      // Keep the editor and results until the existing API receipt is valid.
      if(!receipt||typeof receipt!=="object"||Array.isArray(receipt)||receipt.ok!==true||

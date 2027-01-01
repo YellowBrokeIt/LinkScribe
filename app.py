@@ -3056,13 +3056,14 @@ def create_library_highlights(item_id: str, request: Request, expected_updated_a
 
 
 @app.delete("/api/library/{item_id}")
-def delete_library_item(item_id: str, request: Request):
+def delete_library_item(item_id: str, request: Request, source_fingerprint: str | None = None):
     _check_browser_origin(request)
     if not JOB_ID_RE.fullmatch(item_id):
         raise HTTPException(404,"Transcript not found.")
     with lock:
         try:
-            deleted = batch_store.delete_library_record(item_id)
+            deleted = (batch_store.delete_library_record(item_id) if source_fingerprint is None else
+                       batch_store.delete_library_record(item_id, expected_source_fingerprint=source_fingerprint))
         except batch_store.DeletionConflict as exc:
             raise HTTPException(409, str(exc)) from exc
         if not deleted:

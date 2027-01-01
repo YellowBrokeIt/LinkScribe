@@ -1,10 +1,12 @@
 // Run with node tests/test_delete_receipt_integrity.mjs
 import {readFileSync} from "node:fs";
-function make(html,reply,mode="normal"){
+function make(html,reply,mode="normal",fingerprint=null){
  const start=html.indexOf(html.includes(" const pendingLibraryDeletes=")?" const pendingLibraryDeletes=":' $("editor-delete").addEventListener');
  const end=html.indexOf(' $("recover-submission").addEventListener',start);
  if(start<0||end<0)throw Error("Missing production delete handler");
- return new Function("reply","mode",`
+ const helperStart=html.indexOf(" function sourceQuery("),helperEnd=html.indexOf(" function addDownload(",helperStart);
+ if(helperStart<0||helperEnd<0)throw Error("Missing source query helper");
+ return new Function("reply","mode","editorSourceFingerprint",`
    const nodes=new Map(),handlers={},calls=[],refreshes=[],statuses=[];
    let editorSession=1,editing={id:"target",title:"Unsaved text"},editorDirty=true,resultJob={library_id:"target"};
    let libraryLoads=0,confirmations=0,release;
@@ -16,7 +18,7 @@ function make(html,reply,mode="normal"){
    function refreshBatchAfterLibraryChange(id){refreshes.push(id);}
    function showStatus(title,detail){statuses.push({title,detail});}
    async function api(path,opts){calls.push([opts.method,path]);if(mode!=="normal")await pending;if(reply instanceof Error)throw reply;return reply;}
- `+html.slice(start,end)+`
+ `+html.slice(helperStart,helperEnd)+html.slice(start,end)+`
    return {async run(){
      const first=handlers["editor-delete"]();
      let second;
@@ -26,7 +28,7 @@ function make(html,reply,mode="normal"){
      return {id:editing?.id,title:editing?.title,dirty:editorDirty,result:resultJob?.library_id,hidden:$("results").hidden,
        message:$("editor-message").textContent,editorHidden:$("editor").hidden,libraryLoads,refreshes,statuses,calls,confirmations};
    }};
- `)(reply,mode);
+ `)(reply,mode,fingerprint);
 }
 async function run(html){
  const results=[];
@@ -60,6 +62,17 @@ async function run(html){
    const pass=x.calls.length===1&&x.confirmations===1&&(mode==="duplicate"?!x.id&&!x.result&&x.libraryLoads===1&&x.refreshes.length===1:
      x.id==="other"&&x.title==="Other unsaved text"&&x.dirty&&x.message==="Other editor"&&
      (ok?!x.result&&x.libraryLoads===1&&x.refreshes.length===1:x.result==="target"&&x.libraryLoads===0&&x.refreshes.length===0&&x.statuses.some(s=>s.title==="Delete not confirmed")));
+   results.push({name,pass,...x});
+ }
+ const fingerprint="a".repeat(64);
+ for(const [name,reply,success] of [
+   ["bound successful deletion",{ok:true},true],
+   ["bound stale-source conflict",httpError("The library rejected the deletion. Saved records were not changed.",409),false]
+ ]){
+   const x=await make(html,reply,"normal",fingerprint).run();
+   const pass=x.calls.length===1&&x.calls[0][1]==="/api/library/target?source_fingerprint="+fingerprint&&
+     (success?!x.id&&!x.result&&x.libraryLoads===1:x.id==="target"&&x.title==="Unsaved text"&&x.dirty&&
+       x.result==="target"&&x.libraryLoads===0&&x.message.includes("Delete failed"));
    results.push({name,pass,...x});
  }
  return results;

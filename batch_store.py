@@ -7,6 +7,7 @@ Browser backups export transcripts only, not batch work. No media is stored here
 from __future__ import annotations
 
 from contextlib import contextmanager
+import hashlib
 import json
 import sqlite3
 import time
@@ -325,7 +326,7 @@ class DeletionConflict(ValueError):
         super().__init__("The library rejected the deletion. Saved records were not changed.")
 
 
-def delete_library_record(identifier: str) -> bool:
+def delete_library_record(identifier: str, *, expected_source_fingerprint: str | None = None) -> bool:
     """Delete a transcript and record its removal in the same transaction.
 
     The journal may still say 'working' if deletion happens just after the
@@ -355,6 +356,19 @@ def delete_library_record(identifier: str) -> bool:
                                  "FROM transcripts WHERE id=?", (identifier,)).fetchone()
             if saved is None:
                 return False
+            # Compare the selected source inside the same write transaction as
+            # deletion, before changing either the record or its journal.
+            if expected_source_fingerprint is not None:
+                try:
+                    if saved["source_type"] != "text":
+                        raise ValueError("Invalid source storage")
+                    encoding = conn.execute("PRAGMA encoding").fetchone()[0]
+                    source = saved["source"].decode(encoding, errors="strict")
+                    fingerprint = hashlib.sha256(source.encode("utf-8", errors="strict")).hexdigest()
+                except (UnicodeError, ValueError):
+                    raise DeletionConflict() from None
+                if fingerprint != expected_source_fingerprint:
+                    raise DeletionConflict()
             journal = conn.execute("SELECT CAST(source AS BLOB) AS source, typeof(source) AS source_type "
                                    "FROM batch_queue_items WHERE job_id=?", (identifier,)).fetchone()
             deleted = conn.execute("DELETE FROM transcripts WHERE id=?", (identifier,))
