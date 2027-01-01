@@ -166,6 +166,7 @@
             <label class="input-title" for="url">Paste a video link</label>
             <input type="url" id="url" name="url" placeholder="https://www.youtube.com/watch?v=..." spellcheck="false" autocomplete="url">
             <p class="input-note">Individual YouTube, Vimeo and Dailymotion videos are supported. Access restrictions still apply.</p>
+            <p class="input-note" id="link-drop-feedback" role="status" hidden></p>
           </div>
           <div id="view-upload" role="tabpanel" aria-labelledby="tab-upload" hidden>
             <label class="input-title" for="file">Upload a media file</label>
@@ -174,6 +175,7 @@
               <p class="drop-sub">MP3, WAV, M4A, MP4, WebM and more · max 150 MB</p>
               <input type="file" id="file" accept="audio/*,video/*,.mkv,.opus,.flac,.aac">
             </div>
+            <p class="input-note" id="upload-drop-feedback" role="status" hidden></p>
           </div>
           <div id="view-batch" role="tabpanel" aria-labelledby="tab-batch" hidden>
             <label class="input-title" for="batch-urls">Batch transcription: one video URL per line</label>
@@ -371,9 +373,35 @@
  const dropzone=$("dropzone");
  dropzone.addEventListener("dragover",e=>{e.preventDefault();dropzone.classList.add("dragging");});
  dropzone.addEventListener("dragleave",()=>dropzone.classList.remove("dragging"));
- dropzone.addEventListener("drop",e=>{e.preventDefault();dropzone.classList.remove("dragging");if(e.dataTransfer?.files.length) $("file").files=e.dataTransfer.files;});
+ function dropFeedback(id,message=""){
+   const feedback=$(id);feedback.textContent=message;feedback.hidden=!message;
+ }
+ $("file").addEventListener("change",()=>dropFeedback("upload-drop-feedback"));
+ $("url").addEventListener("input",()=>dropFeedback("link-drop-feedback"));
+ dropzone.addEventListener("drop",e=>{
+   e.preventDefault();dropzone.classList.remove("dragging");
+   const files=e.dataTransfer?.files;
+   if(!files?.length)return;
+   if(files.length!==1){
+     dropFeedback("upload-drop-feedback","Upload one file at a time. Your previous selection was not changed.");return;
+   }
+   $("file").files=files;
+   dropFeedback("upload-drop-feedback");
+ });
  $("batch-urls").addEventListener("input",()=>{$("batch-count").textContent=$("batch-urls").value.split(/\r?\n/).filter(s=>s.trim()).length;});
- $("url").addEventListener("drop",e=>{const dropped=e.dataTransfer?.getData("text/uri-list")||e.dataTransfer?.getData("text/plain");if(dropped){e.preventDefault();$("url").value=dropped.split("\n")[0].trim();}});
+ $("url").addEventListener("drop",e=>{
+   const uris=e.dataTransfer?.getData("text/uri-list");
+   const dropped=uris||e.dataTransfer?.getData("text/plain");
+   if(!dropped)return;
+   e.preventDefault();
+   const links=dropped.split(/\r\n|\r|\n/).map(line=>line.trim()).filter(line=>line&&(!uris||!line.startsWith("#")));
+   if(links.length!==1){
+     dropFeedback("link-drop-feedback",links.length>1?
+       "Drop one link here, or use Batch links for multiple videos. Your previous link was not changed.":
+       "No video link was found in the drop. Your previous link was not changed.");return;
+   }
+   $("url").value=links[0];dropFeedback("link-drop-feedback");
+ });
  function showStatus(title,detail="",error=false,spinning=true) {
    $("status-box").hidden=false;
    $("status-box").classList.toggle("error",error);
@@ -986,6 +1014,7 @@
      data.set("url",$("url").value.trim());data.set("mode",$("mode").value);endpoint="/api/link";
    } else if(submittedTab==="upload"){
      if(!$("file").files.length){showStatus("File required","Choose a file.",true,false);return;}
+     if($("file").files.length!==1){showStatus("One file required","Choose one file at a time; no files have been submitted.",true,false);return;}
      data.set("file",$("file").files[0]);endpoint="/api/upload";
    } else if(submittedTab==="batch"){
      if(!$("batch-urls").value.trim()){showStatus("Links required","Enter 1–20 links, one per line.",true,false);return;}
