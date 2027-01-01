@@ -1657,6 +1657,14 @@ def _complete_job(job_id: str, record: dict[str, Any], stage: str = "Ready to do
          library_id=job_id, finished_at=time.time())
 
 
+def _refresh_completed_job(item_id: str, saved: dict[str, Any], stage: str) -> None:
+    """A library-only replacement may reuse an ID without belonging to the job."""
+    job = jobs.get(item_id)
+    if (job is not None and job.status == "done" and job.library_id == job.id
+            and saved["source"] == job.source):
+        _complete_job(item_id, saved, stage=stage)
+
+
 def _replace_job_export(path: Path, writer) -> None:
     """Publish a complete export without following an existing destination link."""
     temporary = None
@@ -2720,6 +2728,22 @@ def job_status(job_id: str):
     with lock:
         job=jobs.get(job_id)
         if not job: raise HTTPException(404,"Job expired or not found.")
+        if job.status == "done":
+            # Never expose a cached result or library link for a missing,
+            # damaged or differently sourced record. This is a read-only
+            # projection; do not rewrite the worker or the saved library.
+            try:
+                matches = (library.source_identity_matches(job.id, job.source)
+                           if job.library_id == job.id else False)
+            except (OSError, sqlite3.Error) as exc:
+                raise HTTPException(503, "Saved transcript identity could not be checked. Try again.") from exc
+            if matches is not True:
+                stage = "Saved transcript unavailable" if matches is None else "Saved source mismatch"
+                error = ("The saved transcript is no longer available." if matches is None
+                         else "Saved transcript identity does not match this job; the library record was not changed.")
+                return {"id": job.id, "status": "error", "stage": stage,
+                        "title": job.title, "language": "", "method": "", "preview": "",
+                        "error": error, "segments": 0, "warnings": [], "extras": {}, "library_id": ""}
         finalizing = job.cleanup_pending and job.status in {"done", "error"}
         return {"id":job.id,"status":"working" if finalizing else job.status,
                 "stage":"Finalizing temporary media..." if finalizing else job.stage,
@@ -2737,7 +2761,11 @@ def download(job_id: str,file_type: str):
         job=jobs.get(job_id)
         if not job or job.status != "done" or job.cleanup_pending:
             raise HTTPException(404,"Transcript not ready or expired.")
-        record=library.get(job.library_id)
+        if job.library_id != job.id:
+            raise HTTPException(409, "Saved transcript identity does not match this job.")
+        record=library.get(job.id)
+        if record is not None and record["source"] != job.source:
+            raise HTTPException(409, "Saved transcript identity does not match this job.")
     if not record: raise HTTPException(404,"Transcript was deleted from the library.")
     key=_export_key(file_type,record)
     if not key: raise HTTPException(404,"Requested enhancement was not generated.")
@@ -2867,7 +2895,7 @@ def _apply_library_edit(item_id: str, data: Any):
         if item_id in jobs and jobs[item_id].status == "done":
             saved = library.get(item_id)
             if saved is not None:
-                _complete_job(item_id, saved, stage="Edits saved")
+                _refresh_completed_job(item_id, saved, "Edits saved")
     source_changed = updated != old
     message = ("Edits saved. Previous translations, summaries and source highlights were cleared because the transcript changed."
                if source_changed else "Edits saved. Existing translations, summaries and source highlights were preserved.")
@@ -2922,8 +2950,7 @@ def _generate_saved_enhancement(item_id: str, kind: str, expected: float):
             raise HTTPException(404, "Transcript not found.")
         if saved["updated_at"] != revision:
             raise HTTPException(409, "Output was saved, but the transcript changed again. Reload it.")
-        if item_id in jobs and jobs[item_id].status == "done":
-            _complete_job(item_id, saved, stage="Saved local enhancement")
+        _refresh_completed_job(item_id, saved, "Saved local enhancement")
     return saved
 
 
@@ -3005,8 +3032,7 @@ def create_library_highlights(item_id: str, request: Request, expected_updated_a
             raise HTTPException(404, "Transcript not found.")
         if saved.get("highlights") is None or saved["updated_at"] != revision:
             raise HTTPException(409, "The transcript changed during selection. Reload it and try again.")
-        if item_id in jobs and jobs[item_id].status == "done":
-            _complete_job(item_id, saved, stage="Source highlights saved")
+        _refresh_completed_job(item_id, saved, "Source highlights saved")
     return saved
 
 

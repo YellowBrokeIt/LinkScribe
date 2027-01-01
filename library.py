@@ -686,6 +686,27 @@ def record_exists(identifier: str) -> bool:
         return connection.execute("SELECT 1 FROM transcripts WHERE id=?", (identifier,)).fetchone() is not None
 
 
+def source_identity_matches(identifier: str, source: str) -> bool | None:
+    """Check only the native source identity, without decoding transcript payloads.
+
+    None means the row is absent; False includes a damaged source storage type.
+    Compare native bytes so URL spelling, Unicode and embedded NULs stay exact.
+    """
+    if not DB_FILE.exists():
+        return None
+    # Polling a completed job must not initialize/migrate the library or
+    # hold the app lock through the ordinary 30-second write timeout.
+    connection = sqlite3.connect(DB_FILE.resolve().as_uri() + "?mode=ro",
+                                 uri=True, timeout=1.0)
+    try:
+        row = connection.execute("""SELECT typeof(source)='text' AND
+            CAST(source AS BLOB)=CAST(? AS BLOB) FROM transcripts WHERE id=?""",
+                                 (source, identifier)).fetchone()
+    finally:
+        connection.close()
+    return None if row is None else bool(row[0])
+
+
 def get(identifier: str) -> dict[str, Any] | None:
     with _transaction() as connection:
         row = _select_record(connection, identifier)
