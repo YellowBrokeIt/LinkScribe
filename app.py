@@ -2867,6 +2867,8 @@ def _apply_library_edit(item_id: str, data: Any):
     record=library.get(item_id)
     if not record: raise HTTPException(404,"Transcript not found.")
     if not isinstance(data,dict): raise HTTPException(400,"Invalid edit body.")
+    fingerprint = data.get("source_fingerprint")
+    _check_source_fingerprint(record, fingerprint)
     expected=data.get("expected_updated_at", record["updated_at"])
     if (isinstance(expected,bool) or not isinstance(expected,(int,float)) or
             expected != record["updated_at"]):
@@ -2903,7 +2905,8 @@ def _apply_library_edit(item_id: str, data: Any):
     except UnicodeEncodeError:
         raise HTTPException(400,"Edit contains invalid Unicode text.") from None
     try:
-        revision=library.update_revision(item_id,title if title == record["title"] else title.strip(),updated,expected_updated_at=expected)
+        revision=library.update_revision(item_id,title if title == record["title"] else title.strip(),updated,expected_updated_at=expected,
+                                         **_fingerprint_options(fingerprint))
     except library.EditConflict as exc:
         raise HTTPException(409,str(exc)) from None
     if revision is None:
@@ -2920,9 +2923,13 @@ def _apply_library_edit(item_id: str, data: Any):
                if source_changed else "Edits saved. Existing translations, summaries and source highlights were preserved.")
     return {"ok":True,"id":item_id,"updated_at":revision,"source_changed":source_changed,"message":message}
 
-def _generation_source(item_id: str, kind: str, expected: float):
+def _fingerprint_options(fingerprint: str | None) -> dict[str, str]:
+    return {"expected_source_fingerprint": fingerprint} if fingerprint is not None else {}
+
+
+def _generation_source(item_id: str, kind: str, expected: float, source_fingerprint: str | None = None):
     try:
-        source = library.generation_source(item_id, kind, expected_updated_at=expected)
+        source = library.generation_source(item_id, kind, expected_updated_at=expected, **_fingerprint_options(source_fingerprint))
     except library.EditConflict as exc:
         raise HTTPException(409, str(exc)) from None
     if source is None:
@@ -2930,10 +2937,10 @@ def _generation_source(item_id: str, kind: str, expected: float):
     return source
 
 
-def _generate_saved_enhancement(item_id: str, kind: str, expected: float):
+def _generate_saved_enhancement(item_id: str, kind: str, expected: float, source_fingerprint: str | None = None):
     # Re-read after the request reaches the single inference worker, so a
     # queued request whose source was edited never spends model time.
-    segments, language = _generation_source(item_id, kind, expected)
+    segments, language = _generation_source(item_id, kind, expected, *(() if source_fingerprint is None else (source_fingerprint,)))
     try:
         if kind == "summary":
             _release_audio_models()
@@ -2951,7 +2958,7 @@ def _generate_saved_enhancement(item_id: str, kind: str, expected: float):
             library_backup._validate_timed_enhancements(segments, {kind: value}, None)
             for segment in value:
                 _validate_generated_json(segment)
-        revision = library.add_generated_enhancement(item_id, kind, value, expected_updated_at=expected)
+        revision = library.add_generated_enhancement(item_id, kind, value, expected_updated_at=expected, **_fingerprint_options(source_fingerprint))
     except library.EditConflict as exc:
         raise HTTPException(409, str(exc)) from None
     except (EnhancementError, library_backup.BackupError) as exc:
@@ -2967,6 +2974,7 @@ def _generate_saved_enhancement(item_id: str, kind: str, expected: float):
         saved = library.get(item_id)
         if saved is None:
             raise HTTPException(404, "Transcript not found.")
+        _check_source_fingerprint(saved, source_fingerprint)
         if saved["updated_at"] != revision:
             raise HTTPException(409, "Output was saved, but the transcript changed again. Reload it.")
         _refresh_completed_job(item_id, saved, "Saved local enhancement")
@@ -2974,13 +2982,14 @@ def _generate_saved_enhancement(item_id: str, kind: str, expected: float):
 
 
 @app.post("/api/library/{item_id}/generate/{kind}")
-async def generate_library_enhancement(item_id: str, kind: str, expected_updated_at: float, request: Request):
+async def generate_library_enhancement(item_id: str, kind: str, expected_updated_at: float, request: Request, source_fingerprint: str | None = None):
     _check_browser_origin(request)
     if not JOB_ID_RE.fullmatch(item_id):
         raise HTTPException(404, "Transcript not found.")
     if kind not in {"en", "el", "summary"}:
         raise HTTPException(400, "Unsupported saved enhancement.")
-    await run_in_threadpool(_generation_source, item_id, kind, expected_updated_at)
+    args = (item_id, kind, expected_updated_at) + (() if source_fingerprint is None else (source_fingerprint,))
+    await run_in_threadpool(_generation_source, *args)
     slot = _saved_generation_slot
     if not slot.acquire(blocking=False):
         raise HTTPException(429, "A saved transcript is already queued for local generation. Try again when it finishes.")
@@ -2995,7 +3004,7 @@ async def generate_library_enhancement(item_id: str, kind: str, expected_updated
                 return
             started = True
         try:
-            return _generate_saved_enhancement(item_id, kind, expected_updated_at)
+            return _generate_saved_enhancement(*args)
         finally:
             # Once started, the worker owns the slot even if submit raised.
             slot.release()
@@ -3022,13 +3031,14 @@ async def generate_library_enhancement(item_id: str, kind: str, expected_updated
 
 
 @app.post("/api/library/{item_id}/highlights")
-def create_library_highlights(item_id: str, request: Request, expected_updated_at: float | None = None):
+def create_library_highlights(item_id: str, request: Request, expected_updated_at: float | None = None, source_fingerprint: str | None = None):
     _check_browser_origin(request)
     if not JOB_ID_RE.fullmatch(item_id):
         raise HTTPException(404, "Transcript not found.")
     record = library.get(item_id)
     if record is None:
         raise HTTPException(404, "Transcript not found.")
+    _check_source_fingerprint(record, source_fingerprint)
     if expected_updated_at is not None and (
             not math.isfinite(expected_updated_at) or record["updated_at"] != expected_updated_at):
         raise HTTPException(409, "The saved transcript changed. Reload it before selecting highlights.")
@@ -3039,7 +3049,7 @@ def create_library_highlights(item_id: str, request: Request, expected_updated_a
     # Older local clients may omit the revision, but selection must still be
     # bound to the exact snapshot read above and return its committed receipt.
     try:
-        revision = library.set_highlights_revision(item_id, highlights, expected_updated_at=record["updated_at"])
+        revision = library.set_highlights_revision(item_id, highlights, expected_updated_at=record["updated_at"], **_fingerprint_options(source_fingerprint))
         if revision is None:
             raise HTTPException(404, "Transcript not found.")
     except ValueError:
@@ -3049,6 +3059,7 @@ def create_library_highlights(item_id: str, request: Request, expected_updated_a
         saved = library.get(item_id)
         if saved is None:
             raise HTTPException(404, "Transcript not found.")
+        _check_source_fingerprint(saved, source_fingerprint)
         if saved.get("highlights") is None or saved["updated_at"] != revision:
             raise HTTPException(409, "The transcript changed during selection. Reload it and try again.")
         _refresh_completed_job(item_id, saved, "Source highlights saved")

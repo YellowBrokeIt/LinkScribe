@@ -4,6 +4,7 @@ The library stores transcript text and metadata, not original video/audio.
 This is intentionally single-user: never expose the existing app publicly.
 """
 from __future__ import annotations
+import hashlib
 import json
 import math
 import sqlite3
@@ -561,13 +562,15 @@ def set_highlights(identifier: str, highlights: dict[str, Any]) -> bool:
 
 
 def set_highlights_revision(identifier: str, highlights: dict[str, Any],
-                            *, expected_updated_at: float | None = None) -> float | None:
+                            *, expected_updated_at: float | None = None,
+                            expected_source_fingerprint: str | None = None) -> float | None:
     """Return the exact committed revision; optionally require the caller's revision."""
     with _transaction() as connection:
         connection.execute("BEGIN IMMEDIATE")
         row = _select_mutation_source(connection, identifier)
         if row is None:
             return None
+        _require_source_fingerprint(row, expected_source_fingerprint)
         if expected_updated_at is not None and (
                 not math.isfinite(expected_updated_at) or row["updated_at"] != expected_updated_at):
             raise EditConflict("The saved transcript changed. Reload it before selecting highlights.")
@@ -578,7 +581,7 @@ def set_highlights_revision(identifier: str, highlights: dict[str, Any],
     return revision
 
 
-def _generation_target(connection, identifier, kind, expected_updated_at):
+def _generation_target(connection, identifier, kind, expected_updated_at, expected_source_fingerprint=None):
     """Strictly read the source and only the target column that may be changed."""
     from library_backup import _validate_timed_enhancements
 
@@ -587,6 +590,7 @@ def _generation_target(connection, identifier, kind, expected_updated_at):
     row = _select_mutation_source(connection, identifier)
     if row is None:
         return None
+    _require_source_fingerprint(row, expected_source_fingerprint)
     if (type(expected_updated_at) not in (int, float)
             or not math.isfinite(expected_updated_at)
             or row["updated_at"] != expected_updated_at):
@@ -608,11 +612,12 @@ def _generation_target(connection, identifier, kind, expected_updated_at):
     return row, segments, column, existing
 
 
-def generation_source(identifier: str, kind: str, *, expected_updated_at: float):
+def generation_source(identifier: str, kind: str, *, expected_updated_at: float,
+                      expected_source_fingerprint: str | None = None):
     """Admit missing output before a model request, without rewriting anything."""
     with _transaction() as connection:
         connection.execute("BEGIN")
-        target = _generation_target(connection, identifier, kind, expected_updated_at)
+        target = _generation_target(connection, identifier, kind, expected_updated_at, expected_source_fingerprint)
         if target is None:
             return None
         row, segments, _, _ = target
@@ -620,7 +625,8 @@ def generation_source(identifier: str, kind: str, *, expected_updated_at: float)
 
 
 def add_generated_enhancement(identifier: str, kind: str, value: Any,
-                              *, expected_updated_at: float) -> float | None:
+                              *, expected_updated_at: float,
+                              expected_source_fingerprint: str | None = None) -> float | None:
     """Append a missing result to exactly the saved revision used for inference.
 
     Never merge into the lossy interactive recovery view: damaged raw output
@@ -630,7 +636,7 @@ def add_generated_enhancement(identifier: str, kind: str, value: Any,
 
     with _transaction() as connection:
         connection.execute("BEGIN IMMEDIATE")
-        target = _generation_target(connection, identifier, kind, expected_updated_at)
+        target = _generation_target(connection, identifier, kind, expected_updated_at, expected_source_fingerprint)
         if target is None:
             return None
         row, segments, column, existing = target
@@ -653,6 +659,13 @@ def add_generated_enhancement(identifier: str, kind: str, value: Any,
 def _core_projection() -> str:
     return ",".join(f"CAST({f} AS BLOB) AS {f},{_core_encoding_sql(f)} AS _{f}_encoding"
                     for f in _CORE_TEXT_FIELDS)
+
+
+def _require_source_fingerprint(row: sqlite3.Row, expected: str | None) -> None:
+    if expected is not None:
+        source = _read_core_text(row["source"], row["_source_encoding"], "source")
+        if hashlib.sha256(source.encode("utf-8")).hexdigest() != expected:
+            raise EditConflict("Saved source identity changed. Open the library independently to inspect it.")
 
 
 def _select_mutation_source(connection: sqlite3.Connection, identifier: str) -> sqlite3.Row | None:
@@ -1107,13 +1120,15 @@ def _guard_edit_triggers(connection):
 
 
 def update_revision(identifier: str, title: str, segments: list[dict[str, Any]],
-                    *, expected_updated_at: float | None = None) -> float | None:
+                    *, expected_updated_at: float | None = None,
+                    expected_source_fingerprint: str | None = None) -> float | None:
     # Caller validates IDs, segment count, timestamps, and text constraints.
     with _transaction() as connection, _guard_edit_triggers(connection):
         connection.execute("BEGIN IMMEDIATE")
         existing = _select_mutation_source(connection, identifier)
         if existing is None:
             return None
+        _require_source_fingerprint(existing, expected_source_fingerprint)
         if expected_updated_at is not None and existing["updated_at"] != expected_updated_at:
             raise EditConflict("The saved transcript changed. Reload it before saving again.")
         now = _next_revision(existing["updated_at"])

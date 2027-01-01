@@ -1440,7 +1440,7 @@
    for(const [kind,value] of Object.entries(record.translations||{}))retainedOutputs[kind]=enhancementValueKey(value);
    if(record.summary&&Object.keys(record.summary).length)retainedOutputs.summary=enhancementValueKey(record.summary);
    if(record.highlights)retainedOutputs.highlights=enhancementValueKey(record.highlights);
-   return {title:record.title,language:record.language,method:record.method,retainedOutputs,
+   return {title:record.title,language:record.language,method:record.method,source:record.source,retainedOutputs,
      segments:record.segments.map(s=>({start:s.start,end:s.end,text:s.text,speaker:s.speaker||""}))};
  }
  function enhancementValueKey(value){
@@ -1453,7 +1453,7 @@
    if(saved?.id!==id)throw Error("Saved transcript identity could not be confirmed. Reload before retrying.");
    if(!Number.isFinite(saved.updated_at)||saved.updated_at<=expected)
      throw Error("The new output revision could not be confirmed. Reload the saved transcript before retrying.");
-   if(saved.title!==source.title||saved.language!==source.language||saved.method!==source.method||
+   if(saved.title!==source.title||saved.language!==source.language||saved.method!==source.method||saved.source!==source.source||
       !Array.isArray(saved.segments)||saved.segments.length!==source.segments.length||
       !source.segments.every((s,i)=>{
         const returned=saved.segments[i];
@@ -1485,15 +1485,16 @@
  $("editor-highlights").addEventListener("click",async()=>{
    if(!editing||editorDirty||editorSaving||editorGenerating||editorHighlighting||editorNeedsSavedRefresh())return;
    const id=editing.id,session=editorSession,revision=editorRevision,expected=editing.updated_at;
-   const source=snapshotEnhancementSource(editing);
+   const fingerprint=editorSourceFingerprint;
+     const source=snapshotEnhancementSource(editing);
    editorHighlighting=true;$("editor-highlights").disabled=true;$("editor-save").disabled=true;updateEditorGenerationControls();
    try{
-     const saved=await api(`/api/library/${encodeURIComponent(id)}/highlights?expected_updated_at=${encodeURIComponent(expected)}`,{method:"POST"});
+     const saved=await api(`/api/library/${encodeURIComponent(id)}/highlights?expected_updated_at=${encodeURIComponent(expected)}${sourceQuery(fingerprint).replace("?","&")}`,{method:"POST"});
      verifyEnhancementResponse(saved,id,expected,"highlights",source);
      fencePendingEditorOpen(saved);
      // Only reconcile the exact revision selected by this operation. Preserve
      // unsaved text, even when the same transcript was closed and reopened.
-     if(!editing||editing.id!==id||editing.updated_at!==expected)return;
+     if(!editing||editing.id!==id||editing.updated_at!==expected||editorSourceFingerprint!==fingerprint)return;
      const dirty=editorDirty||(session===editorSession&&revision!==editorRevision);
      if(dirty){
        editing.updated_at=saved.updated_at;editing.highlights=saved.highlights;rememberEditorSource(saved);
@@ -1513,12 +1514,13 @@
    $("editor-generate-"+kind).addEventListener("click",async()=>{
      if(!editing||editorDirty||editorSaving||editorGenerating||editorHighlighting||editorNeedsSavedRefresh())return;
      const id=editing.id,session=editorSession,revision=editorRevision,expected=editing.updated_at;
+     const fingerprint=editorSourceFingerprint;
      const source=snapshotEnhancementSource(editing);
      editorGenerating=true;updateEditorGenerationControls();
      $("editor-save").disabled=true;$("editor-highlights").disabled=true;
      $("editor-message").textContent="Waiting for local AI. You can continue reading or close the editor; the saved transcript stays available.";
      try{
-       const saved=await api(`/api/library/${encodeURIComponent(id)}/generate/${kind}?expected_updated_at=${encodeURIComponent(expected)}`,{method:"POST"});
+       const saved=await api(`/api/library/${encodeURIComponent(id)}/generate/${kind}?expected_updated_at=${encodeURIComponent(expected)}${sourceQuery(fingerprint).replace("?","&")}`,{method:"POST"});
        verifyEnhancementResponse(saved,id,expected,kind,source);
        fencePendingEditorOpen(saved);
        if(tab==="library")loadLibrary();
@@ -1529,7 +1531,7 @@
        // Reopening this same record during generation may have read the old
        // revision. Reconcile only that exact revision, never another record or
        // a newer saved source obtained while the response was pending.
-       if(!editing||editing.id!==id||editing.updated_at!==expected)return;
+       if(!editing||editing.id!==id||editing.updated_at!==expected||editorSourceFingerprint!==fingerprint)return;
        if(editorDirty||(session===editorSession&&revision!==editorRevision)){
          // The server accepted exactly our saved source revision. Keep any
          // later unsaved text, including edits in a reopened editor, and move
@@ -1562,7 +1564,7 @@
    if(!retry){
      const validation=editorValidationMessage();
      if(validation){$("editor-message").textContent=validation;return;}
-     body=JSON.stringify({title:editing.title,expected_updated_at:operation.expected,segments:editing.segments.map(s=>({text:s.text,speaker:s.speaker||""}))});
+     body=JSON.stringify({title:editing.title,expected_updated_at:operation.expected,source_fingerprint:operation.fingerprint??undefined,segments:editing.segments.map(s=>({text:s.text,speaker:s.speaker||""}))});
    }
    const {id,session,revision,expected}=operation;
    editorSaving=true;$("editor-save").disabled=true;$("editor-highlights").disabled=true;updateEditorGenerationControls();
