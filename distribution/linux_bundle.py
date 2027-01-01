@@ -98,16 +98,52 @@ def build(root, wheelhouse, output):
     return manifest
 
 
-def verify(root):
-    with (root / MANIFEST).open('rb') as stream:
-        raw_manifest = stream.read(MAX_MANIFEST_BYTES + 1)
-    if len(raw_manifest) > MAX_MANIFEST_BYTES:
+def _parse_manifest(raw):
+    """Admit the same unambiguous UTF-8 manifest for both install and extract."""
+    if len(raw) > MAX_MANIFEST_BYTES:
         raise ValueError('Bundle manifest exceeds the size limit.')
-    manifest = json.loads(raw_manifest.decode('utf-8'))
-    if manifest.get('format') != 1 or manifest.get('target') != target() or sys.platform != 'linux':
+
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError('Duplicate key in bundle manifest.')
+            result[key] = value
+        return result
+
+    try:
+        manifest = json.loads(raw.decode('utf-8'), object_pairs_hook=unique_object)
+    except (UnicodeError, RecursionError) as exc:
+        raise ValueError('Invalid bundle manifest.') from exc
+    if not isinstance(manifest, dict):
+        raise ValueError('Invalid bundle manifest.')
+    if (type(manifest.get('format')) is not int or manifest['format'] != 1
+            or manifest.get('target') != target() or sys.platform != 'linux'):
         raise ValueError('Bundle requires its original Linux architecture and Python minor version.')
-    if not re.fullmatch(r'[0-9a-f]{40}', manifest.get('commit', '')):
+    commit = manifest.get('commit')
+    if not isinstance(commit, str) or not re.fullmatch(r'[0-9a-f]{40}', commit):
         raise ValueError('Invalid source commit in manifest.')
+    files = manifest.get('files')
+    if not isinstance(files, dict) or any(not isinstance(value, str) or not re.fullmatch(r'[0-9a-f]{64}', value)
+                                         for value in files.values()):
+        raise ValueError('Invalid bundle file inventory.')
+    return manifest
+
+
+def verify(root):
+    if sys.platform != 'linux':
+        raise ValueError('Bundle requires its original Linux architecture and Python minor version.')
+    # Never follow a manifest symlink or block opening a FIFO. Check the opened
+    # descriptor rather than trusting a separate path stat before the read.
+    try:
+        fd = os.open(root / MANIFEST, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, 'rb') as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                raise ValueError('Bundle manifest must be a regular file.')
+            raw_manifest = stream.read(MAX_MANIFEST_BYTES + 1)
+    except OSError as exc:
+        raise ValueError('Could not read a regular bundle manifest.') from exc
+    manifest = _parse_manifest(raw_manifest)
     files = manifest['files']
     wheelhouse = root / 'wheels'
     wheels = sorted(wheelhouse.iterdir())
@@ -373,15 +409,8 @@ def extract(archive_path, destination):
         with io.BytesIO() as manifest_buffer:
             _copy_member(archive, raw, archive.getinfo(manifest_name), manifest_buffer, offsets[manifest_name])
             raw_manifest = manifest_buffer.getvalue()
-        manifest = json.loads(raw_manifest)
-        if manifest.get('format') != 1 or manifest.get('target') != target() or sys.platform != 'linux':
-            raise ValueError('Bundle requires its original Linux architecture and Python minor version.')
-        if not re.fullmatch(r'[0-9a-f]{40}', manifest.get('commit', '')):
-            raise ValueError('Invalid source commit in manifest.')
-        files = manifest.get('files')
-        if not isinstance(files, dict) or any(not isinstance(value, str) or not re.fullmatch(r'[0-9a-f]{64}', value)
-                                             for value in files.values()):
-            raise ValueError('Invalid bundle file inventory.')
+        manifest = _parse_manifest(raw_manifest)
+        files = manifest['files']
         wheels = set(files) - set(RUNTIME)
         if (not wheels or not set(RUNTIME).issubset(files) or
                 any(not name.startswith('wheels/') or not WHEEL_NAME.fullmatch(name[7:]) for name in wheels) or
