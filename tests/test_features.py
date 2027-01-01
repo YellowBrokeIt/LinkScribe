@@ -379,13 +379,10 @@ def test_expired_batch_children_not_deleted_until_batch_finishes(monkeypatch):
 
 def test_runtime_prefers_supported_deno_and_falls_back_to_supported_node(monkeypatch):
     import runtime_check
-    class Result:
-        returncode = 0
-        def __init__(self, stdout): self.stdout = stdout.encode('ascii')
-
     def installed(**version_map):
         monkeypatch.setattr(runtime_check.shutil,"which",lambda name: f"/usr/bin/{name}" if name in version_map else None)
-        monkeypatch.setattr(runtime_check.subprocess,"run",lambda args,**kwargs:Result(version_map[Path(args[0]).name]))
+        monkeypatch.setattr(runtime_check, "_bounded_version_stdout",
+                            lambda executable: version_map[Path(executable).name].encode("ascii"))
 
     installed(deno="deno 2.4.0\nv8 12.0\n",node="v24.22.1\n")
     assert runtime_check.runtime_details()["runtime"] == "deno"
@@ -414,13 +411,10 @@ def test_node_october_2026_patched_release_floors(monkeypatch):
     for version, expected in cases:
         assert runtime_check.node_version_supported(version) == expected, version
 
-    class Result:
-        returncode = 0
-        def __init__(self, value): self.stdout = value.encode('ascii')
-
     versions = {"deno": "deno 2.2.0\n", "node": "v24.22.0\n"}
     monkeypatch.setattr(runtime_check.shutil, "which", lambda name: f"/usr/bin/{name}")
-    monkeypatch.setattr(runtime_check.subprocess, "run", lambda args, **kwargs: Result(versions[Path(args[0]).name]))
+    monkeypatch.setattr(runtime_check, "_bounded_version_stdout",
+                        lambda executable: versions[Path(executable).name].encode("ascii"))
     assert runtime_check.runtime_details()["runtime"] is None
     assert runtime_check.yt_dlp_js_options() == {"js_runtimes": {}}
     versions["node"] = "v24.22.1\n"
