@@ -418,20 +418,47 @@ def extract(archive_path, destination):
             raise ValueError('Unexpected or missing bundle archive members.')
         if sum(entry.file_size for entry in entries) > shutil.disk_usage(destination.parent).free:
             raise ValueError('Insufficient disk space for bundle extraction.')
-        destination.mkdir(mode=0o700)
+        if os.path.lexists(destination):
+            raise FileExistsError(f'Bundle destination already exists: {destination}')
+        # Never expose a partially extracted installation at the requested
+        # path. Stage on the same filesystem and publish only verified bytes.
+        staged = Path(tempfile.mkdtemp(prefix='.linkscribe-extract-', dir=destination.parent))
+        claimed = staged.lstat()
+
+        def owns_staging():
+            try:
+                current = staged.lstat()
+                return (stat.S_ISDIR(current.st_mode)
+                        and (current.st_dev, current.st_ino) == (claimed.st_dev, claimed.st_ino))
+            except OSError:
+                return False
+
+        def require_staging():
+            if not owns_staging():
+                raise ValueError('Bundle extraction directory changed; existing files were preserved.')
+
         try:
             for name, expected in files.items():
-                path = destination / name
+                require_staging()
+                path = staged / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 with path.open('xb') as stream:
                     _copy_member(archive, raw, archive.getinfo(prefix + name), stream, offsets[prefix + name])
+                require_staging()
                 if digest(path) != expected:
                     raise ValueError(f'Bundle integrity check failed: {name}')
-            (destination / MANIFEST).write_bytes(raw_manifest)
-            verify(destination)
-        except BaseException:
-            shutil.rmtree(destination)
-            raise
+            require_staging()
+            with (staged / MANIFEST).open('xb') as stream:
+                stream.write(raw_manifest)
+            verify(staged)
+            require_staging()
+            _publish_install_directory(staged, destination)
+        finally:
+            # Publication moves the staging inode; a failed operation may
+            # instead leave a different directory at its old path. Never
+            # clean up the requested destination or that replacement.
+            if owns_staging():
+                shutil.rmtree(staged)
     return destination
 
 
