@@ -2618,6 +2618,10 @@ def batch_status(batch_id: str):
                              "warnings": ([item["journal_warning"]] if item.get("journal_warning") else []) +
                              (list(child.warnings) if current and child.status == "done" else []),
                              "library_id": item["library_id"] if durable else child.library_id})
+            # Bind later browser navigation to this journal source, not just
+            # the ID, which can be reused by an independent library restore.
+            if children[-1]["library_id"]:
+                children[-1]["source_fingerprint"] = _source_fingerprint(item["source"])
         status = batch.status if batch else saved["status"]
         stage = batch.stage if batch else (
             batch_store.UNREADABLE_OPTIONS if saved["options"] is None else "Saved batch")

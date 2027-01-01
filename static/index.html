@@ -942,7 +942,9 @@
      if(!item||typeof item.id!=="string"||!item.id||ids.has(item.id)||!states.includes(item.status)||
         ![item.title,item.source,item.stage,item.error].every(value=>typeof value==="string")||
         !Array.isArray(item.warnings)||!item.warnings.every(value=>typeof value==="string")||
-        !(item.library_id===""||identity(item.library_id)&&item.library_id===item.id))fail();
+        !(item.library_id===""||identity(item.library_id)&&item.library_id===item.id)||
+        (item.source_fingerprint!==undefined&&(!item.library_id||typeof item.source_fingerprint!=="string"||
+          !/^[a-f0-9]{64}$/.test(item.source_fingerprint))))fail();
      ids.add(item.id);
      if(terminal(item.status))completed++;
      if(item.status==="error"){failed++;if(item.error&&!item.library_id)retryable.add(item.source);}
@@ -965,9 +967,9 @@
      const group=document.createElement("div");const name=document.createElement("strong");name.textContent=item.title;
      const warned=item.status==="done"&&(item.warnings||[]).length;
      const meta=document.createElement("small");meta.textContent=`${warned?"Transcript saved with warnings":item.status} · ${item.error||item.stage}`;
-     const warnings=document.createElement("div");warnings.className="warnings";renderWarnings(warnings,item.warnings,item.library_id?region=>openEditor(item.library_id,0,null,region):null);
+     const warnings=document.createElement("div");warnings.className="warnings";renderWarnings(warnings,item.warnings,item.library_id?region=>openEditor(item.library_id,0,null,region,null,null,item.source_fingerprint):null);
      group.append(name,meta,warnings);row.appendChild(group);
-     if(item.library_id) addButton(row,"Open",()=>openEditor(item.library_id));
+     if(item.library_id) addButton(row,"Open",()=>openEditor(item.library_id,0,null,null,null,null,item.source_fingerprint));
      list.appendChild(row);
    }
    const actions=$("batch-download"), note=$("batch-retry-note");
