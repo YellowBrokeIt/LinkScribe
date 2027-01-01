@@ -1,0 +1,13 @@
+# Cross-window timing-state integrity — 2027-01-01
+
+## Basis
+Read release-gate table and previous timing-window-conflicts evidence. Verified cumulative parent 4a534d3ee13e48a3b61f1793835769f3d187c853, 216 ahead and zero behind draft PR #2 head c7d4f84478a0a70a7ed22924048cf0a30544b9f7; enumerated January 1 review branches. Recovered user archive 149986a and reconstructed exact parent asr_timing.py blob 3f6d6752991c961005389a38129d81c1836455f6.
+
+## Defect and correction
+Overlapping encoder windows can invalidate earlier word timing after that word's end was consumed by later native windows. The previous window-local validation cannot see this later conflict. Record each consumed word owner/end and recheck once against final global projection. If the owner no longer has the admitted word end, reject optional timing rather than return estimates calculated from discarded evidence. The caller retains the original transcript. Baseline-only state remains distinct; unrelated final invalid words still permit local fallback. Added O(number of windows) time and storage; no change to recognition, native settings, thresholds or text.
+
+## Verification
+Linux Python 3.13.5, actual NumPy/pytest and constructed native boundaries. New English/Greek regression parent 4/12, candidate 12/12. Combined 62/62 in 0.97 seconds, elapsed 5.21 seconds, peak test-process RSS 132472 KiB (129.4 MiB). Initial combined test 61/62 failed because the archived replay fixture was not extracted; restored the original fixture from user archive, whose hash is asserted by the existing test. Command: python -m pytest -q tests/test_timing*.py --tb=short. Source blob 5ab750b6f537185c22897a2cde530d1375ae0888; new test blob 6b5e9e166e727be8bf1cc8a76991475310a75134. Three supporting test blobs match previous evidence. Previous window-conflict-specific tests not rerun here. Not fresh pretrained inference.
+
+## Qualification blockers
+Git HTTPS cannot resolve github.com; pip download with zero retries returned no matching distribution for faster-whisper 1.2.1, despite the wheel being listed at https://pypi.org/project/faster-whisper/1.2.1/. Native packages faster_whisper, av, ctranslate2, onnxruntime, tokenizers absent. Actual hosted job 159155250522 log retrieval returns HTTP404 BlobNotFound; four push workflows at feature head remain failed. No redundant costly hosted run dispatched. Full current application, native inference, bilingual meaning, provider access, cross-platform installation and whole-machine resource qualification remain open. Conservative fallback can discard otherwise valid optional timing if it depends on an invalidated state. Version remains 0.3.0; no gate weakened or closed.

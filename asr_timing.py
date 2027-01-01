@@ -300,6 +300,7 @@ def align_fixed_segments(engine, audio, language: str, baseline, raw_segments,
     _require(isinstance(prepend, str) and isinstance(append, str), "Unsupported timing punctuation policy")
     adjusted = deepcopy(raw_segments)
     mapping, windows, state = [False] * len(baseline), [None] * len(baseline), 0.0
+    consumed_word_states = []
     for window_index, window in enumerate(groups):
         seek = window["seek"]
         num_frames = min(max_frames, content_frames - seek)
@@ -364,7 +365,17 @@ def align_fixed_segments(engine, audio, language: str, baseline, raw_segments,
                      window_start - 1e-9 <= next_state <= window_end + 1e-9,
                      "Invalid native timing state")
             state = float(next_state)
+            if owner is not None:
+                consumed_word_states.append((owner, state))
         # Do not retain native tensors/path lists across windows or in the result.
         del adapter, encoded, padded, fragment, words
     del features
-    return project_segments(baseline, raw_segments, adjusted, mapping, windows, duration, bound)
+    result = project_segments(baseline, raw_segments, adjusted, mapping, windows, duration, bound)
+    # Later overlapping encoder windows can invalidate previously admitted
+    # words through the final conflict frontier. Never publish timing that
+    # was calculated using evidence the completed projection has rejected.
+    for owner, consumed_end in consumed_word_states:
+        retained = result.segments[owner]["_words"]
+        _require(bool(retained) and retained[-1]["end"] == consumed_end,
+                 "Invalid native timing state after final projection")
+    return result
