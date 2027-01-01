@@ -174,6 +174,18 @@ def _source_file_identity(path: Path) -> tuple:
     return identity(entry), identity(target)
 
 
+def _destination_identity(path: Path) -> tuple[int, int]:
+    """Identify the directory we reserved, not a replacement or symlink."""
+    try:
+        info = path.lstat()
+    except OSError:
+        raise ValueError('Portable speech cache destination changed during copy.') from None
+    if (not stat.S_ISDIR(info.st_mode) or
+            getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        raise ValueError('Portable speech cache destination changed during copy.')
+    return info.st_dev, info.st_ino
+
+
 def copy_cache(size: str, snapshot: Path, destination: Path) -> Path:
     """Copy one resolved Hub snapshot into a fresh transferable cache root."""
     if size not in MODELS:
@@ -187,6 +199,12 @@ def copy_cache(size: str, snapshot: Path, destination: Path) -> Path:
     if sum(p.stat().st_size for p in files) > shutil.disk_usage(destination.parent).free:
         raise ValueError('Insufficient disk space for portable speech cache.')
     destination.mkdir(mode=0o700)  # Reserve before reading potentially large weights.
+    owned = _destination_identity(destination)
+
+    def check_destination():
+        if _destination_identity(destination) != owned:
+            raise ValueError('Portable speech cache destination changed during copy.')
+
     try:
         # Freeze the complete source inventory before hashing any member.
         # Track both Hub symlinks and their targets; hashes alone could bless
@@ -203,21 +221,41 @@ def copy_cache(size: str, snapshot: Path, destination: Path) -> Path:
 
         checksums = {path.name: digest(path) for path in files}
         check_source()
+        # Source hashing and copying can take minutes. Recheck our directory
+        # before each mutation and after long operations, rather than following
+        # a replacement at the same path or cleaning up somebody else's files.
+        check_destination()
         target = destination / repo / 'snapshots' / revision
         target.mkdir(parents=True)
         for path in files:
+            check_destination()
             output = target / path.name
             shutil.copyfile(path, output)  # Dereference normal Hub blob links.
         check_source()
+        check_destination()
         ref = destination / repo / 'refs/main'
         ref.parent.mkdir()
+        check_destination()
         ref.write_text(revision, encoding='ascii')
+        check_destination()
         (destination / COPY_MANIFEST).write_text(json.dumps({
             'format': 1, 'model': size, 'repo': repo, 'revision': revision,
             'files': checksums}, indent=2) + '\n', encoding='utf-8')
+        check_destination()
         verify_copy(size, destination)
-    except BaseException:
-        shutil.rmtree(destination)
+        check_destination()
+    except BaseException as exc:
+        try:
+            check_destination()
+        except ValueError:
+            # Never recursively remove a replacement path. The moved partial
+            # cache may remain for inspection; keep the initiating exception.
+            exc.add_note('Partial-cache cleanup skipped: destination ownership changed.')
+        else:
+            try:
+                shutil.rmtree(destination)
+            except OSError as cleanup_error:
+                exc.add_note(f'Partial-cache cleanup failed: {cleanup_error}')
         raise
     return destination
 
