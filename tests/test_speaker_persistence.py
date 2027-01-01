@@ -102,7 +102,7 @@ def test_invalid_processing_metadata_rejects_whole_restore(local, bad):
 
 def test_edit_updates_saved_batch_title_and_keeps_original_provenance(local):
     save_record(processing=metadata())
-    batch_store.create("d" * 32, [{"id": "a" * 32, "source": "source", "title": "Original title"}], {})
+    batch_store.create("d" * 32, [{"id": "a" * 32, "source": "uploaded:voice.wav", "title": "Original title"}], {})
     batch_store.mark_item("a" * 32, "done", title="Original title", library_id="a" * 32)
     segments = [{"start": 0, "end": 1, "text": "Edited text", "speaker": "Alice"}]
     assert library.update("a" * 32, "Edited title", segments)
@@ -117,7 +117,7 @@ def test_edit_updates_saved_batch_title_and_keeps_original_provenance(local):
 
 def test_batch_title_and_transcript_edit_rollback_together(local):
     save_record()
-    batch_store.create("d" * 32, [{"id": "a" * 32, "source": "source", "title": "Original title"}], {})
+    batch_store.create("d" * 32, [{"id": "a" * 32, "source": "uploaded:voice.wav", "title": "Original title"}], {})
     with library._connect() as connection:
         connection.execute("CREATE TRIGGER reject_batch_title BEFORE UPDATE OF title ON batch_queue_items BEGIN SELECT RAISE(ABORT,'test failure'); END")
     with pytest.raises(sqlite3.IntegrityError):

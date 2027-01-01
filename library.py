@@ -1058,10 +1058,37 @@ def _next_revision(previous: float) -> float:
     return now
 
 
+@contextmanager
+def _guard_edit_triggers(connection):
+    """Permit ordinary local audit triggers, but not additional protected writes."""
+    blocked = False
+
+    def authorize(action, table, column, database, origin):
+        nonlocal blocked
+        if (origin is not None and action in (sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE)
+                and table is not None and table.casefold() in {
+                    "transcripts", "batch_queue", "batch_queue_items", "submission_receipts",
+                }):
+            blocked = True
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    connection.set_authorizer(authorize)
+    try:
+        yield
+    except sqlite3.DatabaseError as exc:
+        if blocked:
+            raise EditConflict("A local database trigger attempted to change protected records during the edit. "
+                               "No records were changed.") from exc
+        raise
+    finally:
+        connection.set_authorizer(None)
+
+
 def update_revision(identifier: str, title: str, segments: list[dict[str, Any]],
                     *, expected_updated_at: float | None = None) -> float | None:
     # Caller validates IDs, segment count, timestamps, and text constraints.
-    with _transaction() as connection:
+    with _transaction() as connection, _guard_edit_triggers(connection):
         connection.execute("BEGIN IMMEDIATE")
         existing = _select_mutation_source(connection, identifier)
         if existing is None:
@@ -1121,19 +1148,26 @@ def update_revision(identifier: str, title: str, segments: list[dict[str, Any]],
                 translations='{}', summary=NULL, highlights=NULL, processing_metadata=?, updated_at=? WHERE id=?""",
                 (title, json.dumps(segments,ensure_ascii=False), _plain(segments),
                  metadata_json, now, identifier))
+        if cursor.rowcount != 1:
+            raise EditConflict("The local library did not confirm the edit. No records were changed.")
         if connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='batch_queue_items'").fetchone():
             # A job ID and pointer alone do not prove source identity: a
             # library-only backup may restore that ID for another recording.
             # Match the admitted native source bytes, not a coerced BLOB or a
             # normalized URL. Preserve terminal removal and mismatch receipts.
             from batch_store import REMOVED_ERROR, SOURCE_MISMATCH_ERROR, UNVERIFIED_REMOVAL_ERROR
-            connection.execute("""UPDATE batch_queue_items SET title=?,updated_at=?
-                WHERE job_id=? AND typeof(library_id)='text' AND library_id IN ('', job_id)
+            predicate = """job_id=? AND typeof(library_id)='text' AND library_id IN ('', job_id)
                   AND typeof(source)='text' AND CAST(source AS BLOB)=?
-                  AND NOT (status='error' AND error IN (?,?,?))""",
-                               (title, now, identifier, existing["source"],
-                                REMOVED_ERROR, SOURCE_MISMATCH_ERROR, UNVERIFIED_REMOVAL_ERROR))
-        return now if cursor.rowcount > 0 else None
+                  AND NOT (status='error' AND error IN (?,?,?))"""
+            parameters = (identifier, existing["source"], REMOVED_ERROR,
+                          SOURCE_MISMATCH_ERROR, UNVERIFIED_REMOVAL_ERROR)
+            count = connection.execute("SELECT count(*) FROM batch_queue_items WHERE " + predicate,
+                                       parameters).fetchone()[0]
+            receipt = connection.execute("UPDATE batch_queue_items SET title=?,updated_at=? WHERE " + predicate,
+                                         (title, now, *parameters))
+            if receipt.rowcount != count:
+                raise EditConflict("The batch journal did not confirm the edit. No records were changed.")
+        return now
 
 
 def update(identifier: str, title: str, segments: list[dict[str, Any]]) -> bool:
