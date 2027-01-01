@@ -462,9 +462,18 @@ def _sentence_units(text: str, source: str):
             if end and text[end - 1] == "\n":
                 end -= 1
             begin = end
-            while begin and (text[begin - 1].isalnum() or text[begin - 1] in "_."):
+            while begin and (text[begin - 1].isalnum() or text[begin - 1] in "_."
+                             or unicodedata.category(text[begin - 1]).startswith("M")):
                 begin -= 1
-            preceding = text[begin:end]
+            # Classify canonically equivalent initials alike, without changing
+            # the original slices sent to the translator or saved in the result.
+            preceding = unicodedata.normalize("NFC", text[begin:end])
+            # Uncomposed/orphan marks still delimit the original word/dot
+            # classifier. Inspect its suffix, not an earlier unrelated run.
+            suffix = len(preceding)
+            while suffix and (preceding[suffix - 1].isalnum() or preceding[suffix - 1] in "_."):
+                suffix -= 1
+            preceding = preceding[suffix:]
             if (preceding.casefold() in abbreviations or
                     (len(preceding) == 1 and preceding.isupper()) or
                     (preceding.replace(".", "").isupper() and
@@ -510,8 +519,17 @@ def _text_units(text: str, source: str):
     stack: list[tuple[int, str]] = []
     pending: dict[str, int] = {}
     matched: set[int] = set()
+    quote_marks = set(quotes) | set(quotes.values())
     for index, mark in enumerate(text):
-        previous_word = index > 0 and text[index - 1].isalnum()
+        if mark not in quote_marks:
+            continue
+        # A decomposed accent belongs to its preceding base letter. Treat an
+        # apostrophe after that cluster like one after a precomposed letter;
+        # otherwise it can steal the opening/closing delimiter of a real quote.
+        previous = index - 1
+        while previous >= 0 and unicodedata.category(text[previous]).startswith("M"):
+            previous -= 1
+        previous_word = previous >= 0 and text[previous].isalnum()
         next_word = index + 1 < len(text) and text[index + 1].isalnum()
         if mark in {"'", "’"} and previous_word and next_word:
             continue

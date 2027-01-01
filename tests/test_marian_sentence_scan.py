@@ -1,6 +1,7 @@
 """Bound the sentence-boundary lookbehind without changing source units."""
 import random
 import re
+import unicodedata
 
 import pytest
 import marian_translation as mt
@@ -13,7 +14,9 @@ def reference(text, source):
     start = 0
     for boundary in re.finditer(f"({punctuation})(\\s+)", text):
         if boundary.group(1) == ".":
-            match = re.search(r"([\w.]+)$", text[:boundary.start()])
+            # Independent whole-prefix oracle: classify composed spelling,
+            # but keep all source offsets and original text slices.
+            match = re.search(r"([\w.]+)$", unicodedata.normalize("NFC", text[:boundary.start()]))
             preceding = match.group(1) if match else ""
             if (preceding.casefold() in abbreviations or
                     (len(preceding) == 1 and preceding.isupper()) or
@@ -27,10 +30,13 @@ def reference(text, source):
 
 
 @pytest.mark.parametrize("language", ["en", "el"])
-def test_sentence_scan_parity(language):
+@pytest.mark.parametrize("extended", [False, True])
+def test_sentence_scan_parity(language, extended):
     rng = random.Random(20261226)
     pieces = ["Dr.", "κ.", "Α.Β.", "π.χ.", "Mr.", "X.", "a_9", "²", "Ⅳ",
               "α\u0301", "λέξη", "0.875", ".", "!", "?", ";", "\u037e", ",", " ", "\t", "\r\n", "😀"]
+    if extended:
+        pieces += ["E\u0301.", "Α\u0301.", "É.", "Ά.", "\u0301", "X\u0338"]
     for _ in range(1200):
         text = "".join(rng.choices(pieces, k=rng.randrange(1, 80)))
         actual = list(mt._sentence_units(text, language))

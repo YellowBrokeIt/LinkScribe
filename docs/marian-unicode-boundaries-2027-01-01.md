@@ -1,0 +1,19 @@
+# Marian Unicode quotation and initial boundaries — 2027-01-01
+
+Parent b7795738c2cf27ece458b1e6dec0ed32530788a2 (review/edit-atomic-receipts-2027-01-01); feature and draft PR #2 head c7d4f84478a0a70a7ed22924048cf0a30544b9f7. Read V1-RELEASE-GATES and the latest atomic-edit evidence, plus the prior Marian tokenizer record. Recovered exact parent Marian module from the retained 1447230 runtime overlay and verified Git blob 04dce1dae89d297bb194d5d2e6bdbd3f80a0b9a7 against the parent. Recovered the exact sentence scan and literal-layout tests from GitHub (e4703aa2685f23101467eca575062482b749153b and 9d7926b2415b370b133ac90f7406d1cac611b663).
+
+## Reproduced defect
+
+Canonically equivalent composed and decomposed accented text reached the dedicated local translation backend with different sentence and quote boundaries. For example, an apostrophe in decomposed Café's was mistaken for a quotation opener, stealing the next actual opening quote and leaving its closer inside the text request. Nested curly quotation cases closed prematurely, and an accented decomposed initial such as Ά. was sent separately from the surname. No native model was needed to reproduce these incorrect requests. Candidate considers the base of a combining-mark cluster when classifying adjacent quotation marks, and normalizes only the local sentence lookbehind for classification. Source slices, quotation delimiters, speaker and timing metadata remain untouched. Uncomposed marks still delimit the existing sentence word/dot classifier. No model selection, token cap, decoding settings, access policy, public result schema or acceptance thresholds changed.
+
+## Local verification
+
+Exact parent new regression: 6 passed, 10 failed. Candidate initial new regression: 16 passed. Running the prior exact randomized sentence-scan oracle found two failures because the old reference treated a combining mark as a word separator even in canonically equivalent text (example: decomposed alpha followed by X. was misclassified as a standalone initial). The reference now independently normalizes the entire prefix only for classification, while preserving all source offsets and exact output comparisons. Original 2400 randomized cases retained, plus 2400 additional cases containing accented initials and orphan/uncomposed marks. Long-prefix bounds and literal-layout tests retained.
+
+    python -m pytest -q tests/test_marian_unicode_boundaries.py tests/test_marian_sentence_scan.py tests/test_marian_literal_symbols.py --tb=short
+
+Final result: 39 passed in 0.28 s; 3.16 s elapsed including test startup; peak RSS 129560 KiB; exit 0. New regressions exercise actual production request splitting and translate_segments with an identity-returning synthetic inference boundary, not native translation or semantic evaluation. No actual model outputs claimed. Production blob 4f33d888037e28f70d2b4a195a885e63c3eaafe6; reference test blob 48a6c0b83280addef291d2097bb28d0251b9480a; new test blob d650f0d4393f776f0336313f5b545209ee33608a.
+
+## Blockers and scope
+
+Direct git clone still fails DNS resolution. Local installed-package probe found no PyAV, Faster Whisper, CTranslate2, yt-dlp, youtube-transcript-api or Ollama; fresh pip download of av failed with no matching distribution. Public PyAV documentation confirms Linux wheels exist for Python 3.12+; this is not evidence that a compatible pinned wheel can be obtained in this execution environment. No dependency upgrade, external service substitution, or provider restriction bypass attempted. Actual hosted qualification job 160112353523 log retry returned HTTP404 BlobNotFound at 04:23 UTC. No redundant hosted rerun. Complete current checkout and all regression tests remain unsynchronized here; no fresh native speech, translation, browser or installation qualification. Version 0.3.0 remains unchanged; no release gates weakened or closed.
