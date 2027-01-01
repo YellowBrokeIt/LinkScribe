@@ -14,6 +14,7 @@ import importlib.metadata
 import math
 import os
 from pathlib import Path
+import stat
 import time
 from typing import Any
 
@@ -359,18 +360,49 @@ def make_turns(regions, windows, decisions):
     return turns
 
 
+def _fingerprint_identity(info):
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def _model_inventory(cache_dir: Path):
+    """Follow ordinary cache links, but admit only regular model files."""
+    inventory = {}
+    for path in sorted(cache_dir.glob("*")):
+        if path.suffix not in {".ckpt", ".yaml"}:
+            continue
+        try:
+            info = path.stat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISREG(info.st_mode):
+            inventory[path] = _fingerprint_identity(info)
+    return inventory
+
+
 def _model_fingerprints(cache_dir: Path) -> dict[str, str]:
-    """Hash the actual cached files without allocating a model-sized buffer."""
+    """Hash a stable cache inventory without allocating a model-sized buffer."""
     fingerprints = {}
     try:
-        for path in cache_dir.glob("*"):
-            if not path.is_file() or path.suffix not in {".ckpt", ".yaml"}:
-                continue
+        inventory = _model_inventory(cache_dir)
+        for path, identity in inventory.items():
             digest = hashlib.sha256()
             with path.open("rb") as source:
-                for block in iter(lambda: source.read(1024 * 1024), b""):
+                if _fingerprint_identity(os.fstat(source.fileno())) != identity:
+                    raise OSError("Model file changed before hashing")
+                remaining = identity[2]
+                while remaining:
+                    block = source.read(min(1024 * 1024, remaining))
+                    if not block:
+                        raise OSError("Model file was truncated during hashing")
                     digest.update(block)
+                    remaining -= len(block)
+                if source.read(1) or _fingerprint_identity(os.fstat(source.fileno())) != identity:
+                    raise OSError("Model file changed during hashing")
             fingerprints[path.name] = digest.hexdigest()
+        # Detect replacement, removal, new entries and changes to an earlier
+        # file while a later checkpoint was being read.
+        if _model_inventory(cache_dir) != inventory:
+            raise OSError("Model cache inventory changed during hashing")
     except OSError as exc:
         raise DiarizationError("Cannot read cached speaker model files for verification.") from exc
     return fingerprints

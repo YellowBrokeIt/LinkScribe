@@ -67,6 +67,8 @@ def test_fingerprints_stream_actual_files_and_preserve_hashes(tmp_path, monkeypa
             return self
         def __exit__(self, *exc):
             self.source.close()
+        def fileno(self):
+            return self.source.fileno()
         def read(self, size=-1):
             assert 0 < size <= 1024 * 1024, "unbounded model fingerprint read"
             sizes.append(size)
