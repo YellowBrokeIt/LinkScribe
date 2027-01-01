@@ -8,6 +8,7 @@ import asyncio
 import json
 import io
 import gc
+import hashlib
 import math
 import os
 
@@ -2721,6 +2722,17 @@ def submission_receipt(request_key: str):
     return JSONResponse(content=receipt, headers={"Cache-Control": "no-store"})
 
 
+def _source_fingerprint(source: str) -> str:
+    return hashlib.sha256(source.encode("utf-8")).hexdigest()
+
+
+def _check_source_fingerprint(record: dict[str, Any], expected: str | None) -> None:
+    # Compare against the same snapshot used for display/export. A separate
+    # lookup would reopen the replacement race this condition protects.
+    if expected is not None and _source_fingerprint(record["source"]) != expected:
+        raise HTTPException(409, "Saved source identity changed. Open the library independently to inspect it.")
+
+
 @app.get("/api/jobs/{job_id}")
 def job_status(job_id: str):
     _cleanup_expired()
@@ -2749,7 +2761,9 @@ def job_status(job_id: str):
                 "stage":"Finalizing temporary media..." if finalizing else job.stage,
                 "title":job.title,"language":job.language,"method":job.method,
                 "preview":job.preview,"error":job.error,"segments":job.segment_count,
-                "warnings":job.warnings,"extras":job.extras,"library_id":job.library_id}
+                "warnings":job.warnings,"extras":job.extras,"library_id":job.library_id,
+                **({"source": job.source, "source_fingerprint": _source_fingerprint(job.source)}
+                   if job.status == "done" and not finalizing else {})}
 
 
 @app.get("/api/jobs/{job_id}/download/{file_type}")
@@ -2820,10 +2834,11 @@ def import_library_backup(request: Request, file: UploadFile = File(...)):
 
 
 @app.get("/api/library/{item_id}")
-def get_library_item(item_id: str):
+def get_library_item(item_id: str, source_fingerprint: str | None = None):
     if not JOB_ID_RE.fullmatch(item_id): raise HTTPException(404,"Transcript not found.")
     record=library.get(item_id)
     if not record: raise HTTPException(404,"Transcript not found.")
+    _check_source_fingerprint(record, source_fingerprint)
     return record
 
 
@@ -3067,11 +3082,12 @@ def delete_library_item(item_id: str, request: Request):
 
 
 @app.get("/api/library/{item_id}/download/{file_type}")
-def library_download(item_id: str, file_type: str):
+def library_download(item_id: str, file_type: str, source_fingerprint: str | None = None):
     if not JOB_ID_RE.fullmatch(item_id) or file_type not in FORMATS:
         raise HTTPException(404,"File not found.")
     record=library.get(item_id)
     if not record: raise HTTPException(404,"Transcript not found.")
+    _check_source_fingerprint(record, source_fingerprint)
     name=_export_key(file_type,record)
     if not name: raise HTTPException(404,"Requested enhancement not available.")
     return _transcript_download(record, name)

@@ -537,16 +537,17 @@
    showStatus("Status unavailable",`${error.message}. The server may still be processing; check ${kind==="batch"?"batch history":"the saved transcript library"} before starting again.`,true,false);
    setWorking(false);
  }
- function addDownload(nav,root,code,label){const a=document.createElement("a");a.href=root+"/download/"+code;a.textContent=label;nav.appendChild(a);}
+ function sourceQuery(fingerprint){return fingerprint?"?source_fingerprint="+encodeURIComponent(fingerprint):"";}
+ function addDownload(nav,root,code,label,fingerprint){const a=document.createElement("a");a.href=root+"/download/"+code+sourceQuery(fingerprint);a.textContent=label;nav.appendChild(a);}
  function renderDownloads(nav,root,record) {
    nav.replaceChildren();
-   for(const [code,label] of [["txt","↓ TXT"],["srt","↓ SRT"],["vtt","↓ VTT"],["json","↓ JSON"],["zip","↓ All files ZIP"]]) addDownload(nav,root,code,label);
-   if(record.summary){addDownload(nav,root,"summary_md","↓ Summary MD");addDownload(nav,root,"summary_json","↓ Summary JSON");}
-   if(record.highlights){addDownload(nav,root,"highlights_md","↓ Highlights MD");addDownload(nav,root,"highlights_json","↓ Highlights JSON");}
+   for(const [code,label] of [["txt","↓ TXT"],["srt","↓ SRT"],["vtt","↓ VTT"],["json","↓ JSON"],["zip","↓ All files ZIP"]]) addDownload(nav,root,code,label,record.sourceFingerprint);
+   if(record.summary){addDownload(nav,root,"summary_md","↓ Summary MD",record.sourceFingerprint);addDownload(nav,root,"summary_json","↓ Summary JSON",record.sourceFingerprint);}
+   if(record.highlights){addDownload(nav,root,"highlights_md","↓ Highlights MD",record.sourceFingerprint);addDownload(nav,root,"highlights_json","↓ Highlights JSON",record.sourceFingerprint);}
    const targets=Array.isArray(record.translation)?record.translation:[record.translation];
    for(const lang of ["en","el"].filter(lang=>targets.includes(lang))){
      for(const fmt of ["txt","srt","vtt","json"]){
-       addDownload(nav,root,`translation_${lang}_${fmt}`,`↓ ${lang==="en"?"English":"Greek"} ${fmt.toUpperCase()}`);
+       addDownload(nav,root,`translation_${lang}_${fmt}`,`↓ ${lang==="en"?"English":"Greek"} ${fmt.toUpperCase()}`,record.sourceFingerprint);
      }
    }
  }
@@ -814,6 +815,18 @@
  }
  async function showResults(job, scroll=true, savedRecord=null) {
    if(job.library_id&&job.library_id!==job.id)throw Error("Saved transcript identity could not be confirmed.");
+   const fingerprint=job.source_fingerprint;
+   if(fingerprint!==undefined&&(!/^[a-f0-9]{64}$/.test(fingerprint)||typeof job.source!=="string"))
+     throw Error("Saved source identity could not be confirmed.");
+   function rejectChangedSource(message){
+     resultJob=null;$("results").hidden=true;
+     for(const key of ["preview","result-meta","summary-result","result-warnings"])$(key).textContent="";
+     for(const key of ["downloads","result-actions","highlights-result"])$(key).replaceChildren();
+     showStatus("Saved source unavailable",message,true,false);
+   }
+   if(fingerprint&&savedRecord&&savedRecord.source!==job.source){
+     rejectChangedSource("Saved source identity changed. Open the library independently to inspect it.");return;
+   }
    resultJob=job;
    const root=$("results");
    $("result-meta").textContent=`${job.title} · ${job.language} · ${job.method.replaceAll("_"," ")} · ${job.segments} segments`;
@@ -825,10 +838,10 @@
    // Completed job receipts bind their own immutable saved row. Use that
    // durable route even before the live job expires or the server restarts.
    const downloadRoot=job.library_id&&job.library_id===job.id?`/api/library/${encodeURIComponent(job.library_id)}`:`/api/jobs/${encodeURIComponent(job.id)}`;
-   renderDownloads($("downloads"),downloadRoot,{summary:details.summary,translation:targets,highlights:details.highlights});
-   renderWarnings($("result-warnings"),job.warnings,job.library_id?region=>openEditor(job.library_id,0,null,region):null);
+   renderDownloads($("downloads"),downloadRoot,{summary:details.summary,translation:targets,highlights:details.highlights,sourceFingerprint:fingerprint});
+   renderWarnings($("result-warnings"),job.warnings,job.library_id?region=>openEditor(job.library_id,0,null,region,null,null,fingerprint):null);
    $("result-actions").replaceChildren();
-   if(job.library_id) addButton($("result-actions"),"Open in library / edit",()=>openEditor(job.library_id));
+   if(job.library_id) addButton($("result-actions"),"Open in library / edit",()=>openEditor(job.library_id,0,null,null,null,null,fingerprint));
    renderSummary($("summary-result"),null,[],()=>{});
    renderHighlights($("highlights-result"),null,[],()=>{});
    root.hidden=false;if(scroll)root.scrollIntoView({behavior:"smooth",block:"start"});
@@ -836,9 +849,12 @@
      try {
        // Recovery and editor mutations can supply the already confirmed saved
        // snapshot. Do not fetch it again and risk losing committed details.
-       const record=savedRecord||await readStatus(`/api/library/${encodeURIComponent(job.library_id)}`);
+       const record=savedRecord||await readStatus(`/api/library/${encodeURIComponent(job.library_id)}`+sourceQuery(fingerprint));
        if(resultJob!==job)return;
        verifySavedRecord(record,job.library_id);
+       if(fingerprint&&record.source!==job.source){
+         rejectChangedSource("Saved source identity changed. Open the library independently to inspect it.");return;
+       }
        // A job receipt may predate a concurrent library edit. Hydrate the
        // preview, metadata, warnings and exports from one saved revision,
        // rather than showing old speech alongside newer derived outputs.
@@ -848,13 +864,16 @@
          warnings:projection.warnings,extras:{...details,...projection.extras,speakers:record.segments.some(s=>s.speaker)}};
        $("result-meta").textContent=`${refreshed.title} · ${refreshed.language} · ${refreshed.method.replaceAll("_"," ")} · ${refreshed.segments} segments`;
        $("preview").textContent=refreshed.preview||"(Empty preview)";
-       renderWarnings($("result-warnings"),refreshed.warnings,region=>openEditor(job.library_id,0,null,region));
-       renderDownloads($("downloads"),downloadRoot,{summary:Object.keys(record.summary||{}).length>0,translation:Object.keys(record.translations||{}),highlights:!!record.highlights});
-       renderHighlights($("highlights-result"),record.highlights,record.segments,(index,excerpt,source)=>openEditor(job.library_id,index,null,null,{excerpt,source}));
-       renderSummary($("summary-result"),record.summary,record.segments,(index,start,ref)=>openEditor(job.library_id,index,start,null,null,ref));
+       renderWarnings($("result-warnings"),refreshed.warnings,region=>openEditor(job.library_id,0,null,region,null,null,fingerprint));
+       renderDownloads($("downloads"),downloadRoot,{summary:Object.keys(record.summary||{}).length>0,translation:Object.keys(record.translations||{}),highlights:!!record.highlights,sourceFingerprint:fingerprint});
+       renderHighlights($("highlights-result"),record.highlights,record.segments,(index,excerpt,source)=>openEditor(job.library_id,index,null,null,{excerpt,source},null,fingerprint));
+       renderSummary($("summary-result"),record.summary,record.segments,(index,start,ref)=>openEditor(job.library_id,index,start,null,null,ref,fingerprint));
        resultJob=refreshed;
-     }catch(_){
+     }catch(error){
        if(resultJob!==job)return;
+       if(fingerprint&&[404,409].includes(error.httpStatus)){
+         rejectChangedSource(error.message);return;
+       }
        const note=document.createElement("p");note.className="input-note";
        note.textContent="Saved details unavailable in this preview. Open the transcript in the library to try again.";
        $("result-actions").appendChild(note);
@@ -1349,12 +1368,12 @@
    $("editor-prev").disabled=editorPage===0;
    $("editor-next").disabled=last>=editing.segments.length;
  }
- async function openEditor(id,sourceIndex=0,chapterStart=null,reviewRegion=null,highlightRef=null,chapterRef=null){
+ async function openEditor(id,sourceIndex=0,chapterStart=null,reviewRegion=null,highlightRef=null,chapterRef=null,sourceFingerprint=null){
    if(pendingLibraryDeletes.has(id)){showStatus("Deletion pending","Wait for the deletion result before opening this transcript.",false,false);return;}
    if(editorDirty&&!confirm("Discard your unsaved edits and open the saved transcript?"))return;
    const session=++editorSession,revision=editorRevision;editorOpeningId=id;editorOpeningRevisionFloor=null;
    try{
-     let saved=await readStatus(`/api/library/${encodeURIComponent(id)}`);
+     let saved=await readStatus(`/api/library/${encodeURIComponent(id)}`+sourceQuery(sourceFingerprint));
      if(session!==editorSession)return;
      verifySavedRecord(saved,id);
      // A GET begun before our save committed can arrive after its receipt.
@@ -1366,7 +1385,7 @@
        (editorOpeningRevisionFloor!==null&&(!Number.isFinite(record.updated_at)||
          record.updated_at<editorOpeningRevisionFloor));
      if(stale(saved)){
-       saved=await readStatus(`/api/library/${encodeURIComponent(id)}`);
+       saved=await readStatus(`/api/library/${encodeURIComponent(id)}`+sourceQuery(sourceFingerprint));
        if(session!==editorSession)return;
        verifySavedRecord(saved,id);
        if(stale(saved))throw Error("The saved version has not arrived yet. Open the transcript again.");
