@@ -72,9 +72,26 @@ def build(root, wheelhouse, output):
     manifest_bytes = (json.dumps(manifest, indent=2) + '\n').encode('utf-8')
     if len(manifest_bytes) > MAX_MANIFEST_BYTES:
         raise ValueError('Bundle manifest exceeds the size limit.')
-    # Exclusive creation: never overwrite an existing artifact.
-    with output.open('xb') as stream:
+    if os.path.lexists(output):
+        raise FileExistsError(f'Bundle output already exists: {output}')
+    # Keep incomplete archives private and publish on the same filesystem
+    # without replacing any existing path, even if it appeared during copying.
+    staging = Path(tempfile.mkdtemp(prefix='.linkscribe-build-', dir=output.parent))
+    staged = staging / 'bundle.zip'
+    claimed_directory = staging.lstat()
+    claimed_file = None
+
+    def owns(path, claimed, kind):
         try:
+            current = path.lstat()
+            return (claimed is not None and kind(current.st_mode)
+                    and (current.st_dev, current.st_ino) == (claimed.st_dev, claimed.st_ino))
+        except OSError:
+            return False
+
+    try:
+        with staged.open('xb') as stream:
+            claimed_file = os.fstat(stream.fileno())
             with zipfile.ZipFile(stream, 'w', compression=zipfile.ZIP_STORED) as archive:
                 for name, data in source.items():
                     archive.writestr('LinkScribe/' + name, data)
@@ -91,10 +108,22 @@ def build(root, wheelhouse, output):
                     if copied.hexdigest() != files[name]:
                         raise ValueError(f'Wheel changed during bundle creation: {wheel.name}')
                 archive.writestr('LinkScribe/' + MANIFEST, manifest_bytes)
-        except BaseException:
-            stream.close()
-            output.unlink()
-            raise
+        if (not owns(staging, claimed_directory, stat.S_ISDIR)
+                or not owns(staged, claimed_file, stat.S_ISREG)):
+            raise ValueError('Bundle staging path changed; existing files were preserved.')
+        if not _try_publish_noreplace(staged, output):
+            # Hard links also provide exclusive publication for regular files.
+            # Never fall back to a check followed by a replacing rename.
+            os.link(staged, output, follow_symlinks=False)
+    finally:
+        if owns(staging, claimed_directory, stat.S_ISDIR):
+            if owns(staged, claimed_file, stat.S_ISREG):
+                staged.unlink()
+            # Do not recursively remove unrelated content placed in staging.
+            try:
+                staging.rmdir()
+            except OSError:
+                pass
     return manifest
 
 
@@ -539,12 +568,8 @@ def _is_interrupted_install(venv):
         return False
 
 
-def _publish_install_directory(staged, venv):
-    """Publish the marked directory while the persistent startup lock is held."""
-    # Prefer Linux RENAME_NOREPLACE when libc and the filesystem support it.
-    # Older Linux runtimes retain the existing cooperating-lock contract; the
-    # portable fallback still refuses an existing target and cannot replace a
-    # nonempty directory. No new system dependency is required to install.
+def _try_publish_noreplace(staged, destination):
+    """Use Linux RENAME_NOREPLACE; return False only when unsupported."""
     import ctypes
     import errno
     rename = getattr(ctypes.CDLL(None, use_errno=True), 'renameat2', None)
@@ -552,11 +577,21 @@ def _publish_install_directory(staged, venv):
         rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
         rename.restype = ctypes.c_int
         at_fdcwd, rename_noreplace = -100, 1
-        if rename(at_fdcwd, os.fsencode(staged), at_fdcwd, os.fsencode(venv), rename_noreplace) == 0:
-            return
+        if rename(at_fdcwd, os.fsencode(staged), at_fdcwd, os.fsencode(destination), rename_noreplace) == 0:
+            return True
         error = ctypes.get_errno()
         if error not in (errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP):
-            raise OSError(error, os.strerror(error), str(venv))
+            raise OSError(error, os.strerror(error), str(destination))
+    return False
+
+
+def _publish_install_directory(staged, venv):
+    """Publish the marked directory while the persistent startup lock is held."""
+    # Older Linux runtimes retain the existing cooperating-lock contract; the
+    # portable fallback still refuses an existing target and cannot replace a
+    # nonempty directory. No new system dependency is required to install.
+    if _try_publish_noreplace(staged, venv):
+        return
     if os.path.lexists(venv):
         raise FileExistsError(f'Environment appeared before offline installation publication: {venv}')
     staged.rename(venv)
