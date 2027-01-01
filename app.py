@@ -1623,13 +1623,31 @@ def _export_key(file_type: str, record: dict[str, Any]) -> str | None:
     return None
 
 
+def _job_preview(segments: list[dict[str, Any]]) -> str:
+    """Keep the existing Unicode preview prefix without joining the whole transcript."""
+    remaining = 11000
+    pieces = []
+    for i, segment in enumerate(segments):
+        if i:
+            pieces.append("\n")
+            remaining -= 1
+            if not remaining:
+                break
+        piece = _shown_text(segment, single_line=False)[:remaining]
+        pieces.append(piece)
+        remaining -= len(piece)
+        if not remaining:
+            break
+    return "".join(pieces)
+
+
 def _complete_job(job_id: str, record: dict[str, Any], stage: str = "Ready to download") -> None:
     """Use the same complete job details for fresh and recovered library records."""
     segments = record["segments"]
     translations = record.get("translations", {})
     _set(job_id, status="done", stage=stage, title=record["title"], error="",
          language=record["language"], method=record["method"], segment_count=len(segments),
-         preview="\n".join(_shown_text(s, single_line=False) for s in segments)[:11000],
+         preview=_job_preview(segments),
          extras={"translation_language": next(iter(translations), ""),
                  "translation_languages": list(translations), "summary": bool(record.get("summary")),
                  "highlights": _valid_highlights(record) is not None,
@@ -1674,7 +1692,10 @@ def _write_exports(job_id: str, segments: list[dict[str, Any]], lang: str, metho
                 warnings.append(note)
         metadata["warnings"] = warnings
         record["processing_metadata"] = metadata
-        contents = _exports(record, include_zip=False)
+        # Only the transcript JSON includes processing metadata. Rebuilding
+        # all exports here duplicates their large buffers and subtitle work.
+        contents["transcript.json"] = _exports(record, requested="transcript.json",
+                                                include_zip=False)["transcript.json"]
     for filename, payload in contents.items():
         _replace_job_export(job.workdir / filename, lambda stream: stream.write(payload))
     # Keep the existing on-disk job exports for diagnostics and integrations,
