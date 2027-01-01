@@ -6,10 +6,10 @@ import runtime_check as runtime
 
 
 @pytest.mark.parametrize("deno,node,chosen", [
-    ((2, 3, 0), (24, 22, 1), "deno"),
-    ((2, 2, 9), (24, 22, 1), "node"),
-    (None, (22, 23, 4), "node"),
-    (None, (26, 12, 1), "node"),
+    ((2, 3, 0), (24, 24, 0), "deno"),
+    ((2, 2, 9), (24, 24, 0), "node"),
+    (None, (22, 24, 0), "node"),
+    (None, (26, 15, 1), "node"),
     ((2, 2, 9), (24, 22, 0), None),
     (None, (25, 99, 99), None),
     (None, None, None),
@@ -31,7 +31,7 @@ def test_options_bind_checked_executable(monkeypatch, tmp_path, deno, node, chos
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX executable fixtures")
-@pytest.mark.parametrize("name,version", [("deno", "deno 2.3.0"), ("node", "v24.22.1")])
+@pytest.mark.parametrize("name,version", [("deno", "deno 2.3.0"), ("node", "v24.24.0")])
 def test_real_relative_path_probe_survives_later_directory_change(monkeypatch, tmp_path, name, version):
     original = tmp_path / "original"
     replacement = tmp_path / "replacement"

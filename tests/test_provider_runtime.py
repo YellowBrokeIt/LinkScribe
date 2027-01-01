@@ -491,7 +491,7 @@ def test_rejected_runtimes_are_not_reenabled_by_downloader_defaults(monkeypatch,
         assert downloader.params["js_runtimes"] == {}
 
 
-@pytest.mark.parametrize("runtime,version", [("node", "24.22.1"), ("deno", "2.3.0")])
+@pytest.mark.parametrize("runtime,version", [("node", "24.24.0"), ("deno", "2.3.0")])
 def test_checked_runtime_does_not_enable_other_runtimes(monkeypatch, tmp_path, runtime, version):
     path = str(tmp_path / "runtime with spaces" / runtime)
     monkeypatch.setattr(runtime_check, "_runtime_selection", lambda: ({

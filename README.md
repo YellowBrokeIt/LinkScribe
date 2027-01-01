@@ -195,16 +195,16 @@ To inspect the **unreleased v0.3 candidate** separately from a stable clone, use
 
 ## YouTube JS runtime — Deno preferred, Node fallback
 
-yt-dlp needs a JavaScript runtime for some YouTube playback challenges. **Deno 2.3+** is recommended and enabled by default; **Node.js is permitted only on release lines patched against the October 21, 2026 security advisory**. This app checks installed major/minor/patch versions, prefers Deno when supported, and explicitly enables Node only if Deno is unavailable or outdated *and* Node meets its security floor. Older, end-of-life and unreviewed release lines are rejected. It does not force Node when Deno is working. The `/health` endpoint shows detected runtime and installation advice.
+yt-dlp needs a JavaScript runtime for some YouTube playback challenges. **Deno 2.3+** is recommended and enabled by default; **Node.js is permitted only on release lines patched against the December 2026 security advisories**. This app checks installed major/minor/patch versions, prefers Deno when supported, and explicitly enables Node only if Deno is unavailable or outdated *and* Node meets its security floor. Older, end-of-life and unreviewed release lines are rejected. It does not force Node when Deno is working. The `/health` endpoint shows detected runtime and installation advice.
 
 When no installed runtime meets those requirements, LinkScribe explicitly disables yt-dlp's runtime selection so an unsupported Deno installation cannot be re-enabled by downloader defaults.
 
 - Install Deno 2.3+ from https://docs.deno.com/runtime/getting_started/installation/
 - Or install a supported **security-patched Node.js release** from https://nodejs.org/en/download:
-  - **22.x:** `22.23.4` or newer within 22.x
-  - **24.x:** `24.22.1` or newer within 24.x (**recommended Node LTS fallback**)
-  - **26.x:** `26.12.1` or newer within 26.x
-- Security advisory: https://nodejs.org/en/blog/vulnerability/october-2026-security-releases (October 21, 2026). These are minimum patched versions **as of this advisory**; keep Node and Deno updated for future advisories. Do not assume an unreviewed newer Node major is permitted until LinkScribe's allowlist has been updated.
+  - **22.x:** `22.24.0` or newer within 22.x
+  - **24.x:** `24.24.0` or newer within 24.x (**recommended Node LTS fallback**)
+  - **26.x:** `26.15.1` or newer within 26.x
+- Security advisories: https://nodejs.org/en/blog/vulnerability/december-2026-security-releases (December 9, 2026) and https://nodejs.org/en/blog/vulnerability/december-2026-json-parse-vulnerability (Node 26 fix released December 17, 2026). These are minimum patched versions **as of these advisories**; keep Node and Deno updated for future advisories. Do not assume an unreviewed newer Node major is permitted until LinkScribe's allowlist has been updated.
 - Keep `yt-dlp[default]` updated with `./.venv/bin/python -m pip install -U 'yt-dlp[default]'`. The `[default]` extra installs matched EJS scripts.
 - YouTube can block some videos, age-gated content, private links, or automated downloads despite valid setup. Do not bypass restrictions; upload an authorized recording instead.
 

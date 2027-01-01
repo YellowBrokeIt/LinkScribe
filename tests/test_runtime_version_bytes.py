@@ -35,8 +35,8 @@ def test_actual_version_output(tmp_path, name, stdout, stderr, code, expected):
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX executable fixtures")
 @pytest.mark.parametrize("deno,node,chosen", [
-    (b"deno 2.3.0\n", b"v24.22.1\n", "deno"),
-    (b"deno 2.2.9\n", b"v24.22.1\n", "node"),
+    (b"deno 2.3.0\n", b"v24.24.0\n", "deno"),
+    (b"deno 2.2.9\n", b"v24.24.0\n", "node"),
     (b"deno 2.2.9\n", b"v24.22.0\n", None),
     (b"deno 2.2.9\n", b"v25.99.99\n", None),
 ])

@@ -384,27 +384,27 @@ def test_runtime_prefers_supported_deno_and_falls_back_to_supported_node(monkeyp
         monkeypatch.setattr(runtime_check, "_bounded_version_stdout",
                             lambda executable: version_map[Path(executable).name].encode("ascii"))
 
-    installed(deno="deno 2.4.0\nv8 12.0\n",node="v24.22.1\n")
+    installed(deno="deno 2.4.0\nv8 12.0\n",node="v24.24.0\n")
     assert runtime_check.runtime_details()["runtime"] == "deno"
     assert runtime_check.yt_dlp_js_options() == {"js_runtimes": {"deno": {"path": runtime_check.os.path.realpath("/usr/bin/deno")}}}
-    installed(deno="deno 2.2.9\n",node="v22.23.4\n")
+    installed(deno="deno 2.2.9\n",node="v22.24.0\n")
     assert runtime_check.runtime_details()["runtime"] == "node"
     assert runtime_check.yt_dlp_js_options() == {"js_runtimes":{"node":{"path": runtime_check.os.path.realpath("/usr/bin/node")}}}
     installed(deno="deno 2.1.0\n",node="v20.0.0\n")
     assert runtime_check.runtime_details()["supported"] is False
     assert runtime_check.yt_dlp_js_options() == {"js_runtimes": {}}
-    installed(node="v26.12.1\n")
+    installed(node="v26.15.1\n")
     assert runtime_check.runtime_details()["runtime"] == "node"
     installed(deno="deno 2.3.0\n")
     assert runtime_check.runtime_details()["runtime"] == "deno"
 
 
-def test_node_october_2026_patched_release_floors(monkeypatch):
+def test_node_december_2026_patched_release_floors(monkeypatch):
     import runtime_check
     cases = [
-        ((22, 23, 3), False), ((22, 23, 4), True), ((22, 24, 0), True),
-        ((24, 22, 0), False), ((24, 22, 1), True), ((24, 23, 0), True),
-        ((26, 12, 0), False), ((26, 12, 1), True), ((26, 13, 0), True),
+        ((22, 23, 3), False), ((22, 23, 4), False), ((22, 24, 0), True),
+        ((24, 22, 0), False), ((24, 22, 1), False), ((24, 23, 0), False), ((24, 24, 0), True),
+        ((26, 12, 0), False), ((26, 12, 1), False), ((26, 13, 0), False), ((26, 15, 0), False), ((26, 15, 1), True),
         ((20, 99, 99), False), ((23, 99, 99), False), ((25, 99, 99), False),
         ((27, 0, 0), False), ((28, 0, 0), False),
     ]
@@ -417,7 +417,7 @@ def test_node_october_2026_patched_release_floors(monkeypatch):
                         lambda executable: versions[Path(executable).name].encode("ascii"))
     assert runtime_check.runtime_details()["runtime"] is None
     assert runtime_check.yt_dlp_js_options() == {"js_runtimes": {}}
-    versions["node"] = "v24.22.1\n"
+    versions["node"] = "v24.24.0\n"
     assert runtime_check.runtime_details()["runtime"] == "node"
     assert runtime_check.yt_dlp_js_options() == {"js_runtimes": {"node": {"path": runtime_check.os.path.realpath("/usr/bin/node")}}}
     versions["deno"] = "deno 2.3.0\n"

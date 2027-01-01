@@ -10,7 +10,7 @@ import runtime_check as runtime
 @pytest.mark.skipif(os.name == "nt", reason="POSIX symlink and executable fixtures")
 @pytest.mark.parametrize("name,good,bad", [
     ("deno", "deno 2.3.0", "deno 2.2.9"),
-    ("node", "v24.22.1", "v24.22.0"),
+    ("node", "v24.24.0", "v24.22.0"),
 ])
 @pytest.mark.parametrize("directory_alias", [False, True])
 def test_retargeted_runtime_alias_cannot_change_checked_binary(monkeypatch, tmp_path, name, good, bad, directory_alias):

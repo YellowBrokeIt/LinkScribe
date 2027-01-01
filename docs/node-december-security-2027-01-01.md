@@ -1,0 +1,13 @@
+# December 2026 Node runtime security floor — 2027-01-01
+
+## Basis
+Read release-gate table and latest cross-window timing evidence. Verified cumulative parent `afb80dd3f300469b72cba733a21a57c497e27da3` (217 ahead, zero behind draft PR #2 head c7d4f84478a0a70a7ed22924048cf0a30544b9f7). The previous runtime floor still used October 21, 2026 releases, including 26.12.1. The upstream [December 9 security advisory](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases) lists patched 22.24.0, 24.24.0 and 26.15.0. A separate [critical JSON.parse vulnerability advisory](https://nodejs.org/en/blog/vulnerability/december-2026-json-parse-vulnerability) confirms 26.15.1 (released December 17) is needed for 26.x, with 22/24 unaffected by that particular issue.
+
+## Change
+Raise the existing checked Node fallback floors to 22.24.0, 24.24.0 and 26.15.1. Keep Deno >=2.3 preference, exact checked executable dispatch, rejected-default behavior, and unreviewed-major rejection. Update current README, diagnostics advisory links, live-source workflow Node version, and selected test fixtures for the new threshold. Do not infer the upstream vulnerabilities are exploitable in this particular app. Historical records are unchanged.
+
+## Verification
+Reconstructed complete parent runtime_check.py with exact blob 541f905b94e6a00401a47ed8da7f1df51815cb4e. Actual local Linux Python 3.13.5 / pytest with real subprocess version fixtures. New tests: parent 14/24 passed (10 failures), candidate 24/24 passed in 0.21 seconds (elapsed 5.46 seconds, peak RSS 129248 KiB). Command: python -m pytest -q tests/test_runtime_december_security.py --tb=short. Candidate tested source blob 575c75a6c7124fe450438e8a6ba14f12cd846f2f and test blob 9803a4f7dcedef47fd93d2401589bcfb39b8f3f0. Real installed Node 22.16.0 was correctly rejected; Deno not installed. These are selection tests, not exploitation tests or live link acquisition. Updated legacy test fixtures and workflow have not been executed in full integration.
+
+## Qualification blockers
+Node distribution host DNS lookup failed locally, and pip download of faster-whisper 1.2.1 returned no matching distribution (official PyPI lists the wheel). User source archive not returned by file search in this run. Hosted job 159155250522 logs again returned HTTP404 BlobNotFound. No expensive duplicate hosted run dispatched. Full application, actual current Node/Deno provider acquisition, real model inference, bilingual meaning, native Windows/macOS and packaged resource qualification remain open. Older Node-only systems must update or use an admitted Deno; this is intentional preservation of the existing security policy, not removal of a supported provider. Version stays 0.3.0; no gate weakened or closed.

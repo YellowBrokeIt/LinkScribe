@@ -1,9 +1,10 @@
 """Choose a supported JavaScript runtime for yt-dlp.
 
 Deno >=2.3 is the preferred runtime. Node.js is an explicit fallback only
-when its release line has the October 21, 2026 security fixes (or newer).
+when its release line has the December 2026 security fixes (or newer).
 Unknown or end-of-life Node release lines are rejected rather than guessed safe.
-See https://nodejs.org/en/blog/vulnerability/october-2026-security-releases
+See https://nodejs.org/en/blog/vulnerability/december-2026-security-releases
+and https://nodejs.org/en/blog/vulnerability/december-2026-json-parse-vulnerability
 """
 from __future__ import annotations
 
@@ -19,12 +20,13 @@ from typing import Any
 # Minimum *security-patched* versions for the supported release lines.
 # Update this mapping when new Node.js major lines are formally supported.
 MINIMUM_PATCHED_NODE: dict[int, tuple[int, int, int]] = {
-    22: (22, 23, 4),
-    24: (24, 22, 1),
-    26: (26, 12, 1),
+    22: (22, 24, 0),
+    24: (24, 24, 0),
+    26: (26, 15, 1),  # December 17 critical JSON.parse fix
 }
 MINIMUM_DENO = (2, 3, 0)
-NODE_ADVISORY = "https://nodejs.org/en/blog/vulnerability/october-2026-security-releases"
+NODE_ADVISORY = "https://nodejs.org/en/blog/vulnerability/december-2026-security-releases"
+NODE_26_ADVISORY = "https://nodejs.org/en/blog/vulnerability/december-2026-json-parse-vulnerability"
 
 
 MAX_VERSION_OUTPUT = 64 * 1024
@@ -151,7 +153,7 @@ def _runtime_selection() -> tuple[dict[str, Any], str | None]:
     requirements = ", ".join(f"Node.js {'.'.join(map(str, v))}+ ({major}.x)" for major, v in MINIMUM_PATCHED_NODE.items())
     return {"runtime": None, "version": None, "supported": False,
             "note": f"Install Deno 2.3+ (recommended) or a security-patched Node.js: {requirements}. "
-                    f"See {NODE_ADVISORY}",
+                    f"See {NODE_ADVISORY} and {NODE_26_ADVISORY}",
             "detected": detected}, None
 
 
