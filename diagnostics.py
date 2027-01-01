@@ -16,6 +16,12 @@ from enhancements import (EnhancementError, local_ollama_json, ollama_settings,
                           speaker_backend, speaker_cache_dir, translation_backend, translation_profile)
 
 
+# The recognizer and all of Faster Whisper's declared runtime dependencies.
+# File discovery is not a native import, model or inference verification.
+CORE_SPEECH_MODULES = ("faster_whisper", "av", "ctranslate2", "onnxruntime",
+                       "tokenizers", "huggingface_hub", "tqdm")
+
+
 def _module_available(name: str) -> bool:
     """Check discoverable package files, not successful imports or inference."""
     try:
@@ -93,11 +99,12 @@ def _speaker_cache_files_present(cache: Path) -> bool:
 
 def report() -> dict[str, Any]:
     libraries = {name: _module_available(name)
-                 for name in ("fastapi", "uvicorn", "faster_whisper", "av", "yt_dlp",
-                              "youtube_transcript_api", "ctranslate2", "sentencepiece", "curl_cffi")}
+                 for name in ("fastapi", "uvicorn", *CORE_SPEECH_MODULES, "yt_dlp",
+                              "youtube_transcript_api", "sentencepiece", "curl_cffi")}
+    missing_core_speech = [name for name in CORE_SPEECH_MODULES if not libraries[name]]
     # pyannote.core alone cannot run the optional audio diarization pipeline.
     libraries["pyannote"] = _module_available("pyannote.audio")
-    for name in ("speechbrain", "torch", "torchaudio", "scipy", "onnxruntime"):
+    for name in ("speechbrain", "torch", "torchaudio", "scipy"):
         libraries[name] = _module_available(name)
     ffmpeg = shutil.which("ffmpeg") is not None
     js = runtime_details()
@@ -164,8 +171,8 @@ def report() -> dict[str, Any]:
         speaker_details["backend"] = backend
         if backend == "speechbrain":
             from diarization import MODEL_ID, MODEL_REVISION
-            needed = ("speechbrain", "torch", "torchaudio", "scipy", "faster_whisper", "ctranslate2", "onnxruntime", "av")
-            dependencies_ready = all(libraries[name] for name in needed)
+            needed = ("speechbrain", "torch", "torchaudio", "scipy")
+            dependencies_ready = not missing_core_speech and all(libraries[name] for name in needed)
             speaker_details.update({"dependencies_available": dependencies_ready, "token_required": False,
                                     "model": MODEL_ID, "revision": MODEL_REVISION})
             try:
@@ -180,15 +187,16 @@ def report() -> dict[str, Any]:
             else:
                 speaker_ready = dependencies_ready
         else:
-            dependencies_ready = libraries["pyannote"] and ffmpeg
+            dependencies_ready = not missing_core_speech and libraries["pyannote"] and ffmpeg
             speaker_ready = dependencies_ready and bool(os.getenv("HF_TOKEN", "").strip())
             speaker_details.update({"dependencies_available": dependencies_ready, "token_required": True,
                                     "model": "pyannote/speaker-diarization-community-1", "revision": None})
     except EnhancementError as exc:
         speaker_details["error"] = str(exc)
     warnings: list[str] = []
-    if not all(libraries[name] for name in ("faster_whisper", "av", "ctranslate2")):
-        warnings.append("Install the core speech packages from requirements.txt.")
+    if missing_core_speech:
+        warnings.append("Install the core speech packages from requirements.txt. Missing modules: "
+                        + ", ".join(missing_core_speech) + ".")
     if not libraries["yt_dlp"]:
         warnings.append("The video downloader is missing. Install requirements.txt for link audio transcription.")
     if not libraries["youtube_transcript_api"]:
