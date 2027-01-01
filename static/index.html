@@ -312,6 +312,7 @@
  const views = {link:$("view-link"),upload:$("view-upload"),batch:$("view-batch"),library:$("view-library")};
  const form=$("job-form");
  let tab="link", currentJob=null, currentBatch=null, resultJob=null, editing=null, editorPage=0, editorDirty=false;
+ let editorSourceFingerprint=null;
  const submissionStorageKey="linkscribe.submission.v1";
  function validSubmissionId(id){return typeof id==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(id);}
  function validSubmissionKey(key){return typeof key==="string"&&/^[a-f0-9]{32}$/.test(key);}
@@ -550,6 +551,16 @@
        addDownload(nav,root,`translation_${lang}_${fmt}`,`↓ ${lang==="en"?"English":"Greek"} ${fmt.toUpperCase()}`,record.sourceFingerprint);
      }
    }
+ }
+ function verifyEditorSourceFingerprint(saved,expected){
+   const fingerprint=saved.source_fingerprint??expected??null;
+   if(fingerprint!==null&&(typeof fingerprint!=="string"||!/^[a-f0-9]{64}$/.test(fingerprint))||
+      expected!=null&&fingerprint!==expected)
+     throw Error("Saved source identity could not be confirmed. Open the library independently to inspect it.");
+   return fingerprint;
+ }
+ function renderEditorDownloads(id,record){
+   renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{...record,sourceFingerprint:editorSourceFingerprint});
  }
  function addButton(target,title,handler){const button=document.createElement("button");button.className="copy";button.type="button";button.textContent=title;button.addEventListener("click",handler);target.appendChild(button);return button;}
  // The advisory is saved as text in older and current library records. Only
@@ -1396,7 +1407,8 @@
        $("editor-message").textContent="Newer edits were kept. Save or discard them before opening another transcript.";
        return;
      }
-     editing=saved;rememberEditorSource(saved);editorRevision=0;
+     const selectedFingerprint=verifyEditorSourceFingerprint(saved,sourceFingerprint);
+     editing=saved;editorSourceFingerprint=selectedFingerprint;rememberEditorSource(saved);editorRevision=0;
      const reviewBound=!reviewRegion||hasAudioReviewRegion(saved.processing_metadata?.warnings,reviewRegion);
      const chapterBound=chapterStart===null||(saved.segments[sourceIndex]?.start===chapterStart&&
        (!chapterRef||chapterStillAvailable(saved,sourceIndex,chapterRef)));
@@ -1409,7 +1421,7 @@
        !highlightBound?"The saved source or highlights changed; the requested highlight is no longer available.":
        chapterBound?"":"The saved source or summary changed; the requested chapter could not be located.";
      $("editor").hidden=false;
-     renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{summary:Object.keys(editing.summary||{}).length>0,translation:Object.keys(editing.translations||{}),highlights:!!editing.highlights});
+     renderEditorDownloads(id,{summary:Object.keys(editing.summary||{}).length>0,translation:Object.keys(editing.translations||{}),highlights:!!editing.highlights});
      renderEditorWarnings(saved);
      renderEditorSummary(saved);
      renderEditorHighlights(saved);
@@ -1488,7 +1500,7 @@
      }else{
        editing=saved;rememberEditorSource(saved);$("edit-title").value=editing.title;showEditorPage();
      }
-     renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{summary:Object.keys(saved.summary||{}).length>0,translation:Object.keys(saved.translations||{}),highlights:!!saved.highlights});
+     renderEditorDownloads(id,{summary:Object.keys(saved.summary||{}).length>0,translation:Object.keys(saved.translations||{}),highlights:!!saved.highlights});
      renderEditorWarnings(saved);
      renderEditorSummary(saved);
      renderEditorHighlights(saved);
@@ -1530,7 +1542,7 @@
          editing=saved;rememberEditorSource(saved);$("edit-title").value=editing.title;showEditorPage();
          $("editor-message").textContent="Local output saved. Check it against the original transcript.";
        }
-       renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{summary:Object.keys(saved.summary||{}).length>0,translation:Object.keys(saved.translations||{}),highlights:!!saved.highlights});
+       renderEditorDownloads(id,{summary:Object.keys(saved.summary||{}).length>0,translation:Object.keys(saved.translations||{}),highlights:!!saved.highlights});
        renderEditorWarnings(saved);
        renderEditorSummary(saved);
        renderEditorHighlights(saved);
@@ -1545,7 +1557,7 @@
    // Once the server acknowledges a write, a failed read is not a failed save.
    // Retry only that read before submitting any newer edits against its revision.
    const retry=editorNeedsSavedRefresh();
-   let operation=retry?editorLastSave:{id:editing.id,session:editorSession,revision:editorRevision,expected:editing.updated_at};
+   let operation=retry?editorLastSave:{id:editing.id,session:editorSession,revision:editorRevision,expected:editing.updated_at,fingerprint:editorSourceFingerprint};
    let body;
    if(!retry){
      const validation=editorValidationMessage();
@@ -1572,7 +1584,7 @@
        // fields and the expected revision intact for read-only recovery.
        if(operation.receipt.source_changed&&editing?.id===id&&editing.updated_at===expected){
          editing.translations={};editing.summary=null;editing.highlights=null;
-         renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{});
+         renderEditorDownloads(id,{});
          renderEditorTranslations();renderEditorSummary(editing);
          renderHighlights($("editor-highlights-result"),null,[],()=>{});
          updateEditorGenerationControls();
@@ -1587,8 +1599,9 @@
        }
      }
      const receipt=operation.receipt;
-     const saved=await readStatus(`/api/library/${encodeURIComponent(id)}`);
+     const saved=await readStatus(`/api/library/${encodeURIComponent(id)}`+sourceQuery(operation.fingerprint));
      verifySavedRecord(saved,id);
+     verifyEditorSourceFingerprint(saved,operation.fingerprint);
      if(!Number.isFinite(saved.updated_at)||saved.updated_at<receipt.updated_at)
        throw Error("The saved version has not arrived yet.");
      operation.pending=false;
@@ -1625,7 +1638,7 @@
          })};
        $("edit-title").value=editing.title;showEditorPage();
      }
-     renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{summary:Object.keys(saved.summary||{}).length>0,translation:Object.keys(saved.translations||{}),highlights:!!saved.highlights});
+     renderEditorDownloads(id,{summary:Object.keys(saved.summary||{}).length>0,translation:Object.keys(saved.translations||{}),highlights:!!saved.highlights});
      renderEditorWarnings(saved);
      renderEditorSummary(saved);
      renderEditorHighlights(saved);
@@ -1644,7 +1657,7 @@
        // Do not display invalidated derived outputs while the read is pending.
        if(operation.receipt.source_changed){
          editing.translations={};editing.summary=null;editing.highlights=null;
-         renderDownloads($("editor-downloads"),`/api/library/${encodeURIComponent(id)}`,{});
+         renderEditorDownloads(id,{});
          renderEditorTranslations();renderEditorSummary(editing);
          renderHighlights($("editor-highlights-result"),null,[],()=>{});
        }

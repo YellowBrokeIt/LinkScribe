@@ -2843,7 +2843,7 @@ def get_library_item(item_id: str, source_fingerprint: str | None = None):
     record=library.get(item_id)
     if not record: raise HTTPException(404,"Transcript not found.")
     _check_source_fingerprint(record, source_fingerprint)
-    return record
+    return {**record, "source_fingerprint": _source_fingerprint(record["source"])}
 
 
 @app.put("/api/library/{item_id}")
