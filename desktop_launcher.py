@@ -248,6 +248,11 @@ def _ensure_server_locked(root: Path, *, port: int, startup_timeout: float,
             if remaining <= 0:
                 break
             if healthy:
+                # The health call can outlive our child. Another instance may
+                # have won the port race; do not claim its response as proof
+                # that the process we started is still running.
+                if process.poll() is not None:
+                    raise LauncherError(f"LinkScribe exited with code {process.returncode}; see {log_hint}.")
                 ready = True
                 return process
             time.sleep(min(0.25, remaining))
