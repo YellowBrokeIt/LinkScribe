@@ -226,6 +226,16 @@ def _depends_on_previous(segments, first: int, last: int) -> bool:
     remaining_count |= (len(beginning) >= 2
                         and beginning[0] in _BARE_REMAINING_OPENINGS
                         and (beginning[1] in _COUNT_WORDS or beginning[1].isdecimal()))
+    # Multiword conditional openings qualify the preceding claim, including
+    # when known caption cues or a source cue boundary precede the condition.
+    conditional_phrases = (
+        ("as", "long", "as"), ("so", "long", "as"),
+        ("on", "condition", "that"), ("on", "the", "condition", "that"),
+        ("subject", "to"), ("με", "την", "προυποθεση"),
+        ("υπο", "την", "προυποθεση"), ("αρκει", "να"),
+    )
+    explicit_condition = any(tuple(beginning[:len(phrase)]) == phrase
+                             for phrase in conditional_phrases)
     # Explicit self-corrections are dependencies too, even when the verb is
     # inflected or the opening is split across adjacent source cues. Keep
     # this narrow: ordinary document editing is not a discourse correction.
@@ -245,7 +255,7 @@ def _depends_on_previous(segments, first: int, last: int) -> bool:
         r"\s*(?:διορθωνω|διορθωνουμε|(?:να|ας)\s+διορθωσ(?:ω|ουμε)(?:\s+κατι)?)\s*:",
         first_opening or ""))
     return bool(beginning and (beginning[0] in _DEPENDENT_STARTS
-                               or remaining_count or explicit_correction
+                               or remaining_count or explicit_correction or explicit_condition
                                or any(word in _CORRECTION for word in beginning[:3])))
 
 
