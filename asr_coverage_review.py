@@ -149,11 +149,16 @@ def _all_review_regions(audio, segments):
         while k < len(merged) and merged[k][0] < b:
             c, d = merged[k]
             left, right = max(a, c), min(b, d)
-            # Short digital pauses can be inside an island. A cue entirely
-            # within such a pause is not evidence that any sound was covered.
-            # Retain the full overlap for every cue union containing sound.
-            if audio[left:right].any():
-                covered += right - left
+            # An island may contain digital pauses shorter than MIN_PAUSE.
+            # Count only intersections with sound-bearing frame slices: a
+            # few nonzero samples must not credit an entire internal pause.
+            # Keep full slice duration for sparse waveforms, not just their
+            # nonzero sample count. Stop as soon as the shared budget is met.
+            while left < right and covered <= TOLERANCE:
+                frame_end = min(right, (left//FRAME + 1)*FRAME)
+                if audio[left:frame_end].any():
+                    covered += frame_end - left
+                left = frame_end
             if covered > TOLERANCE:
                 break
             k += 1
