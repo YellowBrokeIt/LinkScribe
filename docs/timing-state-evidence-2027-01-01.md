@@ -1,0 +1,17 @@
+# Intermediate timing-state evidence admission — 2027-01-01
+
+## Basis
+Read the unchanged acceptance gates and the preceding timing-window evidence. Exact cumulative parent fcfb3c07e6badf2f2548b8661d1bec0b40c11dbf, 214 commits ahead and zero behind draft PR #2 head c7d4f84478a0a70a7ed22924048cf0a30544b9f7. Enumerated current January 1 review branches and verified the preceding review branch head. Recovered archive 149986a; reconstructed the preceding timing change and verified exact parent blob 634b875d315a71b2478ea25098a729362c8ef170. The retained faster-whisper get_end source documents selection of the last available word end, or last segment end if no words exist.
+
+## Reproduced defect and correction
+Even after the previous window-extent correction, a physically in-window numeric endpoint from wrong text, an inverted word interval, a word outside its segment, or a changed segment without any words could influence the next encoder window before the originating evidence was rejected by the final projection. Eight English/Greek regression cases demonstrate that later timing work was incorrectly reached.
+
+Move the sequential state update after token-boundary mapping, identify the segment supplying the actual upstream get_end state, and reuse the existing per-segment projection to require admitted word evidence. The no-word fallback must retain the original accepted interval. Check exact state agreement and retain the prior physical/window bounds. Rejected intermediate evidence stops optional timing before it can affect the next window; final-window failures remain localized. This is deliberately conservative: an invalid intermediate state can make optional alignment unavailable for the whole recording, but the original transcript and original timings remain available through the existing caller fallback. No fresh native inference or accuracy claim.
+
+## Local verification
+Python 3.13.5 Linux, actual NumPy arrays with constructed native interfaces and a retained native projection replay. Parent 6/14 passed, candidate 14/14; combined 64/64 passed in 0.74 s, elapsed 3.32 s, peak test-process RSS 137232 KiB (134.0 MiB).
+Command: python -m pytest -q tests/test_timing_state_evidence.py tests/test_timing_word_container_admission.py tests/test_timing_word_record_shape.py tests/test_timing_conflict_frontier.py --tb=short
+Candidate source blob 7109432a348d07b7dd01f90e8db30212754f1017; new test blob 57956405f0b165018fe74a0cfc7a5b5c3fe15ac8. Three retained test files matched current repository blobs cbde78859091d82deb9b526d7fd6d887d42bec2f, 0630a7d55e243f9fce2c1ccf2f0ff639cb16731c and 80fcc7e4c722c1d4a2cf51c3d977f4b5634077c3. The last checkpoint's separate multi-window extent test was not included in this local run. Full multi-segment native timing integration remains unqualified.
+
+## Remaining qualification
+Git HTTPS still fails DNS resolution. Explicit official PyPI download with no retries returned no matching distribution for faster-whisper==1.2.1; the package does exist on public PyPI (https://pypi.org/project/faster-whisper/1.2.1/). Native packages faster_whisper, av, onnxruntime, ctranslate2 and tokenizers are absent. Actual hosted log retrieval for job 159155250522 returned HTTP 404 BlobNotFound on this run. No redundant costly hosted run dispatched. Full current application, native inference, bilingual meaning, provider access, native Windows/macOS and release resource/installation qualification remain open. No v1.0 gate closed or weakened. Version stays 0.3.0.

@@ -316,21 +316,6 @@ def align_fixed_segments(engine, audio, language: str, baseline, raw_segments,
                                         prepend, append, state)
         _require(adapter.model.calls == 1 and adapter.alignment is not None and
                  len(adapter.alignment) == 1, "Missing fixed-text native alignment")
-        # Follow generate_segments' get_end state update on the adjusted copies;
-        # do not use add_word_timestamps' different return or modify recognition seek.
-        # No subsequent window consumes the final state. Let projection
-        # reject a bad final interval locally instead of discarding earlier
-        # valid words merely because the unused state exceeds the recording.
-        if window_index + 1 < len(groups):
-            next_state = get_end(group)
-            if next_state is not None:
-                # A globally valid timestamp can still be outside this
-                # encoder window. Never feed rejected timing evidence into
-                # the next window's duration/first-word adjustments.
-                _require(_finite(next_state) and 0 <= next_state <= duration and
-                         window_start - 1e-9 <= next_state <= window_end + 1e-9,
-                         "Invalid native timing state")
-                state = float(next_state)
         words = [word for word in adapter.alignment[0] if word["word"]]
         _require([token for word in words for token in word["tokens"]] == window["tokens"],
                  "Timing postprocessor lost or reordered a source token")
@@ -341,6 +326,37 @@ def align_fixed_segments(engine, audio, language: str, baseline, raw_segments,
         for index, (start, end) in zip(window["indices"], window["spans"]):
             mapping[index] = start in boundaries and end in boundaries
             windows[index] = (window_start, window_end)
+        # Follow the pinned get_end contract, but only propagate state from
+        # evidence that passes the same local admission as the final projection.
+        # A final-window state is unused and can still fall back locally.
+        if window_index + 1 < len(groups):
+            owner = None
+            for index in reversed(window["indices"]):
+                entries = adjusted[index].get("words")
+                _require(isinstance(entries, (list, tuple)), "Invalid native timing state")
+                if entries:
+                    owner = index
+                    break
+            if owner is None:
+                # Upstream falls back to the last segment end if no words exist.
+                # Only the already accepted original interval is trustworthy.
+                index = window["indices"][-1]
+                _require((adjusted[index]["start"], adjusted[index]["end"]) ==
+                         (baseline[index]["start"], baseline[index]["end"]),
+                         "Invalid native timing state")
+                expected = baseline[index]["end"]
+            else:
+                local = project_segments([baseline[owner]], [raw_segments[owner]],
+                                         [adjusted[owner]], [mapping[owner]],
+                                         [windows[owner]], duration, bound).segments[0]
+                _require(bool(local["_words"]), "Invalid native timing state")
+                expected = local["_words"][-1]["end"]
+            next_state = get_end(group)
+            _require(_finite(next_state) and next_state == expected and
+                     0 <= next_state <= duration and
+                     window_start - 1e-9 <= next_state <= window_end + 1e-9,
+                     "Invalid native timing state")
+            state = float(next_state)
         # Do not retain native tensors/path lists across windows or in the result.
         del adapter, encoded, padded, fragment, words
     del features
