@@ -64,6 +64,12 @@ def _leading_marker_end(normalized: str) -> int:
         if match is None:
             break
         position = match.end()
+        # Caption renderers may insert sentence punctuation or dashes between
+        # known cues. Skip only these separators, never unknown bracketed
+        # content, letters or numbers. The original source is not modified.
+        while position < len(normalized) and (normalized[position].isspace()
+                or normalized[position] in ".,;:!?·…–—-"):
+            position += 1
     return position
 
 
