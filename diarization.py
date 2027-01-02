@@ -409,6 +409,15 @@ def _model_inventory(cache_dir: Path):
     return inventory
 
 
+def _open_model_file(path: Path):
+    # A regular cache entry can be replaced by a FIFO after inventory. A
+    # blocking open would hang the only inference worker before fstat can
+    # reject it. Nonblocking open does not change ordinary regular-file reads.
+    if hasattr(os, "O_NONBLOCK"):
+        return open(path, "rb", opener=lambda name, flags: os.open(name, flags | os.O_NONBLOCK))
+    return path.open("rb")
+
+
 def _model_fingerprints(cache_dir: Path) -> dict[str, str]:
     """Hash a stable cache inventory without allocating a model-sized buffer."""
     fingerprints = {}
@@ -416,8 +425,9 @@ def _model_fingerprints(cache_dir: Path) -> dict[str, str]:
         inventory = _model_inventory(cache_dir)
         for path, identity in inventory.items():
             digest = hashlib.sha256()
-            with path.open("rb") as source:
-                if _fingerprint_identity(os.fstat(source.fileno())) != identity:
+            with _open_model_file(path) as source:
+                info = os.fstat(source.fileno())
+                if not stat.S_ISREG(info.st_mode) or _fingerprint_identity(info) != identity:
                     raise OSError("Model file changed before hashing")
                 remaining = identity[2]
                 while remaining:

@@ -14,6 +14,7 @@ def test_cache_change_during_fingerprinting_is_rejected(monkeypatch, tmp_path, c
     first.write_bytes(b'a' * (2 * 1024 * 1024 + 19))
     second.write_bytes(b'config: original\n')
     original_open = Path.open
+    original_model_open = speaker._open_model_file
     mutated = False
     observed = []
 
@@ -56,13 +57,13 @@ def test_cache_change_during_fingerprinting_is_rejected(monkeypatch, tmp_path, c
                         out.write(b'extra')
             return result
 
-    def wrapped(path, *args, **kwargs):
-        source = original_open(path, *args, **kwargs)
-        if path in (first, second) and args == ('rb',):
+    def wrapped(path):
+        source = original_model_open(path)
+        if path in (first, second):
             return Reader(source, path)
         return source
 
-    monkeypatch.setattr(Path, 'open', wrapped)
+    monkeypatch.setattr(speaker, '_open_model_file', wrapped)
     with pytest.raises(speaker.DiarizationError, match='cached speaker model files'):
         speaker._model_fingerprints(tmp_path)
     assert mutated and observed
