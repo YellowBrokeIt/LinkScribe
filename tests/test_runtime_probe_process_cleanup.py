@@ -69,3 +69,33 @@ def test_probe_output_and_exit_contract(tmp_path, body, expected):
     started = time.monotonic()
     assert _version_output('deno', executable(tmp_path, body)) == expected
     assert time.monotonic() - started < 7
+
+
+@pytest.mark.parametrize('action, expected', [
+    ('print("deno 2.3.0"); raise SystemExit(1)', None),
+    ('print("not a version")', None),
+    ('print("deno 2.3.0")', (2, 3, 0)),
+    ('print("deno 2.3.0", flush=True); os.close(1); time.sleep(.15)', (2, 3, 0)),
+])
+def test_probe_cleans_child_without_inherited_stdout(tmp_path, action, expected):
+    pidfile = tmp_path / 'child.pid'
+    script = executable(tmp_path, 'import os, subprocess, sys, time\n'
+                        'child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], '
+                        'stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n'
+                        f'with open({str(pidfile)!r}, "w") as stream: stream.write(str(child.pid))\n'
+                        + action + '\n')
+    try:
+        assert _version_output('deno', script) == expected
+        pid = int(pidfile.read_text())
+        deadline = time.monotonic() + 1
+        while running(pid) and time.monotonic() < deadline:
+            time.sleep(.02)
+        assert not running(pid), 'probe left a live child after stdout closed'
+    finally:
+        if pidfile.exists():
+            pid = int(pidfile.read_text())
+            if running(pid):
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass

@@ -58,8 +58,24 @@ def _bounded_version_stdout(executable: str) -> bytes | None:
                     except BlockingIOError:
                         continue
                     if not chunk:
-                        status = process.wait(timeout=max(0, deadline - time.monotonic()))
-                        waited = True
+                        if hasattr(os, "waitid") and hasattr(os, "WNOWAIT"):
+                            # Observe exit without reaping: children that redirected
+                            # stdout can still be alive after the pipe reaches EOF.
+                            # Keep the leader PID reserved until group cleanup.
+                            while True:
+                                result = os.waitid(os.P_PID, process.pid,
+                                                   os.WEXITED | os.WNOHANG | os.WNOWAIT)
+                                if result is not None:
+                                    status = (result.si_status if result.si_code == os.CLD_EXITED
+                                              else -1)
+                                    break
+                                remaining = deadline - time.monotonic()
+                                if remaining <= 0:
+                                    return None
+                                time.sleep(min(.01, remaining))
+                        else:
+                            status = process.wait(timeout=max(0, deadline - time.monotonic()))
+                            waited = True
                         if status != 0:
                             return None
                         return bytes(output)
