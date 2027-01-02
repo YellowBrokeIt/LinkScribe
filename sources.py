@@ -35,7 +35,8 @@ def parse_source(raw: str) -> Source:
         raise ValueError("Enter one valid video link (2048 characters or fewer).")
     # Apply the same single DNS root-dot rule to explicitly allowed
     # scheme-less hosts as to links that already include a scheme.
-    if raw.partition("/")[0].lower().removesuffix(".") in {
+    authority = raw.partition("/")[0]
+    if authority.isascii() and authority.lower().removesuffix(".") in {
         "youtu.be", "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com",
         "www.youtube-nocookie.com", "vimeo.com", "www.vimeo.com", "player.vimeo.com",
         "dailymotion.com", "www.dailymotion.com", "dai.ly",
@@ -43,7 +44,10 @@ def parse_source(raw: str) -> Source:
         raw = "https://" + raw
     try:
         url = urlsplit(raw)
-        if (url.scheme not in {"https", "http"} or not url.hostname
+        # url.hostname already lowercases Unicode (e.g. Kelvin sign to k).
+        # Check the original authority before accepting an ASCII allowlist entry.
+        if (url.scheme not in {"https", "http"} or not url.netloc.isascii()
+                or not url.hostname
                 or url.username is not None or url.password is not None
                 or url.port is not None or url.netloc.endswith(":")
                 or url.fragment and len(url.fragment) > 1024):
