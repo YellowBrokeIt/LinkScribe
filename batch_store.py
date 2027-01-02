@@ -9,6 +9,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 import hashlib
 import json
+import math
 import sqlite3
 import time
 from typing import Any, Iterator
@@ -322,11 +323,12 @@ def mark_item(job_id: str, status: str, title: str = "", error: str = "", librar
 class DeletionConflict(ValueError):
     """The library and its durable journal could not be changed together."""
 
-    def __init__(self):
-        super().__init__("The library rejected the deletion. Saved records were not changed.")
+    def __init__(self, message="The library rejected the deletion. Saved records were not changed."):
+        super().__init__(message)
 
 
-def delete_library_record(identifier: str, *, expected_source_fingerprint: str | None = None) -> bool:
+def delete_library_record(identifier: str, *, expected_source_fingerprint: str | None = None,
+                          expected_updated_at: str | None = None) -> bool:
     """Delete a transcript and record its removal in the same transaction.
 
     The journal may still say 'working' if deletion happens just after the
@@ -352,10 +354,25 @@ def delete_library_record(identifier: str, *, expected_source_fingerprint: str |
         conn.set_authorizer(admit_delete_write)
         try:
             conn.execute("BEGIN IMMEDIATE")
-            saved = conn.execute("SELECT CAST(source AS BLOB) AS source, typeof(source) AS source_type "
+            saved = conn.execute(f"SELECT CAST(source AS BLOB) AS source, typeof(source) AS source_type, "
+                                 f"{library._timestamp_sql('updated_at')} AS updated_at "
                                  "FROM transcripts WHERE id=?", (identifier,)).fetchone()
             if saved is None:
                 return False
+            if expected_updated_at is not None:
+                # Bind the destructive action to the saved revision under the
+                # same write lock. An explicitly unavailable revision permits
+                # cleanup of damaged rows, but must not match a healthy row.
+                if expected_updated_at == "unavailable":
+                    matches = saved["updated_at"] is None
+                else:
+                    try:
+                        revision = float(expected_updated_at)
+                        matches = math.isfinite(revision) and revision >= 0 and revision == saved["updated_at"]
+                    except (TypeError, ValueError, OverflowError):
+                        matches = False
+                if not matches:
+                    raise DeletionConflict("The saved transcript changed. Reload it before deleting. Saved records were not changed.")
             # Compare the selected source inside the same write transaction as
             # deletion, before changing either the record or its journal.
             if expected_source_fingerprint is not None:

@@ -1,14 +1,14 @@
 // Run with node tests/test_delete_receipt_integrity.mjs
 import {readFileSync} from "node:fs";
-function make(html,reply,mode="normal",fingerprint=null){
+function make(html,reply,mode="normal",fingerprint=null,revision=123.456){
  const start=html.indexOf(html.includes(" const pendingLibraryDeletes=")?" const pendingLibraryDeletes=":' $("editor-delete").addEventListener');
  const end=html.indexOf(' $("recover-submission").addEventListener',start);
  if(start<0||end<0)throw Error("Missing production delete handler");
  const helperStart=html.indexOf(" function sourceQuery("),helperEnd=html.indexOf(" function addDownload(",helperStart);
  if(helperStart<0||helperEnd<0)throw Error("Missing source query helper");
- return new Function("reply","mode","editorSourceFingerprint",`
+ return new Function("reply","mode","editorSourceFingerprint","revision",`
    const nodes=new Map(),handlers={},calls=[],refreshes=[],statuses=[];
-   let editorSession=1,editing={id:"target",title:"Unsaved text"},editorDirty=true,resultJob={library_id:"target"};
+   let editorSession=1,editing={id:"target",title:"Unsaved text",updated_at:revision},editorDirty=true,resultJob={library_id:"target"};
    let libraryLoads=0,confirmations=0,release;
    const pending=new Promise(resolve=>{release=resolve;});
    function $(id){if(!nodes.has(id))nodes.set(id,{hidden:false,textContent:"Original "+id,value:"Unsaved text",replaceChildren(){this.textContent="";},addEventListener(e,fn){handlers[id]=fn;}});return nodes.get(id);}
@@ -28,7 +28,7 @@ function make(html,reply,mode="normal",fingerprint=null){
      return {id:editing?.id,title:editing?.title,dirty:editorDirty,result:resultJob?.library_id,hidden:$("results").hidden,
        message:$("editor-message").textContent,editorHidden:$("editor").hidden,libraryLoads,refreshes,statuses,calls,confirmations};
    }};
- `)(reply,mode,fingerprint);
+ `)(reply,mode,fingerprint,revision);
 }
 async function run(html){
  const results=[];
@@ -46,7 +46,7 @@ async function run(html){
  for(const [name,reply,kind] of cases){
    const x=await make(html,reply).run();
    const success=kind==="valid"||kind==="warning";
-   const pass=x.calls.length===1&&x.calls[0][0]==="DELETE"&&x.calls[0][1]==="/api/library/target"&&
+   const pass=x.calls.length===1&&x.calls[0][0]==="DELETE"&&x.calls[0][1]==="/api/library/target?expected_updated_at=123.456"&&
      (success?!x.id&&!x.result&&!x.dirty&&x.hidden&&x.editorHidden&&x.libraryLoads===1&&x.refreshes.join()==="target"&&
        (kind==="warning"?x.statuses.length===1&&x.statuses[0].detail===reply.cleanup_warning:x.statuses.length===0):
        x.id==="target"&&x.title==="Unsaved text"&&x.result==="target"&&x.dirty&&!x.hidden&&!x.editorHidden&&x.libraryLoads===0&&x.refreshes.length===0&&
@@ -65,12 +65,14 @@ async function run(html){
    results.push({name,pass,...x});
  }
  const fingerprint="a".repeat(64);
- for(const [name,reply,success] of [
-   ["bound successful deletion",{ok:true},true],
-   ["bound stale-source conflict",httpError("The library rejected the deletion. Saved records were not changed.",409),false]
+ for(const [name,reply,success,revision] of [
+   ["bound successful deletion",{ok:true},true,123.456],
+   ["bound stale-source conflict",httpError("The library rejected the deletion. Saved records were not changed.",409),false,123.456],
+   ["bound stale-revision conflict",httpError("The saved transcript changed. Reload it before deleting.",409),false,123.456],
+   ["bound unavailable revision",{ok:true},true,null]
  ]){
-   const x=await make(html,reply,"normal",fingerprint).run();
-   const pass=x.calls.length===1&&x.calls[0][1]==="/api/library/target?source_fingerprint="+fingerprint&&
+   const x=await make(html,reply,"normal",fingerprint,revision).run();
+   const pass=x.calls.length===1&&x.calls[0][1]==="/api/library/target?source_fingerprint="+fingerprint+"&expected_updated_at="+(revision===null?"unavailable":revision)&&
      (success?!x.id&&!x.result&&x.libraryLoads===1:x.id==="target"&&x.title==="Unsaved text"&&x.dirty&&
        x.result==="target"&&x.libraryLoads===0&&x.message.includes("Delete failed"));
    results.push({name,pass,...x});
