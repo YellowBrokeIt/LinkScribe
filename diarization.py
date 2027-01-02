@@ -167,6 +167,19 @@ def make_windows(regions, config: DiarizationConfig):
     return windows, short_regions
 
 
+@dataclass(frozen=True)
+class _BoundEncoder:
+    encoder: Any
+    cache_dir: Path
+    inventory: dict
+
+    def verify(self):
+        if _model_inventory(self.cache_dir) != self.inventory:
+            # Do not let a later request reuse an encoder tied to replaced files.
+            _encoder.cache_clear()
+            raise DiarizationError("Cached speaker model files changed after model loading; retry speaker analysis.")
+
+
 @lru_cache(maxsize=1)
 def _encoder(cache_dir: str):
     from speechbrain.inference.speaker import EncoderClassifier
@@ -174,11 +187,18 @@ def _encoder(cache_dir: str):
 
     root = Path(cache_dir)
     root.mkdir(parents=True, exist_ok=True)
-    return EncoderClassifier.from_hparams(
+    before = _model_inventory(root)
+    encoder = EncoderClassifier.from_hparams(
         source=MODEL_ID, savedir=str(root), run_opts={"device": "cpu"},
         local_strategy=LocalStrategy.COPY,
         fetch_config=FetchConfig(token=False, revision=MODEL_REVISION,
                                  huggingface_cache_dir=str(root / "hub")))
+    inventory = _model_inventory(root)
+    # First-use downloads may add files. Never bind a loaded model to a
+    # replacement of files that were already present during construction.
+    if any(inventory.get(path) != identity for path, identity in before.items()):
+        raise DiarizationError("Cached speaker model files changed during model loading; retry speaker analysis.")
+    return _BoundEncoder(encoder, root, inventory)
 
 
 def _embedding_rows(vectors, batch_size, expected_width=None):
@@ -199,7 +219,7 @@ def _embedding_rows(vectors, batch_size, expected_width=None):
     return vectors
 
 
-def embed_windows(audio, windows, config, cache_dir):
+def embed_windows(audio, windows, config, cache_dir, *, include_fingerprints=False):
     import numpy as np
     import torch
 
@@ -212,7 +232,12 @@ def embed_windows(audio, windows, config, cache_dir):
         # Apply the same thread budget before construction and restore it
         # even if model loading fails before the first inference batch.
         torch.set_num_threads(config.cpu_threads)
-        encoder = _encoder(str(cache_dir))
+        loaded = _encoder(str(cache_dir))
+        if include_fingerprints:
+            if not isinstance(loaded, _BoundEncoder):
+                raise DiarizationError("Speaker model cache identity is unavailable.")
+            loaded.verify()
+        encoder = loaded.encoder if isinstance(loaded, _BoundEncoder) else loaded
         with torch.inference_mode():
             for offset in range(0, len(windows), config.embedding_batch_size):
                 batch = windows[offset:offset + config.embedding_batch_size]
@@ -225,11 +250,16 @@ def embed_windows(audio, windows, config, cache_dir):
                 rows = _embedding_rows(vectors.detach().cpu().numpy(), len(batch),
                                        result[0].shape[1] if result else None)
                 result.append(rows)
+        if include_fingerprints:
+            loaded.verify()
+            fingerprints = _model_fingerprints(loaded.cache_dir)
+            loaded.verify()
     finally:
         torch.set_num_threads(previous_threads)
     embeddings = np.concatenate(result, axis=0)
     norms = np.linalg.norm(embeddings, axis=1)
-    return embeddings / norms[:, None]
+    normalized = embeddings / norms[:, None]
+    return (normalized, fingerprints) if include_fingerprints else normalized
 
 
 def cluster_windows(embeddings, config):
@@ -423,10 +453,14 @@ def diarize_audio(audio_path: str | Path, *, config: DiarizationConfig | None = 
             raise DiarizationError("Voice activity timestamps extend past the recording.")
         windows, short_regions = make_windows(regions, config)
         if windows:
-            embeddings = embed_windows(audio, windows, config, cache_dir)
+            embeddings, fingerprints = embed_windows(audio, windows, config, cache_dir,
+                                                      include_fingerprints=True)
             decisions, count = cluster_windows(embeddings, config)
         else:
             decisions, count = [], 0
+            # No encoder was loaded. Preserve the existing cache inventory
+            # report for silence and speech regions too short for inference.
+            fingerprints = _model_fingerprints(cache_dir)
         turns = make_turns(regions, windows, decisions)
     except DiarizationError:
         raise
@@ -449,7 +483,6 @@ def diarize_audio(audio_path: str | Path, *, config: DiarizationConfig | None = 
             versions[name] = importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError:
             versions[name] = None
-    fingerprints = _model_fingerprints(cache_dir)
     return {"schema_version": 1, "backend": "speechbrain-ecapa-silero-cpu", "speaker_count": count,
             "turns": turns, "warnings": warnings, "overlapping_speech_supported": False,
             "score_interpretation": "Cosine similarity and margin are heuristics, not calibrated probabilities.",
