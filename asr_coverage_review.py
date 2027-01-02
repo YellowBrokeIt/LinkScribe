@@ -245,6 +245,15 @@ def _repeat_review_regions(audio, segments, no_speech_scores):
             seen.add((a, b))
             end = max(end, b)
     finish()
+    # Native probability evidence is advisory only for a valid waveform.
+    # The repeat path also handles recordings shorter than the island scan
+    # minimum, and an empty island result does not prove finite PCM. Validate
+    # only when a repeat would be reported, in the same bounded scan blocks.
+    if hints:
+        block_size = SCAN_FRAMES * FRAME
+        for first in range(0, len(audio), block_size):
+            if not np.isfinite(audio[first:first + block_size]).all():
+                return []
     return hints
 
 
