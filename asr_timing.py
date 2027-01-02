@@ -291,8 +291,13 @@ def align_fixed_segments(engine, audio, language: str, baseline, raw_segments,
     # Full-array normalization must be identical to recognition, not recomputed
     # on individual cropped windows. The exhausted recognizer was released first.
     features = extractor(audio)
+    # Check every feature, including the final partial block, without a
+    # recording-sized temporary boolean matrix. Slices retain the original
+    # feature values and layout; no additional normalization is performed.
     _require(features.shape == (native.n_mels, len(audio) // hop + 1) and
-             bool(np.isfinite(features).all()), "Incomplete or invalid full frontend")
+             all(bool(np.isfinite(features[:, start:start + 4096]).all())
+                 for start in range(0, features.shape[1], 4096)),
+             "Incomplete or invalid full frontend")
     content_frames = features.shape[-1] - 1
     defaults = inspect.signature(native_class.transcribe).parameters
     prepend = defaults["prepend_punctuations"].default
