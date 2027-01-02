@@ -128,11 +128,24 @@ def _bounded_version_stdout(executable: str) -> bytes | None:
         process.wait()
 
 
+def _executable_identity(executable: str) -> tuple:
+    """Detect ordinary replacements/rewrites without reading the whole binary."""
+    def fingerprint(info):
+        # Do not include atime: executing the file can legitimately change it.
+        return (info.st_dev, info.st_ino, info.st_mode, info.st_size,
+                info.st_mtime_ns, info.st_ctime_ns)
+    return (fingerprint(os.lstat(executable)), fingerprint(os.stat(executable)))
+
+
 def _version_output(runtime: str, executable: str) -> tuple[int, int, int] | None:
     """Read a runtime's version without invoking a shell or arbitrary script."""
     try:
+        before = _executable_identity(executable)
         stdout = _bounded_version_stdout(executable)
-        if stdout is None:
+        # A concurrent runtime update may have replaced the probed binary.
+        # Do not use its old version to authorize the new path. This is a
+        # metadata check, not an atomic guarantee about later execution.
+        if stdout is None or before != _executable_identity(executable):
             return None
         # Version identifiers are ASCII. Unrelated localized stderr or later
         # stdout lines must not cause decoding of the valid first version line to fail.
