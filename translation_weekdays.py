@@ -162,7 +162,7 @@ def _range_reversed(original: str, translated: str, source: str, target: str) ->
 
 
 def _directed_clock_pair(text: str, language: str):
-    """Admit only distinct explicit HH:MM clocks in an already valid range.
+    """Admit distinct explicit H:MM or HH:MM clocks in an already valid range.
 
     This is a lexical binding check, not a time-zone or meridiem converter.
     Ambiguous, qualified, missing or different-format times are left to the
@@ -174,14 +174,18 @@ def _directed_clock_pair(text: str, language: str):
     text = unicodedata.normalize("NFC", text)
     first, second = [m for m in _WORD.finditer(text) if _fold(m.group()) in _FORMS[language]]
     prefix = r"\s+at\s+" if language == "en" else r"\s+στισ\s+"
-    clock = prefix + r"([01][0-9]|2[0-3]):([0-5][0-9])"
+    clock = prefix + r"([01]?[0-9]|2[0-3]):([0-5][0-9])"
     start = re.match(clock + r"\s+(?=" + (r"to|through|until|till" if language == "en" else
                      r"μεχρι|εωσ|ωσ") + r"\b)", _fold(text[first.end():second.start()]))
     end = re.match(clock + r"(?:\s*[.!?;…]?\s*$|\s*[,.;!?·…]+\s+(?=[^\W\d_]))",
                    _fold(text[second.end():]))
-    if start is None or end is None or start.groups() == end.groups():
+    if start is None or end is None:
         return None
-    return days, (start.groups(), end.groups())
+    # Leading zeroes are presentation, not a change of endpoint time.
+    clocks = tuple(tuple(map(int, match.groups())) for match in (start, end))
+    if clocks[0] == clocks[1]:
+        return None
+    return days, clocks
 
 
 def _range_clocks_swapped(original: str, translated: str, source: str, target: str) -> bool:

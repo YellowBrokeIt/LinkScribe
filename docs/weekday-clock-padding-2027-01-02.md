@@ -1,0 +1,9 @@
+# Weekday endpoint clock padding — 2027-01-02
+
+Parent 83ca40621b090a22828e64a1341b152b16fb81ba; draft PR #2 head c7d4f84478a0a70a7ed22924048cf0a30544b9f7. Read V1-RELEASE-GATES.md and docs/editor-delete-revision-2027-01-02.md. No version or gate change.
+
+The existing directed-range parser admitted H:MM and HH:MM clocks but the clock-binding guard only admitted HH:MM. Eight constructed English/Greek regression cases accepted swapped endpoint times with one-digit hours; two more omitted the relevant model guidance. Normalize admitted hour/minute pairs to integers after matching either width. Preserve existing explicit directed-range and no-meridiem-inference rules; equal times with different padding are not a conflict. This does not establish semantic quality or fix general mistranslation.
+
+Exact full parent production module recovered from GitHub and verified by git hash-object: 41481fd02ff2c237d7dda6a3c734abd463e5244a. New tests: 10/20 parent, 20/20 candidate. Combined with two unchanged exact existing modules (test_weekday_clock_binding.py e2ab03b9ccb83a478c15ed04645ec57c2ebc851b and test_weekday_clock_context.py 2c6274cfad5dfcae4d11a64aedf98bac129e3c6a): 65 passed, /usr/bin/time -v 129600 KiB peak RSS, 1.99 seconds wall, exit 0. Candidate module blob 6b28ef5f44f51682aae8c4a03cc68b4e697fef78; new test blob b5a5d231381b74fd37f617c091575275330dd4ea. Tests are actual Python execution against the exact standalone module, not model inference or full application.
+
+Git clone failed DNS; faster-whisper not installed. Source ZIP lookup failed in Library in this run. Exact PR push workflows all failed; existing Ubuntu job 159211952554 log retrieval returned HTTP 404 BlobNotFound again. No redundant hosted execution requested. Separate review checkpoint preserves existing feature/PR history and prior cumulative branch. Whole application integration, actual native speech, language quality, provider availability and resource qualification remain open.
