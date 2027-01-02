@@ -545,8 +545,8 @@ def save(identifier: str, source: str, title: str, language: str, method: str,
     metadata_json = _processing_metadata_json(processing_metadata)
     if highlights is not None:
         validate_highlights(highlights, segments)
-    with _transaction() as connection:
-        connection.execute("""INSERT INTO transcripts
+    with _transaction() as connection, _guard_edit_triggers(connection):
+        cursor = connection.execute("""INSERT INTO transcripts
           (id,source,title,language,method,segments,plain_text,translations,summary,processing_metadata,highlights,created_at,updated_at)
           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
           (identifier, source, title, language, method,
@@ -554,6 +554,8 @@ def save(identifier: str, source: str, title: str, language: str, method: str,
            json.dumps(translations or {}, ensure_ascii=False),
            json.dumps(summary, ensure_ascii=False) if summary else None, metadata_json,
            json.dumps(highlights, ensure_ascii=False, allow_nan=False) if highlights is not None else None, now, now))
+        if cursor.rowcount != 1:
+            raise EditConflict("The local library did not confirm the new transcript. No records were changed.")
 
 
 def set_highlights(identifier: str, highlights: dict[str, Any]) -> bool:
@@ -565,7 +567,7 @@ def set_highlights_revision(identifier: str, highlights: dict[str, Any],
                             *, expected_updated_at: float | None = None,
                             expected_source_fingerprint: str | None = None) -> float | None:
     """Return the exact committed revision; optionally require the caller's revision."""
-    with _transaction() as connection:
+    with _transaction() as connection, _guard_edit_triggers(connection):
         connection.execute("BEGIN IMMEDIATE")
         row = _select_mutation_source(connection, identifier)
         if row is None:
@@ -576,8 +578,10 @@ def set_highlights_revision(identifier: str, highlights: dict[str, Any],
             raise EditConflict("The saved transcript changed. Reload it before selecting highlights.")
         validate_highlights(highlights, _decode_source_segments(row["segments"]))
         revision = _next_revision(row["updated_at"])
-        connection.execute("UPDATE transcripts SET highlights=?, updated_at=? WHERE id=?",
-                           (json.dumps(highlights, ensure_ascii=False, allow_nan=False), revision, identifier))
+        cursor = connection.execute("UPDATE transcripts SET highlights=?, updated_at=? WHERE id=?",
+                                    (json.dumps(highlights, ensure_ascii=False, allow_nan=False), revision, identifier))
+        if cursor.rowcount != 1:
+            raise EditConflict("The local library did not confirm the highlights. No records were changed.")
     return revision
 
 
@@ -634,7 +638,7 @@ def add_generated_enhancement(identifier: str, kind: str, value: Any,
     """
     from library_backup import _validate_timed_enhancements, BackupError
 
-    with _transaction() as connection:
+    with _transaction() as connection, _guard_edit_triggers(connection):
         connection.execute("BEGIN IMMEDIATE")
         target = _generation_target(connection, identifier, kind, expected_updated_at, expected_source_fingerprint)
         if target is None:
@@ -651,8 +655,10 @@ def add_generated_enhancement(identifier: str, kind: str, value: Any,
         encoded = json.dumps(combined, ensure_ascii=False, allow_nan=False)
         _decode_optional_json(encoded)
         revision = _next_revision(row["updated_at"])
-        connection.execute(f"UPDATE transcripts SET {column}=?, updated_at=? WHERE id=?",
-                           (encoded, revision, identifier))
+        cursor = connection.execute(f"UPDATE transcripts SET {column}=?, updated_at=? WHERE id=?",
+                                    (encoded, revision, identifier))
+        if cursor.rowcount != 1:
+            raise EditConflict("The local library did not confirm the enhancement. No records were changed.")
         return revision
 
 
@@ -1112,7 +1118,7 @@ def _guard_edit_triggers(connection):
         yield
     except sqlite3.DatabaseError as exc:
         if blocked:
-            raise EditConflict("A local database trigger attempted to change protected records during the edit. "
+            raise EditConflict("A local database trigger attempted to change protected records during the write. "
                                "No records were changed.") from exc
         raise
     finally:
