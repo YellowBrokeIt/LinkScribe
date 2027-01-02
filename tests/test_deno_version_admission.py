@@ -36,7 +36,8 @@ def test_actual_deno_version(tmp_path, output, expected):
 
 
 @pytest.mark.skipif(os.name == 'nt', reason='POSIX executable fixtures')
-@pytest.mark.parametrize('node,expected', [(b'v24.22.1\n', 'node'), (b'v24.22.0\n', None)])
+@pytest.mark.parametrize('node,expected', [(b'v24.24.0\n', 'node'), (b'v24.23.9\n', None),
+                                                   (b'v24.22.1\n', None), (b'v24.22.0\n', None)])
 def test_malformed_deno_does_not_preempt_node(tmp_path, monkeypatch, node, expected):
     executable(tmp_path / 'deno', b'deno 02.3.0\n')
     executable(tmp_path / 'node', node)

@@ -12,6 +12,7 @@ import os
 import re
 import selectors
 import shutil
+import signal
 import subprocess
 import threading
 import time
@@ -36,10 +37,13 @@ def _bounded_version_stdout(executable: str) -> bytes | None:
     """Capture at most 64 KiB, under the existing four-second deadline."""
     deadline = time.monotonic() + 4
     process = subprocess.Popen([executable, "--version"], stdout=subprocess.PIPE,
-                               stderr=subprocess.DEVNULL, bufsize=0)
+                               stderr=subprocess.DEVNULL, bufsize=0,
+                               **({"start_new_session": True} if os.name == "posix" else {}))
     if os.name == "posix":
         # POSIX pipes can be polled without a reader thread. A descendant
         # retaining stdout cannot keep our descriptor or a thread alive.
+        # Isolate the probe so failed wrappers cannot leave live children.
+        waited = False
         try:
             with process.stdout as stream, selectors.DefaultSelector() as selector:
                 os.set_blocking(stream.fileno(), False)
@@ -54,15 +58,25 @@ def _bounded_version_stdout(executable: str) -> bytes | None:
                     except BlockingIOError:
                         continue
                     if not chunk:
-                        if process.wait(timeout=max(0, deadline - time.monotonic())) != 0:
+                        status = process.wait(timeout=max(0, deadline - time.monotonic()))
+                        waited = True
+                        if status != 0:
                             return None
                         return bytes(output)
                     output.extend(chunk)
                 return None
         finally:
-            if process.poll() is None:
-                process.kill()
-            process.wait()
+            if not waited:
+                # Do not poll/reap the leader before group cleanup: even an
+                # exited wrapper may have descendants holding the pipe.
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+                    process.wait()
 
     complete = threading.Event()
     captured: list[bytes] = []
